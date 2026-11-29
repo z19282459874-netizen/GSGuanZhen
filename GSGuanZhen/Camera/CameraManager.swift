@@ -12,7 +12,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var preferredRule: CompositionRule = .auto {
         didSet {
             ruleLock.lock()
-            _preferredRule = preferredRule
+            lockedPreferredRule = preferredRule
             ruleLock.unlock()
         }
     }
@@ -22,7 +22,7 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var isAIEnabled: Bool = true {
         didSet {
             aiLock.lock()
-            _isAIEnabled = isAIEnabled
+            lockedAIEnabled = isAIEnabled
             aiLock.unlock()
             if !isAIEnabled {
                 DispatchQueue.main.async {
@@ -60,9 +60,9 @@ final class CameraManager: NSObject, ObservableObject {
     private var currentCameraPositionForVision: AVCaptureDevice.Position = .back
 
     private let ruleLock = NSLock()
-    private var _preferredRule: CompositionRule = .auto
+    private var lockedPreferredRule: CompositionRule = .auto
     private let aiLock = NSLock()
-    private var _isAIEnabled: Bool = true
+    private var lockedAIEnabled: Bool = true
 
     private var isConfigured = false
 
@@ -187,7 +187,7 @@ final class CameraManager: NSObject, ObservableObject {
                 return first
             }
         }
-        return AVCaptureDevice.default(.builtInWideAngleCamera, for: position, position: position)
+        return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
             ?? AVCaptureDevice.default(for: .video)
     }
 
@@ -361,7 +361,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         aiLock.lock()
-        let aiActive = _isAIEnabled
+        let aiActive = lockedAIEnabled
         aiLock.unlock()
         guard aiActive else { return }
 
@@ -384,7 +384,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         let horizonStatus = motionManager.latestStatus
 
         ruleLock.lock()
-        let rule = _preferredRule
+        let rule = lockedPreferredRule
         ruleLock.unlock()
 
         let result = compositionEngine.evaluate(
