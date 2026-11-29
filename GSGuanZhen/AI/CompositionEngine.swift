@@ -4,6 +4,8 @@ import Foundation
 /// 实时 AI 构图决策与评分引擎
 /// 包含场景自动识别、最优构图锚点匹配、EMA 平滑防抖与自然语言方向引导
 final class CompositionEngine {
+    private let semanticClassifier = SemanticClassifier()
+
     // EMA 平滑状态，防止取景器上的引导框与箭头高频抖动
     private var smoothedSubjectRect: CGRect?
     private var smoothedSubjectAnchor: CGPoint?
@@ -32,6 +34,7 @@ final class CompositionEngine {
         smoothedSubjectAnchor = nil
         smoothedScore = 60
         wasOptimal = false
+        semanticClassifier.reset()
     }
 
     func evaluate(
@@ -39,8 +42,19 @@ final class CompositionEngine {
         horizon: HorizonStatus,
         preferredRule: CompositionRule
     ) -> CompositionFeedback {
+        // 0. 万物语义元素识别（山、水、天、地、云、雾、花、城、宠、食等）
+        let hasPerson = !vision.faceRects.isEmpty || !vision.humanRects.isEmpty
+        let detectedElements = semanticClassifier.update(
+            rawObservations: vision.classifications,
+            hasPerson: hasPerson
+        )
+
         // 1. 场景分类 & 主体提取
-        let (scene, rawRect, rawAnchor) = detectSceneAndSubject(vision: vision, horizon: horizon)
+        let (scene, rawRect, rawAnchor) = detectSceneAndSubject(
+            vision: vision,
+            horizon: horizon,
+            elements: detectedElements
+        )
 
         // 2. 决定当前生效的构图规则
         let appliedRule: CompositionRule
@@ -81,7 +95,8 @@ final class CompositionEngine {
             return evaluateLandscapeOnly(
                 scene: scene == .scanning ? .landscape : scene,
                 appliedRule: appliedRule,
-                horizon: effectiveHorizon
+                horizon: effectiveHorizon,
+                detectedElements: detectedElements
             )
         }
 
@@ -134,7 +149,11 @@ final class CompositionEngine {
         let isOptimal = optimalCandidate || keepOptimal
         wasOptimal = isOptimal
 
-        // 11. 生成清晰易懂的动态引导文案
+        // 11. 生成清晰易懂的动态引导文案（融合语义元素专属贴士）
+        let semanticTip = SemanticClassifier.contextualTip(
+            for: detectedElements,
+            isTopDown: effectiveHorizon.isTopDown
+        )
         let (primaryHint, secondaryHint) = buildHints(
             scene: scene,
             appliedRule: appliedRule,
@@ -143,6 +162,7 @@ final class CompositionEngine {
             distance: distance,
             zoomSuggestion: zoomSuggestion,
             headroomWarning: headroomWarning,
+            semanticTip: semanticTip,
             horizon: effectiveHorizon,
             isOptimal: isOptimal
         )
@@ -152,6 +172,7 @@ final class CompositionEngine {
             appliedRule: appliedRule,
             score: finalScore,
             isOptimal: isOptimal,
+            detectedElements: detectedElements,
             subjectRect: subjectRect,
             subjectAnchor: subjectAnchor,
             targetAnchor: targetAnchor,
@@ -167,7 +188,8 @@ final class CompositionEngine {
 
     private func detectSceneAndSubject(
         vision: VisionFrameResult,
-        horizon: HorizonStatus
+        horizon: HorizonStatus,
+        elements: [SemanticTag]
     ) -> (SceneCategory, CGRect?, CGPoint?) {
         // 1. 优先识别人像（人脸 + 人体）
         if let primaryFace = vision.faceRects.first {
@@ -198,13 +220,22 @@ final class CompositionEngine {
             return (.topDown, nil, nil)
         }
 
-        // 3. 常规静物/主体（显著性检测）
+        // 3. 若识别到明显的宏大自然风光元素（山/水/天/云/雾/城）且无美食/萌宠/花卉近景，优先按风景引导
+        let landscapeGroups: Set<SemanticGroup> = [.mountain, .water, .sky, .cloudFog]
+        let closeupGroups: Set<SemanticGroup> = [.food, .animal]
+        let hasNatureLandscape = elements.contains { landscapeGroups.contains($0.group) }
+        let hasCloseupSubject = elements.contains { closeupGroups.contains($0.group) || $0.id == "flower" }
+
         if let salient = vision.salientRects.first {
             let area = salient.width * salient.height
+            if hasNatureLandscape && !hasCloseupSubject && area > 0.48 {
+                return (.landscape, nil, nil)
+            }
             // 如果显著性区域几乎铺满全屏（> 78%），视为宏大风景而非单一静物
             if area >= 0.025 && area <= 0.78 {
                 let anchor = CGPoint(x: salient.midX, y: salient.midY)
-                return (.stillLife, salient, anchor)
+                let category: SceneCategory = (hasNatureLandscape && !hasCloseupSubject) ? .landscape : .stillLife
+                return (category, salient, anchor)
             }
         }
 
@@ -263,7 +294,8 @@ final class CompositionEngine {
     private func evaluateLandscapeOnly(
         scene: SceneCategory,
         appliedRule: CompositionRule,
-        horizon: HorizonStatus
+        horizon: HorizonStatus,
+        detectedElements: [SemanticTag]
     ) -> CompositionFeedback {
         let angleAbs = abs(horizon.rollDegrees)
         let rawScore: Double
@@ -279,19 +311,24 @@ final class CompositionEngine {
         let isOptimal = horizon.isLevel && finalScore >= 86
         wasOptimal = isOptimal
 
+        let semanticTip = SemanticClassifier.contextualTip(
+            for: detectedElements,
+            isTopDown: horizon.isTopDown
+        )
+
         let primaryHint: String
         let secondaryHint: String?
 
         if horizon.isTopDown {
             primaryHint = horizon.isLevel ? "俯拍已完全水平，可以拍摄" : "对齐中央十字保持桌面平行"
-            secondaryHint = "将主体置于中心或三分线附近"
+            secondaryHint = semanticTip ?? "将主体置于中心或三分线附近"
         } else if !horizon.isLevel {
             let dir = horizon.rollDegrees > 0 ? "向左微旋" : "向右微旋"
             primaryHint = "\(dir)调平地平线 (\(Int(angleAbs.rounded()))°)"
-            secondaryHint = "将地平线放在上或下三分线处更出片"
+            secondaryHint = semanticTip ?? "将地平线放在上或下三分线处更出片"
         } else {
             primaryHint = "地平线已水平，构图稳健"
-            secondaryHint = "建议让天空或地面占画面 1/3"
+            secondaryHint = semanticTip ?? "建议让天空或地面占画面 1/3"
         }
 
         return CompositionFeedback(
@@ -299,6 +336,7 @@ final class CompositionEngine {
             appliedRule: appliedRule,
             score: finalScore,
             isOptimal: isOptimal,
+            detectedElements: detectedElements,
             subjectRect: nil,
             subjectAnchor: nil,
             targetAnchor: nil,
@@ -320,11 +358,12 @@ final class CompositionEngine {
         distance: CGFloat,
         zoomSuggestion: ZoomSuggestion,
         headroomWarning: String?,
+        semanticTip: String?,
         horizon: HorizonStatus,
         isOptimal: Bool
     ) -> (String, String?) {
         if isOptimal {
-            return ("构图极佳，稳住快门拍摄", nil)
+            return ("构图极佳，稳住快门拍摄", semanticTip)
         }
 
         var secondary: String? = nil
@@ -342,6 +381,8 @@ final class CompositionEngine {
             secondary = headroomWarning
         } else if let zoomLabel = zoomSuggestion.label {
             secondary = "建议\(zoomLabel)以优化画面占比"
+        } else if let semanticTip {
+            secondary = semanticTip
         }
 
         // 若水平偏差极大（> 6°），优先纠正水平

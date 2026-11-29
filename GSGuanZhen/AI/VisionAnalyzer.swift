@@ -4,17 +4,29 @@ import ImageIO
 import Vision
 
 /// 基于 Apple Vision 框架的端侧实时视觉分析器
-/// 单帧并发执行：人脸检测 + 人体检测 + 视觉显著性检测 + 地平线检测
+/// 单帧并发执行：人脸检测 + 人体检测 + 视觉显著性检测 + 地平线检测 + 万物语义分类
 final class VisionAnalyzer {
+    private var frameCounter: Int = 0
+    private var cachedClassifications: [(identifier: String, confidence: Float)] = []
+
     func analyze(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation
     ) -> VisionFrameResult {
+        frameCounter += 1
+        let shouldClassify = (frameCounter == 1) || (frameCounter % 2 == 0)
+
         let faceRequest = VNDetectFaceRectanglesRequest()
         let humanRequest = VNDetectHumanRectanglesRequest()
         humanRequest.upperBodyOnly = false
         let saliencyRequest = VNGenerateAttentionBasedSaliencyImageRequest()
         let horizonRequest = VNDetectHorizonRequest()
+
+        var requests: [VNRequest] = [faceRequest, humanRequest, saliencyRequest, horizonRequest]
+        let classifyRequest = VNClassifyImageRequest()
+        if shouldClassify {
+            requests.append(classifyRequest)
+        }
 
         let handler = VNImageRequestHandler(
             cvPixelBuffer: pixelBuffer,
@@ -23,13 +35,14 @@ final class VisionAnalyzer {
         )
 
         do {
-            try handler.perform([faceRequest, humanRequest, saliencyRequest, horizonRequest])
+            try handler.perform(requests)
         } catch {
             return VisionFrameResult(
                 faceRects: [],
                 humanRects: [],
                 salientRects: [],
-                visionHorizonDegrees: nil
+                visionHorizonDegrees: nil,
+                classifications: cachedClassifications
             )
         }
 
@@ -50,11 +63,19 @@ final class VisionAnalyzer {
             horizonDegrees = Double(horizonObs.angle) * 180.0 / .pi
         }
 
+        if shouldClassify, let observations = classifyRequest.results {
+            cachedClassifications = observations
+                .filter { $0.confidence >= 0.18 }
+                .prefix(16)
+                .map { ($0.identifier, $0.confidence) }
+        }
+
         return VisionFrameResult(
             faceRects: faceRects,
             humanRects: humanRects,
             salientRects: salientRects,
-            visionHorizonDegrees: horizonDegrees
+            visionHorizonDegrees: horizonDegrees,
+            classifications: cachedClassifications
         )
     }
 

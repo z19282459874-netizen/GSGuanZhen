@@ -70,6 +70,8 @@ struct VisionFrameResult {
     let salientRects: [CGRect]
     /// Vision 检测到的视觉地平线角度（度），无明显地平线时为 nil
     let visionHorizonDegrees: Double?
+    /// VNClassifyImageRequest 端侧场景/物体分类原始结果
+    let classifications: [(identifier: String, confidence: Float)]
 }
 
 /// 输出给取景器 UI 的实时构图引导状态
@@ -78,6 +80,8 @@ struct CompositionFeedback: Equatable {
     let appliedRule: CompositionRule
     let score: Int
     let isOptimal: Bool
+    /// 实时识别到的画面语义元素（如 山峦、云雾、水面、天空、花卉、美食 等）
+    let detectedElements: [SemanticTag]
     /// 主体边界框（归一化坐标，左上角为 (0, 0)）
     let subjectRect: CGRect?
     /// 主体视觉中心（人像取眼/头心，其他取几何中心）
@@ -90,7 +94,7 @@ struct CompositionFeedback: Equatable {
     let horizon: HorizonStatus
     /// 主引导提示语
     let primaryHint: String
-    /// 次级补充提示（例如水平或留白微调）
+    /// 次级补充提示（例如水平、留白或元素专属构图贴士）
     let secondaryHint: String?
 
     static let initial = CompositionFeedback(
@@ -98,6 +102,7 @@ struct CompositionFeedback: Equatable {
         appliedRule: .ruleOfThirds,
         score: 0,
         isOptimal: false,
+        detectedElements: [],
         subjectRect: nil,
         subjectAnchor: nil,
         targetAnchor: nil,

@@ -100,7 +100,33 @@ struct GuidanceHUDView: View {
                     .clipShape(Capsule())
                     .shadow(color: .black.opacity(0.35), radius: 8, x: 0, y: 4)
 
-                    // 次级提示（例如留白/微调角度）
+                    // 实时识别出的画面元素胶囊（山、水、天、地、云、雾、花、城、宠、食等）
+                    if !fb.detectedElements.isEmpty {
+                        HStack(spacing: 6) {
+                            ForEach(fb.detectedElements) { tag in
+                                HStack(spacing: 4) {
+                                    Image(systemName: tag.symbolName)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .foregroundColor(tagTintColor(for: tag.group))
+                                    Text(tag.title)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.94))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(Color.black.opacity(0.46))
+                                .overlay(
+                                    Capsule()
+                                        .stroke(tagTintColor(for: tag.group).opacity(0.45), lineWidth: 0.8)
+                                )
+                                .clipShape(Capsule())
+                            }
+                        }
+                        .transition(.opacity)
+                        .animation(.easeOut(duration: 0.2), value: fb.detectedElements.map(\.id))
+                    }
+
+                    // 次级提示（例如留白/微调角度/元素专属构图贴士）
                     if let secondary = fb.secondaryHint {
                         Text(secondary)
                             .font(.system(size: 11, weight: .medium))
@@ -123,6 +149,21 @@ struct GuidanceHUDView: View {
         case .on: return "bolt.fill"
         case .off: return "bolt.slash"
         @unknown default: return "bolt.badge.a"
+        }
+    }
+
+    private func tagTintColor(for group: SemanticGroup) -> Color {
+        switch group {
+        case .mountain: return Color(red: 0.38, green: 0.86, blue: 0.68)
+        case .water: return Color(red: 0.36, green: 0.78, blue: 0.98)
+        case .sky: return Color(red: 0.55, green: 0.82, blue: 1.00)
+        case .cloudFog: return Color(red: 0.84, green: 0.90, blue: 0.96)
+        case .earth: return Color(red: 0.62, green: 0.88, blue: 0.45)
+        case .urban: return Color(red: 0.98, green: 0.78, blue: 0.42)
+        case .food: return Color(red: 1.00, green: 0.64, blue: 0.36)
+        case .animal: return Color(red: 1.00, green: 0.74, blue: 0.52)
+        case .portrait: return Color(red: 0.98, green: 0.62, blue: 0.76)
+        case .object: return Color(red: 0.78, green: 0.76, blue: 0.96)
         }
     }
 }
