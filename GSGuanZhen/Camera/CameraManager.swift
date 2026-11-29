@@ -1,0 +1,440 @@
+import AVFoundation
+import Combine
+import Photos
+import SwiftUI
+import UIKit
+
+/// 负责相机采集、实时帧流送检 AI 引擎、变焦对焦、拍照与相册保存
+final class CameraManager: NSObject, ObservableObject {
+    let session = AVCaptureSession()
+
+    @Published var feedback: CompositionFeedback = .initial
+    @Published var preferredRule: CompositionRule = .auto {
+        didSet {
+            ruleLock.lock()
+            _preferredRule = preferredRule
+            ruleLock.unlock()
+        }
+    }
+    @Published var flashMode: AVCaptureDevice.FlashMode = .auto
+    @Published var cameraPosition: AVCaptureDevice.Position = .back
+    @Published var isGridVisible: Bool = true
+    @Published var isAIEnabled: Bool = true {
+        didSet {
+            aiLock.lock()
+            _isAIEnabled = isAIEnabled
+            aiLock.unlock()
+            if !isAIEnabled {
+                DispatchQueue.main.async {
+                    self.feedback = .initial
+                }
+            }
+        }
+    }
+    @Published var authorizationDenied: Bool = false
+    @Published var isCapturing: Bool = false
+    @Published var lastCapturedImage: UIImage?
+    @Published var saveToastMessage: String?
+    @Published var displayZoomFactor: CGFloat = 1.0
+    @Published var availableZoomPresets: [CGFloat] = [1.0, 2.0]
+
+    private let sessionQueue = DispatchQueue(label: "com.gs.guanzhen.camera.session")
+    private let visionQueue = DispatchQueue(label: "com.gs.guanzhen.camera.vision", qos: .userInitiated)
+
+    private var videoInput: AVCaptureDeviceInput?
+    private let videoOutput = AVCaptureVideoDataOutput()
+    private let photoOutput = AVCapturePhotoOutput()
+
+    private let visionAnalyzer = VisionAnalyzer()
+    private let compositionEngine = CompositionEngine()
+    private let motionManager = MotionManager()
+
+    private var lastAnalysisTime: CFTimeInterval = 0
+    private let analysisInterval: CFTimeInterval = 0.11 // 约 9 FPS，兼顾实时性与发热控制
+    private var isAnalyzingFrame = false
+    private var lastOptimalHapticTime: CFTimeInterval = 0
+    private var previousOptimalState = false
+
+    // 虚拟多摄设备中 1x 广角镜头对应的底层 videoZoomFactor（超广角三摄通常为 2.0）
+    private var baseOneXZoomFactor: CGFloat = 1.0
+    private var currentCameraPositionForVision: AVCaptureDevice.Position = .back
+
+    private let ruleLock = NSLock()
+    private var _preferredRule: CompositionRule = .auto
+    private let aiLock = NSLock()
+    private var _isAIEnabled: Bool = true
+
+    private var isConfigured = false
+
+    func start() {
+        checkPermissionAndConfigure()
+        motionManager.start()
+    }
+
+    func stop() {
+        motionManager.stop()
+        sessionQueue.async { [weak self] in
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+        }
+    }
+
+    // MARK: - 权限与会话初始化
+
+    private func checkPermissionAndConfigure() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            configureAndStartSession()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    if granted {
+                        self?.authorizationDenied = false
+                        self?.configureAndStartSession()
+                    } else {
+                        self?.authorizationDenied = true
+                    }
+                }
+            }
+        case .denied, .restricted:
+            DispatchQueue.main.async {
+                self.authorizationDenied = true
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    private func configureAndStartSession() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            if !self.isConfigured {
+                self.configureSessionLocked(position: self.cameraPosition)
+                self.isConfigured = true
+            }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+        }
+    }
+
+    private func configureSessionLocked(position: AVCaptureDevice.Position) {
+        session.beginConfiguration()
+        session.sessionPreset = .photo
+
+        if let currentInput = videoInput {
+            session.removeInput(currentInput)
+            videoInput = nil
+        }
+
+        guard let device = bestCameraDevice(for: position) else {
+            session.commitConfiguration()
+            return
+        }
+
+        do {
+            let input = try AVCaptureDeviceInput(device: device)
+            if session.canAddInput(input) {
+                session.addInput(input)
+                videoInput = input
+            }
+        } catch {
+            session.commitConfiguration()
+            return
+        }
+
+        if !session.outputs.contains(videoOutput) {
+            videoOutput.videoSettings = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ]
+            videoOutput.alwaysDiscardsLateVideoFrames = true
+            videoOutput.setSampleBufferDelegate(self, queue: visionQueue)
+            if session.canAddOutput(videoOutput) {
+                session.addOutput(videoOutput)
+            }
+        }
+
+        if !session.outputs.contains(photoOutput) {
+            if session.canAddOutput(photoOutput) {
+                session.addOutput(photoOutput)
+                photoOutput.maxPhotoQualityPrioritization = .quality
+            }
+        }
+
+        configureZoomPresetsLocked(for: device, position: position)
+        currentCameraPositionForVision = position
+        session.commitConfiguration()
+
+        visionQueue.async { [weak self] in
+            self?.compositionEngine.reset()
+        }
+    }
+
+    private func bestCameraDevice(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+        if position == .back {
+            let preferredTypes: [AVCaptureDevice.DeviceType] = [
+                .builtInTripleCamera,
+                .builtInDualWideCamera,
+                .builtInDualCamera,
+                .builtInWideAngleCamera
+            ]
+            let discovery = AVCaptureDevice.DiscoverySession(
+                deviceTypes: preferredTypes,
+                mediaType: .video,
+                position: .back
+            )
+            if let first = discovery.devices.first {
+                return first
+            }
+        }
+        return AVCaptureDevice.default(.builtInWideAngleCamera, for: position, position: position)
+            ?? AVCaptureDevice.default(for: .video)
+    }
+
+    private func configureZoomPresetsLocked(for device: AVCaptureDevice, position: AVCaptureDevice.Position) {
+        guard position == .back else {
+            baseOneXZoomFactor = 1.0
+            DispatchQueue.main.async {
+                self.availableZoomPresets = [1.0]
+                self.displayZoomFactor = 1.0
+            }
+            return
+        }
+
+        // 若包含超广角镜头，第一个切换点即为等效 1x 广角
+        let hasUltraWide = device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera
+        let oneX: CGFloat
+        if hasUltraWide, let firstSwitch = device.virtualDeviceSwitchOverVideoZoomFactors.first {
+            oneX = CGFloat(truncating: firstSwitch)
+        } else {
+            oneX = 1.0
+        }
+        baseOneXZoomFactor = oneX
+
+        // 默认切到 1x 广角
+        do {
+            try device.lockForConfiguration()
+            device.videoZoomFactor = max(device.minAvailableVideoZoomFactor, min(oneX, device.maxAvailableVideoZoomFactor))
+            device.unlockForConfiguration()
+        } catch {}
+
+        var presets: [CGFloat] = []
+        if hasUltraWide { presets.append(0.5) }
+        presets.append(1.0)
+        if device.maxAvailableVideoZoomFactor >= oneX * 2.0 {
+            presets.append(2.0)
+        }
+
+        DispatchQueue.main.async {
+            self.availableZoomPresets = presets
+            self.displayZoomFactor = 1.0
+        }
+    }
+
+    // MARK: - 交互控制
+
+    func switchCamera() {
+        let nextPosition: AVCaptureDevice.Position = (cameraPosition == .back) ? .front : .back
+        DispatchQueue.main.async {
+            self.cameraPosition = nextPosition
+        }
+        sessionQueue.async { [weak self] in
+            self?.configureSessionLocked(position: nextPosition)
+        }
+    }
+
+    func cycleFlashMode() {
+        switch flashMode {
+        case .auto: flashMode = .on
+        case .on: flashMode = .off
+        case .off: flashMode = .auto
+        @unknown default: flashMode = .auto
+        }
+    }
+
+    func setZoom(displayFactor: CGFloat, ramp: Bool = true) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.videoInput?.device else { return }
+            let targetHardwareZoom = displayFactor * self.baseOneXZoomFactor
+            let minZ = device.minAvailableVideoZoomFactor
+            let maxZ = min(device.maxAvailableVideoZoomFactor, self.baseOneXZoomFactor * 6.0)
+            let clamped = max(minZ, min(targetHardwareZoom, maxZ))
+
+            do {
+                try device.lockForConfiguration()
+                if ramp {
+                    device.ramp(toVideoZoomFactor: clamped, withRate: 8.0)
+                } else {
+                    device.cancelVideoZoomRamp()
+                    device.videoZoomFactor = clamped
+                }
+                device.unlockForConfiguration()
+
+                let shown = clamped / self.baseOneXZoomFactor
+                DispatchQueue.main.async {
+                    self.displayZoomFactor = shown
+                }
+            } catch {}
+        }
+    }
+
+    func focus(at devicePoint: CGPoint) {
+        sessionQueue.async { [weak self] in
+            guard let device = self?.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = devicePoint
+                    device.focusMode = .continuousAutoFocus
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = devicePoint
+                    device.exposureMode = .continuousAutoExposure
+                }
+                device.unlockForConfiguration()
+            } catch {}
+        }
+    }
+
+    func capturePhoto() {
+        guard !isCapturing else { return }
+        DispatchQueue.main.async {
+            self.isCapturing = true
+        }
+
+        let currentFlash = flashMode
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            let settings = AVCapturePhotoSettings()
+            if self.photoOutput.supportedFlashModes.contains(currentFlash) {
+                settings.flashMode = currentFlash
+            }
+            if let connection = self.photoOutput.connection(with: .video) {
+                if #available(iOS 17.0, *) {
+                    if connection.isVideoRotationAngleSupported(90) {
+                        connection.videoRotationAngle = 90
+                    }
+                } else if connection.isVideoOrientationSupported {
+                    connection.videoOrientation = .portrait
+                }
+                if self.cameraPosition == .front && connection.isVideoMirroringSupported {
+                    connection.isVideoMirrored = true
+                }
+            }
+            self.photoOutput.capturePhoto(with: settings, delegate: self)
+        }
+    }
+
+    private func savePhotoToLibrary(_ data: Data) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard status == .authorized || status == .limited else {
+                self?.showToast("未授予相册权限，无法保存照片")
+                return
+            }
+            PHPhotoLibrary.shared().performChanges({
+                let request = PHAssetCreationRequest.forAsset()
+                request.addResource(with: .photo, data: data, options: nil)
+            }) { success, _ in
+                self?.showToast(success ? "已保存到系统相册" : "保存失败，请重试")
+            }
+        }
+    }
+
+    private func showToast(_ message: String) {
+        DispatchQueue.main.async {
+            self.saveToastMessage = message
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                if self?.saveToastMessage == message {
+                    self?.saveToastMessage = nil
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 实时视频帧分析代理
+
+extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        aiLock.lock()
+        let aiActive = _isAIEnabled
+        aiLock.unlock()
+        guard aiActive else { return }
+
+        let now = CACurrentMediaTime()
+        guard !isAnalyzingFrame, (now - lastAnalysisTime) >= analysisInterval else {
+            return
+        }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            return
+        }
+
+        isAnalyzingFrame = true
+        lastAnalysisTime = now
+
+        let orientation: CGImagePropertyOrientation = (currentCameraPositionForVision == .front)
+            ? .leftMirrored
+            : .right
+
+        let visionResult = visionAnalyzer.analyze(pixelBuffer: pixelBuffer, orientation: orientation)
+        let horizonStatus = motionManager.latestStatus
+
+        ruleLock.lock()
+        let rule = _preferredRule
+        ruleLock.unlock()
+
+        let result = compositionEngine.evaluate(
+            vision: visionResult,
+            horizon: horizonStatus,
+            preferredRule: rule
+        )
+
+        isAnalyzingFrame = false
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.feedback = result
+
+            // 刚进入“完美构图”时给一次柔和的触觉反馈（带 1.8 秒冷却）
+            if result.isOptimal && !self.previousOptimalState {
+                let t = CACurrentMediaTime()
+                if t - self.lastOptimalHapticTime > 1.8 {
+                    let generator = UIImpactFeedbackGenerator(style: .light)
+                    generator.impactOccurred()
+                    self.lastOptimalHapticTime = t
+                }
+            }
+            self.previousOptimalState = result.isOptimal
+        }
+    }
+}
+
+// MARK: - 拍照回调代理
+
+extension CameraManager: AVCapturePhotoCaptureDelegate {
+    func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        didFinishProcessingPhoto photo: AVCapturePhoto,
+        error: Error?
+    ) {
+        DispatchQueue.main.async {
+            self.isCapturing = false
+        }
+
+        guard error == nil, let data = photo.fileDataRepresentation() else {
+            showToast("拍摄失败，请重试")
+            return
+        }
+
+        if let image = UIImage(data: data) {
+            DispatchQueue.main.async {
+                self.lastCapturedImage = image
+            }
+        }
+        savePhotoToLibrary(data)
+    }
+}
