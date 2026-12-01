@@ -1,0 +1,163 @@
+import CoreGraphics
+import CoreML
+import CoreVideo
+import Foundation
+import ImageIO
+import Vision
+
+/// 端侧 CoreML DeepLabV3 像素级语义场景分割引擎：
+/// 计算天空 / 人物 / 植物 / 水陆地平线位置，为山海与留白构图提供像素级依据
+final class CoreMLSegmenter {
+    private var visionModel: VNCoreMLModel?
+    private(set) var isLoaded: Bool = false
+
+    init() {
+        loadModelIfAvailable()
+    }
+
+    private func loadModelIfAvailable() {
+        let modelURL = Bundle.main.url(forResource: "DeepLabV3", withExtension: "mlmodelc", subdirectory: "Models")
+            ?? Bundle.main.url(forResource: "DeepLabV3", withExtension: "mlmodelc")
+        guard let modelURL else { return }
+
+        do {
+            let config = MLModelConfiguration()
+            config.computeUnits = .all
+            let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
+            self.visionModel = try VNCoreMLModel(for: mlModel)
+            self.isLoaded = true
+        } catch {
+            self.isLoaded = false
+        }
+    }
+
+    func segment(
+        pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation
+    ) -> SemanticSegmentationSummary {
+        guard let visionModel else { return .empty }
+
+        let request = VNCoreMLRequest(model: visionModel)
+        request.imageCropAndScaleOption = .scaleFill
+
+        let handler = VNImageRequestHandler(
+            cvPixelBuffer: pixelBuffer,
+            orientation: orientation,
+            options: [:]
+        )
+
+        do {
+            try handler.perform([request])
+        } catch {
+            return .empty
+        }
+
+        guard let obs = request.results?.first as? VNCoreMLFeatureValueObservation,
+              let multiArray = obs.featureValue.multiArrayValue else {
+            return .empty
+        }
+
+        return summarize(multiArray: multiArray)
+    }
+
+    /// 降采样遍历语义分类图（PASCAL VOC 21 类：0=背景/天/地, 15=人物, 16=植物, 4=船, 6/7=交通, 其它=前景物体）
+    private func summarize(multiArray: MLMultiArray) -> SemanticSegmentationSummary {
+        let shape = multiArray.shape.map { $0.intValue }
+        guard shape.count >= 2 else { return .empty }
+
+        let h: Int
+        let w: Int
+        if shape.count == 2 {
+            h = shape[0]
+            w = shape[1]
+        } else {
+            h = shape[shape.count - 2]
+            w = shape[shape.count - 1]
+        }
+        guard h > 16, w > 16 else { return .empty }
+
+        let stepY = max(1, h / 32)
+        let stepX = max(1, w / 32)
+
+        var total = 0.0
+        var personCount = 0.0
+        var plantCount = 0.0
+        var upperBgCount = 0.0
+        var lowerBgCount = 0.0
+        var rowFgDensity = [Double](repeating: 0, count: 32)
+        var rowSamples = [Double](repeating: 0, count: 32)
+
+        let strideY = multiArray.strides[shape.count - 2].intValue
+        let strideX = multiArray.strides[shape.count - 1].intValue
+
+        let isInt32 = (multiArray.dataType == .int32)
+        let int32Ptr = isInt32 ? multiArray.dataPointer.assumingMemoryBound(to: Int32.self) : nil
+
+        var rowIdx = 0
+        var y = 0
+        while y < h && rowIdx < 32 {
+            var x = 0
+            while x < w {
+                let offset = y * strideY + x * strideX
+                let cls: Int
+                if let ptr = int32Ptr {
+                    cls = Int(ptr[offset])
+                } else {
+                    cls = multiArray[offset].intValue
+                }
+
+                total += 1.0
+                rowSamples[rowIdx] += 1.0
+
+                if cls == 15 {
+                    personCount += 1.0
+                    rowFgDensity[rowIdx] += 1.0
+                } else if cls == 16 {
+                    plantCount += 1.0
+                    rowFgDensity[rowIdx] += 1.0
+                } else if cls != 0 {
+                    rowFgDensity[rowIdx] += 1.0
+                } else {
+                    if rowIdx < 14 {
+                        upperBgCount += 1.0
+                    } else {
+                        lowerBgCount += 1.0
+                    }
+                }
+                x += stepX
+            }
+            rowIdx += 1
+            y += stepY
+        }
+
+        guard total > 0 else { return .empty }
+
+        // 寻找由上往下前景密度骤升的行，作为视觉地平线/山脊线参考
+        var bestHorizonY: CGFloat? = nil
+        var bestJump = 0.20
+        for r in 4..<26 {
+            let prev = rowSamples[r - 1] > 0 ? rowFgDensity[r - 1] / rowSamples[r - 1] : 0
+            let curr = rowSamples[r] > 0 ? rowFgDensity[r] / rowSamples[r] : 0
+            let jump = curr - prev
+            if jump > bestJump {
+                bestJump = jump
+                bestHorizonY = CGFloat(r) / 32.0
+            }
+        }
+
+        let skyRatio = upperBgCount / total
+        let groundRatio = lowerBgCount / total
+        let personRatio = personCount / total
+        let vegRatio = plantCount / total
+        let archRatio = max(0, 1.0 - skyRatio - groundRatio - personRatio - vegRatio)
+
+        return SemanticSegmentationSummary(
+            skyRatio: skyRatio,
+            groundOrWaterRatio: groundRatio,
+            personRatio: personRatio,
+            vegetationRatio: vegRatio,
+            architectureRatio: archRatio,
+            estimatedHorizonY: bestHorizonY
+        )
+    }
+}

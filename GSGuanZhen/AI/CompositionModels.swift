@@ -27,7 +27,7 @@ enum SceneCategory: String, CaseIterable {
 }
 
 /// 8 档构图流派（智能导演 + 7 大当代摄影构图）
-enum CompositionRule: String, CaseIterable, Identifiable {
+enum CompositionRule: String, CaseIterable, Identifiable, Codable {
     case auto = "智能"
     case goldenSpiral = "黄金螺旋"
     case negativeSpace = "视线留白"
@@ -38,34 +38,63 @@ enum CompositionRule: String, CaseIterable, Identifiable {
     case ruleOfThirds = "三分法"
 
     var id: String { rawValue }
-
     var shortLabel: String { rawValue }
 }
 
-/// 画幅比例（含电影感宽画幅，实拍成片自动按比例裁切）
-enum AspectRatioMode: String, CaseIterable, Identifiable {
+/// 6 大经典光学画幅比例（支持 4:3 全画幅、3:2 徕卡、16:9、1:1 哈苏中画幅、65:24 哈苏 XPan、2.39:1 变形宽银幕）
+enum AspectRatioMode: String, CaseIterable, Identifiable, Codable {
     case full = "4:3"
+    case leica3x2 = "3:2"
     case wide16x9 = "16:9"
-    case cinema235 = "2.35:1"
+    case square1x1 = "1:1"
+    case xpan65x24 = "65:24"
+    case cinema239 = "2.39:1"
 
     var id: String { rawValue }
 
-    /// 竖屏握持下画幅宽/高比；宽画幅在竖屏取景器里表现为横向电影遮幅（横屏感大片）
+    /// 兼容旧代码别名（v3.x MasterPhotographyLibrary 使用 .cinema235）
+    static var cinema235: AspectRatioMode { .cinema239 }
+
+    /// 目标裁切宽/高比（竖屏下 16:9 / 65:24 / 2.39:1 以电影宽幅横向遮幅展示与裁切；3:2 按 3:2 经典竖/横画幅裁切）
     var targetRatio: CGFloat? {
         switch self {
         case .full: return nil
+        case .leica3x2: return 2.0 / 3.0 // 竖拍 2:3（等效徕卡 3:2）
         case .wide16x9: return 16.0 / 9.0
-        case .cinema235: return 2.35
+        case .square1x1: return 1.0
+        case .xpan65x24: return 65.0 / 24.0
+        case .cinema239: return 2.39
+        }
+    }
+
+    var badgeSubtitle: String {
+        switch self {
+        case .full: return "4:3 FULL"
+        case .leica3x2: return "3:2 LEICA"
+        case .wide16x9: return "16:9 HD"
+        case .square1x1: return "1:1 6×6"
+        case .xpan65x24: return "65:24 XPAN"
+        case .cinema239: return "2.39 SCOPE"
         }
     }
 
     var next: AspectRatioMode {
-        switch self {
-        case .full: return .wide16x9
-        case .wide16x9: return .cinema235
-        case .cinema235: return .full
-        }
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .full }
+        return all[(idx + 1) % all.count]
     }
+}
+
+/// 真实胶片光学引擎参数（支持配方保存与实时/成片渲染）
+struct FilmOpticsSettings: Equatable, Codable {
+    var lutIntensity: Double = 0.88      // 0.0 ~ 1.0
+    var grainAmount: Double = 0.16       // 0.0 ~ 1.0 真实银盐颗粒
+    var halationAmount: Double = 0.14    // 0.0 ~ 1.0 电影高光红橙晕影
+    var vignetteAmount: Double = 0.18    // 0.0 ~ 1.0 光学镜头暗角
+    var warmthShift: Double = 0.0        // -1.0 ~ +1.0 微调色温
+
+    static let subtle = FilmOpticsSettings(lutIntensity: 0.88, grainAmount: 0.14, halationAmount: 0.12, vignetteAmount: 0.16, warmthShift: 0.0)
+    static let clean = FilmOpticsSettings(lutIntensity: 1.0, grainAmount: 0.0, halationAmount: 0.0, vignetteAmount: 0.0, warmthShift: 0.0)
 }
 
 /// 焦段 / 拍摄距离建议
@@ -75,15 +104,16 @@ enum ZoomSuggestion: Equatable {
     case zoomOut
 
     var label: String? {
+        let loc = LocalizationManager.shared
         switch self {
         case .none: return nil
-        case .zoomIn: return "拉近或切 2x"
-        case .zoomOut: return "略退一步"
+        case .zoomIn: return loc.t("拉近或切 2x", en: "Step closer / 2x", ja: "寄る / 2x")
+        case .zoomOut: return loc.t("略退一步", en: "Step back", ja: "一歩引く")
         }
     }
 }
 
-/// 黄金螺旋象限方向（自动随主体位置翻转）
+/// 黄金螺旋象限方向
 enum SpiralOrientation: Equatable {
     case topRight
     case topLeft
@@ -103,8 +133,8 @@ enum SpiralOrientation: Equatable {
 /// 视线/留白朝向
 enum GazeDirection: Equatable {
     case none
-    case left   // 面向画面左侧 → 应在左侧留出大面积呼吸负空间
-    case right  // 面向画面右侧 → 应在右侧留出大面积呼吸负空间
+    case left
+    case right
 }
 
 /// 画面边缘杂物穿帮方向
@@ -115,22 +145,74 @@ enum ClutterEdge: String, Equatable, Hashable {
     case bottom = "底部"
 }
 
-/// 实时光影与画面纯净度诊断结果
+/// CoreML YOLO11m 检测到的单个物体
+struct DetectedObject: Equatable, Identifiable {
+    let id: String
+    let label: String
+    let zhLabel: String
+    let confidence: Float
+    let boundingBox: CGRect // 左上角原点 [0, 1] 归一化坐标
+
+    var center: CGPoint {
+        CGPoint(x: boundingBox.midX, y: boundingBox.midY)
+    }
+
+    var area: CGFloat {
+        boundingBox.width * boundingBox.height
+    }
+}
+
+/// CoreML DeepLabV3 像素级场景分割结果
+struct SemanticSegmentationSummary: Equatable {
+    let skyRatio: Double
+    let groundOrWaterRatio: Double
+    let personRatio: Double
+    let vegetationRatio: Double
+    let architectureRatio: Double
+    let estimatedHorizonY: CGFloat? // 归一化 Y [0, 1]
+
+    static let empty = SemanticSegmentationSummary(
+        skyRatio: 0,
+        groundOrWaterRatio: 0,
+        personRatio: 0,
+        vegetationRatio: 0,
+        architectureRatio: 0,
+        estimatedHorizonY: nil
+    )
+}
+
+/// 人像姿态导演诊断结果
+struct PortraitPoseGuidance: Equatable {
+    let isActive: Bool
+    let cueText: String?
+    let headPoint: CGPoint?
+    let shoulderCenter: CGPoint?
+    let hipCenter: CGPoint?
+    let headroomRatio: CGFloat
+    let hasJointCropWarning: Bool
+
+    static let inactive = PortraitPoseGuidance(
+        isActive: false,
+        cueText: nil,
+        headPoint: nil,
+        shoulderCenter: nil,
+        hipCenter: nil,
+        headroomRatio: 0,
+        hasJointCropWarning: false
+    )
+}
+
+/// 实时光影、画面纯净度与 32 通道亮度直方图诊断结果
 struct LightingDiagnosis: Equatable {
-    /// 整体平均亮度 [0, 1]
     let averageLuma: Double
-    /// 过曝高光像素占比 [0, 1]
     let overexposedRatio: Double
-    /// 暗部死黑占比 [0, 1]
     let underexposedRatio: Double
-    /// 是否逆光/剪影光比
     let isBacklit: Bool
-    /// 背景纯净度（0 杂乱 ~ 1 极简干净，用于触发负空间极简构图）
     let backgroundCleanliness: Double
-    /// 检测到的边缘杂物穿帮方向
     let clutterEdges: [ClutterEdge]
-    /// 简洁光影状态标签（如 "过曝预警" / "逆光剪影" / "暗光稳持" / nil）
     let lightingAlert: String?
+    /// 32 通道归一化亮度直方图 [0, 1]，用于实时冰川蓝直方图展示
+    let histogramBins: [Double]
 
     static let neutral = LightingDiagnosis(
         averageLuma: 0.5,
@@ -139,7 +221,8 @@ struct LightingDiagnosis: Equatable {
         isBacklit: false,
         backgroundCleanliness: 0.5,
         clutterEdges: [],
-        lightingAlert: nil
+        lightingAlert: nil,
+        histogramBins: [Double](repeating: 0.1, count: 32)
     )
 }
 
@@ -158,28 +241,26 @@ struct HorizonStatus: Equatable {
     )
 }
 
-/// 单帧 Vision 视觉分析原始结果（均已转换为左上角为原点的 [0, 1] 归一化坐标）
+/// 单帧多层视觉分析结果（融合 YOLO11m + DeepLabV3 + 60fps 光流追踪 + Vision 骨骼姿态）
 struct VisionFrameResult {
     let faceRects: [CGRect]
-    /// 主人脸左右偏航角（弧度，正值朝右，负值朝左）
     let primaryFaceYaw: Double?
     let humanRects: [CGRect]
-    /// VNRecognizeAnimalsRequest 精准猫狗定位框
     let animalRects: [CGRect]
     let salientRects: [CGRect]
-    /// VNGenerateObjectnessBasedSaliencyImageRequest 检测到的多物体边界（用于辅助杂物穿帮检测）
     let objectRects: [CGRect]
-    /// VNDetectRectanglesRequest 检测到的门框/窗框/建筑几何框
     let frameRects: [CGRect]
-    /// Vision 检测到的视觉地平线角度（度）
+    let yoloObjects: [DetectedObject]
+    let trackedLockedBox: CGRect?
+    let lockedObjectLabel: String?
+    let segmentation: SemanticSegmentationSummary
+    let portraitPose: PortraitPoseGuidance
     let visionHorizonDegrees: Double?
-    /// VNClassifyImageRequest 端侧场景/物体分类原始结果
     let classifications: [(identifier: String, confidence: Float)]
-    /// 像素级光影/杂物/纯净度诊断
     let lighting: LightingDiagnosis
 }
 
-/// 大师模式选择状态：AI 自动匹配世界大师 / 手动锁定指定大师
+/// 大师模式选择状态
 enum MasterSelectionMode: Equatable {
     case auto
     case manual(MasterStyle)
@@ -195,7 +276,32 @@ enum MasterSelectionMode: Equatable {
     }
 }
 
-/// 输出给取景器 UI 的实时构图引导状态
+/// 倒计时自拍模式
+enum SelfTimerMode: Int, CaseIterable, Identifiable {
+    case off = 0
+    case three = 3
+    case ten = 10
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .off: return "OFF"
+        case .three: return "3s"
+        case .ten: return "10s"
+        }
+    }
+
+    var next: SelfTimerMode {
+        switch self {
+        case .off: return .three
+        case .three: return .ten
+        case .ten: return .off
+        }
+    }
+}
+
+/// 输出给取景器 HUD 与状态层的构图反馈
 struct CompositionFeedback: Equatable {
     let scene: SceneCategory
     let appliedRule: CompositionRule
@@ -207,16 +313,16 @@ struct CompositionFeedback: Equatable {
     let subjectRect: CGRect?
     let subjectAnchor: CGPoint?
     let targetAnchor: CGPoint?
-    /// 框式构图检测到的真实外框（门窗/拱门/几何框架）
     let framingBox: CGRect?
-    /// 黄金螺旋自适应象限
     let spiralOrientation: SpiralOrientation
-    /// 视线留白方向
     let gazeDirection: GazeDirection
     let alignmentVector: CGVector
     let zoomSuggestion: ZoomSuggestion
     let horizon: HorizonStatus
     let lighting: LightingDiagnosis
+    let portraitPose: PortraitPoseGuidance
+    let isTargetLocked: Bool
+    let lockedTargetLabel: String?
     let primaryHint: String
     let secondaryHint: String?
 
@@ -238,7 +344,10 @@ struct CompositionFeedback: Equatable {
         zoomSuggestion: .none,
         horizon: .neutral,
         lighting: .neutral,
-        primaryHint: "世界大师观帧引擎已就绪，对准主体",
+        portraitPose: .inactive,
+        isTargetLocked: false,
+        lockedTargetLabel: nil,
+        primaryHint: LocalizationManager.shared.t("世界大师观帧引擎已就绪，对准主体", en: "AI Composition Director Ready", ja: "AI構図ディレクター待機中"),
         secondaryHint: nil
     )
 }

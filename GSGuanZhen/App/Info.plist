@@ -22,10 +22,18 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>zh-Hans</string>
+		<string>en</string>
+		<string>ja</string>
+	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>GS 观帧需要使用相机以提供实时 AI 构图引导与拍照功能。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>GS 观帧需要访问相册以导入照片进入 AI 暗房重构图与识别摄影配方二维码。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>GS 观帧需要访问相册权限以保存您拍摄的照片。</string>
+	<string>GS 观帧需要访问相册权限以保存您拍摄的照片与配方卡片。</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

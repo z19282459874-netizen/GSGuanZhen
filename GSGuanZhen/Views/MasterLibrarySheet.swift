@@ -180,7 +180,15 @@ struct MasterLibrarySheet: View {
             dismiss()
         } label: {
             VStack(alignment: .leading, spacing: 9) {
-                HStack(alignment: .top) {
+                HStack(alignment: .top, spacing: 10) {
+                    // 黑白蓝瑞士极简大师矢量构图缩略示意图
+                    MasterGeometrySchematicView(
+                        geometry: master.overlayGeometry,
+                        preferredAnchor: master.preferredAnchor,
+                        accent: guideAccent
+                    )
+                    .frame(width: 48, height: 36)
+
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(master.name)
@@ -270,6 +278,86 @@ struct MasterLibrarySheet: View {
                     .stroke(isLocked ? guideAccent.opacity(0.85) : Color.white.opacity(0.10), lineWidth: isLocked ? 1.5 : 1)
             )
             .clipShape(RoundedRectangle(cornerRadius: 16))
+        }
+    }
+}
+
+/// 极简黑白蓝大师矢量构图缩略示意图（嵌入 24 位大师卡片中，一眼看懂黄金排布）
+private struct MasterGeometrySchematicView: View {
+    let geometry: MasterOverlayGeometry
+    let preferredAnchor: CGPoint?
+    let accent: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
+            ctx.fill(Path(roundedRect: rect, cornerRadius: 5), with: .color(Color.black.opacity(0.55)))
+            ctx.stroke(Path(roundedRect: rect, cornerRadius: 5), with: .color(Color.white.opacity(0.22)), lineWidth: 0.8)
+
+            let lineCol = Color.white.opacity(0.38)
+            var p = Path()
+
+            switch geometry {
+            case .horizonSplit(let ratio, _, _):
+                let y = size.height * ratio
+                p.move(to: CGPoint(x: 3, y: y))
+                p.addLine(to: CGPoint(x: size.width - 3, y: y))
+                ctx.stroke(p, with: .color(accent.opacity(0.85)), lineWidth: 1.2)
+
+            case .goldenTriangle:
+                p.move(to: CGPoint(x: 3, y: size.height - 3))
+                p.addLine(to: CGPoint(x: size.width - 3, y: 3))
+                p.move(to: CGPoint(x: 3, y: 3))
+                p.addLine(to: CGPoint(x: size.width * 0.62, y: size.height * 0.44))
+                ctx.stroke(p, with: .color(lineCol), lineWidth: 0.9)
+
+            case .dynamicDiagonalSlash:
+                p.move(to: CGPoint(x: 3, y: size.height - 3))
+                p.addLine(to: CGPoint(x: size.width - 3, y: 3))
+                ctx.stroke(p, with: .color(accent.opacity(0.8)), lineWidth: 1.1)
+
+            case .centerAxisStrict:
+                p.move(to: CGPoint(x: size.width * 0.5, y: 3))
+                p.addLine(to: CGPoint(x: size.width * 0.5, y: size.height - 3))
+                p.move(to: CGPoint(x: 3, y: size.height * 0.5))
+                p.addLine(to: CGPoint(x: size.width - 3, y: size.height * 0.5))
+                ctx.stroke(p, with: .color(accent.opacity(0.8)), lineWidth: 1.0)
+
+            case .layeredForeground:
+                for ratio in [0.35, 0.72] as [CGFloat] {
+                    p.move(to: CGPoint(x: 3, y: size.height * ratio))
+                    p.addLine(to: CGPoint(x: size.width - 3, y: size.height * ratio))
+                }
+                ctx.stroke(p, with: .color(lineCol), lineWidth: 0.9)
+
+            case .eyeLevelBand(let yRatio):
+                let y = size.height * yRatio
+                p.move(to: CGPoint(x: 3, y: y))
+                p.addLine(to: CGPoint(x: size.width - 3, y: y))
+                ctx.stroke(p, with: .color(accent.opacity(0.85)), lineWidth: 1.2)
+
+            case .architecturalGrid:
+                for i in 1...3 {
+                    let x = size.width * CGFloat(i) / 4.0
+                    p.move(to: CGPoint(x: x, y: 3))
+                    p.addLine(to: CGPoint(x: x, y: size.height - 3))
+                }
+                ctx.stroke(p, with: .color(lineCol), lineWidth: 0.8)
+
+            case .standard:
+                for i in 1...2 {
+                    let x = size.width * CGFloat(i) / 3.0
+                    let y = size.height * CGFloat(i) / 3.0
+                    p.move(to: CGPoint(x: x, y: 3)); p.addLine(to: CGPoint(x: x, y: size.height - 3))
+                    p.move(to: CGPoint(x: 3, y: y)); p.addLine(to: CGPoint(x: size.width - 3, y: y))
+                }
+                ctx.stroke(p, with: .color(lineCol), lineWidth: 0.8)
+            }
+
+            let anchor = preferredAnchor ?? CGPoint(x: 0.618, y: 0.382)
+            let pt = CGPoint(x: anchor.x * size.width, y: anchor.y * size.height)
+            let dotRect = CGRect(x: pt.x - 3.2, y: pt.y - 3.2, width: 6.4, height: 6.4)
+            ctx.fill(Path(ellipseIn: dotRect), with: .color(accent))
         }
     }
 }

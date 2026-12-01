@@ -1,12 +1,15 @@
 import CoreGraphics
+import CoreImage
 import CoreVideo
 import Foundation
 import ImageIO
+import UIKit
 
-/// 端侧极速像素级光影、背景纯净度与边缘杂物穿帮分析器（单帧耗时 < 1.5ms）
+/// 端侧极速像素级光影、32 通道实时直方图、对焦峰值（Focus Peaking）与过曝斑马纹（Zebra）分析器
 final class LightAndEdgeAnalyzer {
     private let cols = 24
     private let rows = 32
+    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     func analyze(
         pixelBuffer: CVPixelBuffer,
@@ -28,6 +31,7 @@ final class LightAndEdgeAnalyzer {
 
         let ptr = baseAddr.assumingMemoryBound(to: UInt8.self)
         var grid = [Double](repeating: 0, count: cols * rows)
+        var bins = [Double](repeating: 0, count: 32)
 
         var totalLuma = 0.0
         var overCount = 0
@@ -44,7 +48,6 @@ final class LightAndEdgeAnalyzer {
             for c in 0..<cols {
                 let sx = (Double(c) + 0.5) / Double(cols)
 
-                // 将屏幕竖屏归一化坐标 (sx, sy) 映射回原始横屏 CVPixelBuffer 像素坐标
                 let px: Int
                 let py: Int
                 if isFrontMirrored {
@@ -63,6 +66,9 @@ final class LightAndEdgeAnalyzer {
 
                 grid[r * cols + c] = luma
                 totalLuma += luma
+                let binIdx = max(0, min(31, Int(luma * 31.99)))
+                bins[binIdx] += 1.0
+
                 if luma > 0.96 { overCount += 1 }
                 if luma < 0.06 { underCount += 1 }
 
@@ -77,6 +83,17 @@ final class LightAndEdgeAnalyzer {
             }
         }
 
+        // 归一化 32 通道直方图 + 轻微 3 点平滑
+        let maxBin = max(1.0, bins.max() ?? 1.0)
+        var normBins = bins.map { min(1.0, $0 / maxBin) }
+        if normBins.count == 32 {
+            var smoothed = normBins
+            for i in 1..<31 {
+                smoothed[i] = normBins[i - 1] * 0.2 + normBins[i] * 0.6 + normBins[i + 1] * 0.2
+            }
+            normBins = smoothed
+        }
+
         let totalSamples = Double(cols * rows)
         let avgLuma = totalLuma / totalSamples
         let overRatio = Double(overCount) / totalSamples
@@ -84,10 +101,8 @@ final class LightAndEdgeAnalyzer {
         let centerLuma = centerCount > 0 ? centerSum / Double(centerCount) : avgLuma
         let outerLuma = outerCount > 0 ? outerSum / Double(outerCount) : avgLuma
 
-        // 逆光判断：背景明显亮于主体/中心，且背景偏亮
         let isBacklit = (outerLuma - centerLuma) > 0.22 && outerLuma > 0.58 && centerLuma < 0.45
 
-        // 计算背景纯净度（外围或非主体区域的亮度标准差越小，负空间越纯净极简）
         var bgSum = 0.0
         var bgSqSum = 0.0
         var bgCount = 0.0
@@ -112,13 +127,9 @@ final class LightAndEdgeAnalyzer {
             bgVariance = 0.08
         }
         let bgStd = sqrt(bgVariance)
-        // 标准差 <= 0.09 视为极简干净背景，>= 0.28 视为杂乱
         let cleanliness = max(0.0, min(1.0, 1.0 - (bgStd - 0.07) / 0.21))
 
-        // 边缘杂物穿帮检测：结合 Vision 边缘半截次要物体 + 左右边缘高频突变
         var clutterSet = Set<ClutterEdge>()
-
-        // 1) 检查被画面边界半截裁断的次要显著物体（排除主主体）
         for obj in secondaryObjectRects {
             if let primary = primarySubjectRect, primary.intersects(obj) {
                 continue
@@ -131,7 +142,6 @@ final class LightAndEdgeAnalyzer {
             if obj.maxY > 0.97 { clutterSet.insert(.bottom) }
         }
 
-        // 2) 检查左右边缘条带是否局部出现高反差杂物侵入（主主体不在该侧边缘时）
         let leftEdgeGrad = edgeGradient(grid: grid, col: 0)
         let rightEdgeGrad = edgeGradient(grid: grid, col: cols - 1)
         let subjectTouchesLeft = (primarySubjectRect?.minX ?? 1.0) < 0.12
@@ -146,14 +156,14 @@ final class LightAndEdgeAnalyzer {
 
         let orderedClutter: [ClutterEdge] = [.left, .right, .top, .bottom].filter { clutterSet.contains($0) }
 
-        // 生成简洁光影诊断警报
+        let loc = LocalizationManager.shared
         let lightingAlert: String?
         if overRatio > 0.14 {
-            lightingAlert = "高光过曝预警：点按亮部压暗曝光保留细节"
+            lightingAlert = loc.t("高光过曝预警：下调 EV 或点按亮部保留细节", en: "Highlight clip: lower EV or tap bright area", ja: "白飛び警告：EVを下げるか明部をタップ")
         } else if isBacklit {
-            lightingAlert = "逆光氛围：点按亮部拍剪影，或点按主体补亮"
+            lightingAlert = loc.t("逆光氛围：点按亮部拍剪影，或点按主体补亮", en: "Backlit: tap highlights for silhouette or subject", ja: "逆光：明部でシルエット、被写体で明るく")
         } else if avgLuma < 0.14 || underRatio > 0.55 {
-            lightingAlert = "暗光环境：稳住机身防手抖，优先借用环境光"
+            lightingAlert = loc.t("暗光环境：稳住机身防手抖，优先借用环境光", en: "Low light: hold steady for crisp detail", ja: "暗所：手ブレに注意して安定させてください")
         } else {
             lightingAlert = nil
         }
@@ -165,8 +175,101 @@ final class LightAndEdgeAnalyzer {
             isBacklit: isBacklit,
             backgroundCleanliness: cleanliness,
             clutterEdges: orderedClutter,
-            lightingAlert: lightingAlert
+            lightingAlert: lightingAlert,
+            histogramBins: normBins
         )
+    }
+
+    /// 生成 PRO 模式「实时对焦峰值（冰蓝锐利边缘描边）」与「高光过曝斑马纹」轻量遮罩图（< 1.5ms）
+    func renderProAssistOverlay(
+        pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        focusPeaking: Bool,
+        zebraStripes: Bool
+    ) -> UIImage? {
+        guard focusPeaking || zebraStripes else { return nil }
+
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly) }
+        guard let baseAddr = CVPixelBufferGetBaseAddress(pixelBuffer) else { return nil }
+
+        let bufW = CVPixelBufferGetWidth(pixelBuffer)
+        let bufH = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        guard bufW > 32, bufH > 32 else { return nil }
+
+        let outW = 144
+        let outH = 192
+        var rgba = [UInt8](repeating: 0, count: outW * outH * 4)
+        var lumaBuf = [Int](repeating: 0, count: outW * outH)
+        let ptr = baseAddr.assumingMemoryBound(to: UInt8.self)
+        let isFrontMirrored = (orientation == .leftMirrored)
+
+        for y in 0..<outH {
+            let sy = Double(y) / Double(outH - 1)
+            for x in 0..<outW {
+                let sx = Double(x) / Double(outW - 1)
+                let px: Int
+                let py: Int
+                if isFrontMirrored {
+                    px = max(0, min(bufW - 1, Int(sy * Double(bufW - 1))))
+                    py = max(0, min(bufH - 1, Int(sx * Double(bufH - 1))))
+                } else {
+                    px = max(0, min(bufW - 1, Int(sy * Double(bufW - 1))))
+                    py = max(0, min(bufH - 1, Int((1.0 - sx) * Double(bufH - 1))))
+                }
+                let src = py * bytesPerRow + px * 4
+                let luma = (77 * Int(ptr[src + 2]) + 150 * Int(ptr[src + 1]) + 29 * Int(ptr[src])) >> 8
+                lumaBuf[y * outW + x] = luma
+
+                // 高光过曝斑马纹（亮度 >= 242 且 45° 斜条纹）
+                if zebraStripes && luma >= 242 && ((x + y) % 6 < 3) {
+                    let dst = (y * outW + x) * 4
+                    rgba[dst] = 255
+                    rgba[dst + 1] = 105
+                    rgba[dst + 2] = 105
+                    rgba[dst + 3] = 205
+                }
+            }
+        }
+
+        // 冰川浅蓝高反差边缘对焦峰值（Sobel 梯度）
+        if focusPeaking {
+            for y in 1..<(outH - 1) {
+                for x in 1..<(outW - 1) {
+                    let gx = abs(lumaBuf[y * outW + (x + 1)] - lumaBuf[y * outW + (x - 1)])
+                    let gy = abs(lumaBuf[(y + 1) * outW + x] - lumaBuf[(y - 1) * outW + x])
+                    let mag = gx + gy
+                    if mag > 58 {
+                        let dst = (y * outW + x) * 4
+                        let alpha = UInt8(min(235, (mag - 50) * 3))
+                        rgba[dst] = 78
+                        rgba[dst + 1] = 212
+                        rgba[dst + 2] = 255
+                        rgba[dst + 3] = alpha
+                    }
+                }
+            }
+        }
+
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData),
+              let cgImage = CGImage(
+                width: outW,
+                height: outH,
+                bitsPerComponent: 8,
+                bitsPerPixel: 32,
+                bytesPerRow: outW * 4,
+                space: colorSpace,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: provider,
+                decode: nil,
+                shouldInterpolate: true,
+                intent: .defaultIntent
+              ) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
     }
 
     private func edgeGradient(grid: [Double], col: Int) -> Double {

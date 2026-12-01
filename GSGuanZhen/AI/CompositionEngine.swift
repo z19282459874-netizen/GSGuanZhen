@@ -185,7 +185,12 @@ final class CompositionEngine {
         }
 
         // 8. 离群瞬移拦截 + 自适应阻尼平滑主体边界框与参考锚点
-        let (subjectRect, subjectAnchor) = updateStableSubject(rawRect: effectiveRawRect, rawAnchor: effectiveRawAnchor)
+        let isLockedByUser = (vision.lockedObjectLabel != nil)
+        let (subjectRect, subjectAnchor) = updateStableSubject(
+            rawRect: effectiveRawRect,
+            rawAnchor: effectiveRawAnchor,
+            isLockedByUser: isLockedByUser
+        )
 
         // 9. 带滞回锁的黄金螺旋象限方向（防止中线附近左右横跳）
         let rawSpiral = chooseSpiralOrientation(subjectAnchor: subjectAnchor, scene: scene, gaze: gazeDirection)
@@ -255,7 +260,12 @@ final class CompositionEngine {
             isTopDown: effectiveHorizon.isTopDown,
             lighting: vision.lighting
         )
-        let directorTip = activeMaster.shootingTip.isEmpty ? semanticTip : activeMaster.shootingTip
+        let directorTip: String?
+        if vision.portraitPose.isActive, let poseCue = vision.portraitPose.cueText {
+            directorTip = poseCue
+        } else {
+            directorTip = activeMaster.shootingTip.isEmpty ? semanticTip : activeMaster.shootingTip
+        }
 
         let (primaryHint, secondaryHint) = buildHints(
             scene: scene,
@@ -290,6 +300,9 @@ final class CompositionEngine {
             zoomSuggestion: zoomSuggestion,
             horizon: effectiveHorizon,
             lighting: vision.lighting,
+            portraitPose: vision.portraitPose,
+            isTargetLocked: vision.lockedObjectLabel != nil,
+            lockedTargetLabel: vision.lockedObjectLabel,
             primaryHint: primaryHint,
             secondaryHint: secondaryHint
         )
@@ -323,6 +336,13 @@ final class CompositionEngine {
         horizon: HorizonStatus,
         elements: [SemanticTag]
     ) -> (SceneCategory, CGRect?, CGPoint?) {
+        // 0. 用户轻点锁定的 60fps 光流死锁目标最高优先级
+        if let lockedBox = vision.trackedLockedBox, let label = vision.lockedObjectLabel {
+            let anchor = CGPoint(x: lockedBox.midX, y: lockedBox.midY)
+            let scene: SceneCategory = (label == "人物" || label == "人像") ? .portrait : .stillLife
+            return (scene, lockedBox, anchor)
+        }
+
         // 1. 人像优先
         if let primaryFace = vision.faceRects.first {
             let matchedHuman = vision.humanRects.first { $0.intersects(primaryFace) }
@@ -341,6 +361,17 @@ final class CompositionEngine {
                 y: primaryHuman.minY + primaryHuman.height * 0.24
             )
             return (.portrait, primaryHuman, upperAnchor)
+        }
+
+        // 1b. CoreML YOLO11m 精准物体 + 60fps 硬件光流平滑框优先于粗糙热力图
+        if let trackedAuto = vision.trackedLockedBox, !vision.yoloObjects.isEmpty {
+            let topObj = vision.yoloObjects.first!
+            let isPet = ["cat", "dog", "bird", "horse", "sheep", "cow", "bear"].contains(topObj.label)
+            let anchor = CGPoint(
+                x: trackedAuto.midX,
+                y: isPet ? (trackedAuto.minY + trackedAuto.height * 0.35) : trackedAuto.midY
+            )
+            return (isPet ? .pet : .stillLife, trackedAuto, anchor)
         }
 
         // 2. 精准萌宠定位（VNRecognizeAnimalsRequest）
@@ -636,6 +667,9 @@ final class CompositionEngine {
             zoomSuggestion: .none,
             horizon: horizon,
             lighting: lighting,
+            portraitPose: .inactive,
+            isTargetLocked: false,
+            lockedTargetLabel: nil,
             primaryHint: primaryHint,
             secondaryHint: secondaryHint
         )
@@ -718,7 +752,11 @@ final class CompositionEngine {
 
     // MARK: - 云台级自适应阻尼平滑 & 滞回防跳算法
 
-    private func updateStableSubject(rawRect: CGRect, rawAnchor: CGPoint) -> (CGRect, CGPoint) {
+    private func updateStableSubject(
+        rawRect: CGRect,
+        rawAnchor: CGPoint,
+        isLockedByUser: Bool = false
+    ) -> (CGRect, CGPoint) {
         guard let prevRect = smoothedSubjectRect, let prevAnchor = smoothedSubjectAnchor else {
             smoothedSubjectRect = rawRect
             smoothedSubjectAnchor = rawAnchor
@@ -727,8 +765,8 @@ final class CompositionEngine {
 
         let jumpDist = hypot(rawAnchor.x - prevAnchor.x, rawAnchor.y - prevAnchor.y)
 
-        // 离群瞬移防护：单帧突然跳远 (> 0.20) 需连续 3 帧稳定在新区域才切过去
-        if jumpDist > 0.20 {
+        // 用户手动点击锁定时跳过离群拦截，立刻丝滑吸附到新锁定目标
+        if !isLockedByUser && jumpDist > 0.20 {
             if let pending = pendingOutlierAnchor,
                hypot(rawAnchor.x - pending.x, rawAnchor.y - pending.y) < 0.11 {
                 pendingOutlierHits += 1

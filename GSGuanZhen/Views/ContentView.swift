@@ -3,11 +3,14 @@ import UIKit
 
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
+    @ObservedObject private var loc = LocalizationManager.shared
 
     @State private var focusPoint: CGPoint?
     @State private var showShutterFlash = false
     @State private var showPreviewSheet = false
+    @State private var showDarkroomSheet = false
     @State private var showMasterLibrary = false
+    @State private var showRecipeSheet = false
     @State private var pinchStartZoom: CGFloat = 1.0
 
     private let optimalColor = Color(red: 0.44, green: 0.93, blue: 0.98)
@@ -25,6 +28,9 @@ struct ContentView: View {
             }
         }
         .onAppear {
+            camera.onShutterFired = {
+                triggerFlashEffect()
+            }
             camera.start()
         }
         .onDisappear {
@@ -32,25 +38,47 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showPreviewSheet) {
             if let img = camera.lastCapturedImage {
-                PhotoPreviewSheet(image: img)
+                PhotoPreviewSheet(
+                    image: img,
+                    metadata: camera.lastCapturedMetadata,
+                    onOpenDarkroom: {
+                        showDarkroomSheet = true
+                    }
+                )
             }
+        }
+        .sheet(isPresented: $showDarkroomSheet) {
+            AIDarkroomView(initialImage: camera.lastCapturedImage)
         }
         .sheet(isPresented: $showMasterLibrary) {
             MasterLibrarySheet(camera: camera)
         }
+        .sheet(isPresented: $showRecipeSheet) {
+            RecipeSheetView(camera: camera)
+        }
     }
 
-    // MARK: - 主相机取景与控制界面
+    // MARK: - 主相机取景与双层极简控制界面
 
     private var cameraInterfaceView: some View {
         ZStack {
-            // 1. 全屏实时相机取景层（支持 60fps 硬件加速大师影调预览）
-            CameraPreviewView(session: camera.session) { viewPoint, devicePoint in
-                camera.focus(at: devicePoint)
-                triggerFocusIndicator(at: viewPoint)
-            }
+            // 1. 全屏实时相机取景层（60fps 硬件加速 3D LUT / 大师影调预览 + 轻点对焦锁物体 + iPhone 16 侧边快门）
+            CameraPreviewView(
+                session: camera.session,
+                cameraPosition: camera.cameraPosition,
+                overlayStore: camera.overlayStore,
+                onTapToFocusAndLock: { viewPoint, devicePoint, normalizedPortrait in
+                    camera.focusAndLock(at: devicePoint, normalizedPortraitPoint: normalizedPortrait)
+                    triggerFocusIndicator(at: viewPoint)
+                },
+                onHardwareShutter: {
+                    camera.requestCapturePhoto()
+                }
+            )
             .masterTonePreview(
+                lutID: camera.selectedLUTID,
                 preset: camera.feedback.activeMaster.tonePreset,
+                optics: camera.filmOptics,
                 isEnabled: camera.isMasterToneEnabled
             )
             .ignoresSafeArea()
@@ -68,9 +96,19 @@ struct ContentView: View {
                 pinchStartZoom = newVal
             }
 
-            // 2. 实时 AI 构图动态引导层（7 大当代构图 + 杂物穿帮警示 + 电影宽画幅遮幅）
+            // 1b. PRO 模式实时对焦峰值（冰蓝描边）与过曝斑马纹叠加层
+            if let assistImage = camera.proAssistOverlayImage,
+               (camera.isFocusPeakingEnabled || camera.isZebraEnabled) {
+                Image(uiImage: assistImage)
+                    .resizable()
+                    .scaledToFill()
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+
+            // 2. 独立 60fps 像素级校准构图引导层（订阅 TrackingOverlayStore，不触发本页重建）
             CompositionOverlayView(
-                feedback: camera.feedback,
+                store: camera.overlayStore,
                 aspectRatioMode: camera.aspectRatioMode,
                 isGridVisible: camera.isGridVisible,
                 isAIEnabled: camera.isAIEnabled,
@@ -78,7 +116,16 @@ struct ContentView: View {
             )
             .ignoresSafeArea()
 
-            // 3. 拍照瞬间快门暗闪效果
+            // 3. 倒计时自拍超大极简冰蓝数字
+            if camera.timerCountdownRemaining > 0 {
+                Text("\(camera.timerCountdownRemaining)")
+                    .font(.system(size: 112, weight: .ultraLight, design: .rounded))
+                    .foregroundColor(optimalColor)
+                    .shadow(color: .black.opacity(0.6), radius: 16)
+                    .allowsHitTesting(false)
+            }
+
+            // 4. 拍照瞬间快门暗闪效果
             if showShutterFlash {
                 Color.black
                     .opacity(0.65)
@@ -86,26 +133,43 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
 
-            // 4. 上下 HUD 控件层
-            VStack {
-                GuidanceHUDView(camera: camera) {
-                    showMasterLibrary = true
-                }
+            // 5. 上下 HUD 与双层 PRO 抽屉
+            VStack(spacing: 8) {
+                GuidanceHUDView(
+                    camera: camera,
+                    onOpenMasterLibrary: { showMasterLibrary = true },
+                    onOpenRecipes: { showRecipeSheet = true }
+                )
                 .padding(.top, 8)
+
+                // 可选实时冰川蓝 32 通道亮度直方图（右上悬浮）
+                if camera.isHistogramVisible {
+                    HStack {
+                        Spacer()
+                        LiveHistogramView(store: camera.overlayStore)
+                            .padding(.trailing, 14)
+                    }
+                    .transition(.opacity)
+                }
 
                 Spacer()
 
-                // 保存成功 Toast 提示
+                // 保存/配方加载 Toast 提示
                 if let toast = camera.saveToastMessage {
                     Text(toast)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 12.5, weight: .semibold))
                         .foregroundColor(.white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
                         .background(.ultraThinMaterial)
                         .clipShape(Capsule())
                         .transition(.opacity)
-                        .padding(.bottom, 8)
+                }
+
+                // 双层 PRO 专业抽屉（手动 M 档 / 32 套 3D LUT 与胶片光学 / 专业辅助）
+                if camera.isProDrawerOpen {
+                    ProControlsDrawerView(camera: camera)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
                 // 原生全焦段变焦胶囊 + 冰川浅蓝精密光学轮盘
@@ -118,16 +182,17 @@ struct ContentView: View {
                         onSelectPreset: { preset in
                             camera.setZoom(displayFactor: preset, ramp: true)
                             pinchStartZoom = preset
+                            AcousticHapticEngine.shared.playDialTick()
                         },
                         onDragZoom: { zoom in
                             camera.setZoom(displayFactor: zoom, ramp: false)
                             pinchStartZoom = zoom
                         }
                     )
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 4)
                 }
 
-                // 底部构图规则选择 + 快门栏
+                // 底部世界大师快捷条 + 快门栏
                 bottomControlPanel
             }
         }
@@ -135,7 +200,6 @@ struct ContentView: View {
 
     // MARK: - 底部控制栏
 
-    /// 将当前题材相关的世界摄影大师排在最前，方便实拍时一秒横向切换对比同题材不同大师
     private var orderedQuickMasters: [MasterStyle] {
         let activeDomain = camera.feedback.activeMaster.domain
         let sameDomain = MasterPhotographyLibrary.allMasters.filter { $0.domain == activeDomain }
@@ -145,10 +209,9 @@ struct ContentView: View {
 
     private var bottomControlPanel: some View {
         VStack(spacing: 14) {
-            // 世界摄影大师快捷切换条（AI 自动匹配 + 24 位大师按当前题材智能排序 + 大师库）
+            // 世界摄影大师 + 配方快捷切换条
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 9) {
-                    // AI 自动匹配世界大师胶囊
+                HStack(spacing: 8) {
                     let isAuto = camera.masterSelection.isAuto
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
@@ -158,35 +221,51 @@ struct ContentView: View {
                         HStack(spacing: 4) {
                             Image(systemName: "sparkles")
                                 .font(.system(size: 10.5, weight: .semibold))
-                            Text("AI 大师")
+                            Text(loc.t("AI 大师", en: "AI Auto", ja: "AI 自動"))
                                 .font(.system(size: 11.5, weight: isAuto ? .bold : .medium))
                         }
                         .foregroundColor(isAuto ? deepInk : .white.opacity(0.85))
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 11)
                         .padding(.vertical, 6)
                         .background(isAuto ? guideAccent : Color.white.opacity(0.10))
                         .clipShape(Capsule())
                     }
 
-                    // 全部大师库入口按钮
+                    // 配方 Recipe 快捷入口
                     Button {
-                        showMasterLibrary = true
+                        showRecipeSheet = true
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "square.grid.2x2")
+                            Image(systemName: "qrcode")
                                 .font(.system(size: 10, weight: .semibold))
-                            Text("灵感库")
+                            Text(loc.t("配方", en: "Recipes", ja: "レシピ"))
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                         .foregroundColor(guideAccent)
-                        .padding(.horizontal, 11)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 6)
                         .background(guideAccent.opacity(0.14))
                         .overlay(Capsule().stroke(guideAccent.opacity(0.42), lineWidth: 0.75))
                         .clipShape(Capsule())
                     }
 
-                    // 各国大师快捷胶囊
+                    // 全部大师库入口
+                    Button {
+                        showMasterLibrary = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "square.grid.2x2")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(loc.t("大师库", en: "Masters", ja: "巨匠"))
+                                .font(.system(size: 11.5, weight: .medium))
+                        }
+                        .foregroundColor(.white.opacity(0.88))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.10))
+                        .clipShape(Capsule())
+                    }
+
                     ForEach(orderedQuickMasters) { master in
                         let isSelected = camera.masterSelection.manualMaster?.id == master.id
                         let isAutoHighlighted = isAuto && camera.feedback.activeMaster.id == master.id
@@ -194,6 +273,7 @@ struct ContentView: View {
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 camera.selectMaster(master)
                             }
+                            AcousticHapticEngine.shared.playDialTick()
                         } label: {
                             HStack(spacing: 4) {
                                 Text(master.name)
@@ -221,40 +301,48 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
             }
 
-            // 缩略图 / 快门 / 前后摄切换
+            // 左：AI 暗房 / 最近照片复盘  |  中：冰川浅蓝呼吸快门  |  右：切换前后摄
             HStack {
-                // 左：最近拍摄照片预览
                 Button {
                     if camera.lastCapturedImage != nil {
                         showPreviewSheet = true
+                    } else {
+                        showDarkroomSheet = true
                     }
                 } label: {
-                    Group {
-                        if let img = camera.lastCapturedImage {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Image(systemName: "photo.on.rectangle")
-                                .font(.system(size: 20))
-                                .foregroundColor(.white.opacity(0.55))
+                    ZStack(alignment: .bottomTrailing) {
+                        Group {
+                            if let img = camera.lastCapturedImage {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                VStack(spacing: 2) {
+                                    Image(systemName: "wand.and.stars")
+                                        .font(.system(size: 17, weight: .medium))
+                                        .foregroundColor(guideAccent)
+                                    Text(loc.t("暗房", en: "Lab", ja: "暗室"))
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundColor(.white.opacity(0.75))
+                                }
+                            }
                         }
+                        .frame(width: 50, height: 50)
+                        .background(Color.white.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(guideAccent.opacity(0.45), lineWidth: 1)
+                        )
                     }
-                    .frame(width: 50, height: 50)
-                    .background(Color.white.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10)
-                            .stroke(Color.white.opacity(0.35), lineWidth: 1)
-                    )
                 }
 
                 Spacer()
 
-                // 中：冰川浅蓝呼吸快门按钮（AI 构图达标时外圈亮起纯净冰蓝微光）
+                // 冰川浅蓝呼吸快门（带倒计时取消 & 自动快门充能提示）
                 let isOptimal = camera.isAIEnabled && camera.feedback.isOptimal
                 Button {
-                    triggerCapture()
+                    camera.requestCapturePhoto()
                 } label: {
                     ZStack {
                         Circle()
@@ -262,35 +350,54 @@ struct ContentView: View {
                             .frame(width: 74, height: 74)
                             .shadow(color: isOptimal ? optimalColor.opacity(0.75) : .clear, radius: 12)
 
-                        Circle()
-                            .fill(isOptimal ? optimalColor.opacity(0.95) : .white)
-                            .frame(width: camera.isCapturing ? 54 : 60, height: camera.isCapturing ? 54 : 60)
-                            .animation(.easeInOut(duration: 0.1), value: camera.isCapturing)
+                        if camera.timerCountdownRemaining > 0 {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(optimalColor)
+                                .frame(width: 28, height: 28)
+                        } else {
+                            Circle()
+                                .fill(isOptimal ? optimalColor.opacity(0.95) : .white)
+                                .frame(width: camera.isCapturing ? 54 : 60, height: camera.isCapturing ? 54 : 60)
+                                .animation(.easeInOut(duration: 0.1), value: camera.isCapturing)
+                        }
                     }
                 }
                 .disabled(camera.isCapturing)
 
                 Spacer()
 
-                // 右：切换前后摄像头
-                Button {
-                    camera.switchCamera()
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath.camera")
-                        .font(.system(size: 22, weight: .medium))
-                        .foregroundColor(.white)
-                        .frame(width: 50, height: 50)
-                        .background(Color.white.opacity(0.15))
-                        .clipShape(Circle())
+                // 右：AI 暗房直通（长按）或前后摄切换（点击）
+                HStack(spacing: 10) {
+                    Button {
+                        showDarkroomSheet = true
+                    } label: {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundColor(guideAccent)
+                            .frame(width: 38, height: 38)
+                            .background(Color.white.opacity(0.12))
+                            .clipShape(Circle())
+                    }
+
+                    Button {
+                        camera.switchCamera()
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath.camera")
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundColor(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Color.white.opacity(0.15))
+                            .clipShape(Circle())
+                    }
                 }
             }
-            .padding(.horizontal, 34)
+            .padding(.horizontal, 26)
         }
-        .padding(.top, 14)
-        .padding(.bottom, 26)
+        .padding(.top, 12)
+        .padding(.bottom, 24)
         .background(
             LinearGradient(
-                colors: [Color.black.opacity(0.0), Color.black.opacity(0.72)],
+                colors: [Color.black.opacity(0.0), Color.black.opacity(0.76)],
                 startPoint: .top,
                 endPoint: .bottom
             )
@@ -305,15 +412,15 @@ struct ContentView: View {
             Image(systemName: "camera.fill")
                 .font(.system(size: 48))
                 .foregroundColor(guideAccent)
-            Text("需要相机访问权限")
+            Text(loc.t("需要相机访问权限", en: "Camera Access Required", ja: "カメラへのアクセスが必要です"))
                 .font(.title3.bold())
                 .foregroundColor(.white)
-            Text("请在「设置 → GS 观帧」中允许访问相机，以开启实时 AI 构图取景功能。")
+            Text(loc.t("请在「设置 → GS 观帧」中允许访问相机，以开启实时 AI 构图取景功能。", en: "Please enable Camera access in Settings for GS Frame.", ja: "設定からカメラアクセスを許可してください。"))
                 .font(.subheadline)
                 .foregroundColor(.white.opacity(0.75))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 36)
-            Button("前往系统设置") {
+            Button(loc.t("前往系统设置", en: "Open Settings", ja: "設定を開く")) {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
                     UIApplication.shared.open(url)
                 }
@@ -329,10 +436,7 @@ struct ContentView: View {
 
     // MARK: - 交互辅助
 
-    private func triggerCapture() {
-        let haptic = UIImpactFeedbackGenerator(style: .medium)
-        haptic.impactOccurred()
-
+    private func triggerFlashEffect() {
         withAnimation(.easeOut(duration: 0.08)) {
             showShutterFlash = true
         }
@@ -341,7 +445,6 @@ struct ContentView: View {
                 showShutterFlash = false
             }
         }
-        camera.capturePhoto()
     }
 
     private func triggerFocusIndicator(at point: CGPoint) {
@@ -355,12 +458,5 @@ struct ContentView: View {
                 }
             }
         }
-    }
-
-    private func formatZoom(_ factor: CGFloat) -> String {
-        if abs(factor - 0.5) < 0.05 {
-            return ".5x"
-        }
-        return "\(Int(factor.rounded()))x"
     }
 }

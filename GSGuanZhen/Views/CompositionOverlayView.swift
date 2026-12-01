@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// GS 观帧 2.0 现代构图实时取景引导层
-/// 支持 7 大当代构图动态矢量叠加 + 真实画框高亮 + 边缘杂物红光警示 + 电影宽画幅遮幅 + 双模式水平仪
+/// GS 观帧 / GS Frame v4.0 零卡顿像素级精准引导层
+/// 独立订阅 TrackingOverlayStore（30-60fps 硬件光流平滑重绘，不触发主界面重建）
 struct CompositionOverlayView: View {
-    let feedback: CompositionFeedback
+    @ObservedObject var store: TrackingOverlayStore
     let aspectRatioMode: AspectRatioMode
     let isGridVisible: Bool
     let isAIEnabled: Bool
@@ -12,46 +12,65 @@ struct CompositionOverlayView: View {
     private let optimalColor = Color(red: 0.44, green: 0.93, blue: 0.98)
     private let guideAccent = Color(red: 0.58, green: 0.84, blue: 1.00)
     private let clutterWarningColor = Color(red: 0.98, green: 0.45, blue: 0.46)
-    private let smoothSpring = Animation.interactiveSpring(response: 0.28, dampingFraction: 0.92)
+    private let smoothSpring = Animation.interactiveSpring(response: 0.22, dampingFraction: 0.92)
+
+    private func mappedRect(_ normalized: CGRect, fallbackSize: CGSize) -> CGRect {
+        if let converter = store.normalizedRectToLayerRect {
+            let converted = converter(normalized)
+            if converted.width > 1 && converted.height > 1 {
+                return converted
+            }
+        }
+        return CGRect(
+            x: normalized.minX * fallbackSize.width,
+            y: normalized.minY * fallbackSize.height,
+            width: normalized.width * fallbackSize.width,
+            height: normalized.height * fallbackSize.height
+        )
+    }
+
+    private func mappedPoint(_ normalized: CGPoint, fallbackSize: CGSize) -> CGPoint {
+        if let converter = store.normalizedPointToLayerPoint {
+            let pt = converter(normalized)
+            if pt != .zero {
+                return pt
+            }
+        }
+        return CGPoint(x: normalized.x * fallbackSize.width, y: normalized.y * fallbackSize.height)
+    }
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
-            let activeColor = feedback.isOptimal ? optimalColor : guideAccent
+            let activeColor = store.isOptimal ? optimalColor : guideAccent
 
             ZStack {
                 // 1. 世界大师专属几何骨架 + 7 大当代构图矢量辅助线
                 if isGridVisible {
                     ModernCompositionGridView(
-                        geometry: feedback.activeMaster.overlayGeometry,
-                        rule: feedback.appliedRule,
-                        spiralOrientation: feedback.spiralOrientation,
-                        gazeDirection: feedback.gazeDirection,
-                        isOptimal: feedback.isOptimal,
+                        geometry: store.activeOverlayGeometry,
+                        rule: store.appliedRule,
+                        spiralOrientation: store.spiralOrientation,
+                        gazeDirection: store.gazeDirection,
+                        isOptimal: store.isOptimal,
                         accentColor: activeColor
                     )
                     .allowsHitTesting(false)
                 }
 
-                // 2. AI 实时引导可视化
+                // 2. AI 实时引导可视化（全部坐标均经 previewLayer 像素级校准）
                 if isAIEnabled {
-                    // 边缘杂物穿帮红光警示条
-                    if !feedback.lighting.clutterEdges.isEmpty {
+                    if !store.clutterEdges.isEmpty {
                         ClutterEdgeWarningView(
-                            edges: feedback.lighting.clutterEdges,
+                            edges: store.clutterEdges,
                             warningColor: clutterWarningColor
                         )
                         .allowsHitTesting(false)
                     }
 
                     // 框式构图：高亮 Vision 真实检测到的门窗/建筑外框
-                    if feedback.appliedRule == .frameInFrame, let box = feedback.framingBox {
-                        let boxRect = CGRect(
-                            x: box.minX * size.width,
-                            y: box.minY * size.height,
-                            width: box.width * size.width,
-                            height: box.height * size.height
-                        )
+                    if store.appliedRule == .frameInFrame, let box = store.framingBox {
+                        let boxRect = mappedRect(box, fallbackSize: size)
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(
                                 activeColor.opacity(0.72),
@@ -64,49 +83,69 @@ struct CompositionOverlayView: View {
 
                     // 水平仪（常规水平线 / 俯拍双十字）
                     HorizonIndicatorView(
-                        horizon: feedback.horizon,
+                        horizon: store.horizon,
                         optimalColor: optimalColor,
                         accentColor: guideAccent
                     )
                     .allowsHitTesting(false)
 
-                    // 主体追踪极细光学四角框
-                    if let rect = feedback.subjectRect {
-                        let frameRect = CGRect(
-                            x: rect.minX * size.width,
-                            y: rect.minY * size.height,
-                            width: rect.width * size.width,
-                            height: rect.height * size.height
-                        )
-                        SubjectCornerBox(color: activeColor, isOptimal: feedback.isOptimal)
-                            .frame(width: max(36, frameRect.width), height: max(36, frameRect.height))
-                            .position(x: frameRect.midX, y: frameRect.midY)
-                            .animation(smoothSpring, value: frameRect)
+                    // 主体追踪极细光学四角框（支持轻点锁定标识）
+                    if let rect = store.subjectRect {
+                        let frameRect = mappedRect(rect, fallbackSize: size)
+                        ZStack(alignment: .topLeading) {
+                            SubjectCornerBox(color: activeColor, isOptimal: store.isOptimal)
+                            if store.isTargetLocked, let label = store.lockedTargetLabel {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "lock.fill")
+                                        .font(.system(size: 8, weight: .bold))
+                                    Text(label)
+                                        .font(.system(size: 9.5, weight: .bold))
+                                }
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(activeColor)
+                                .clipShape(Capsule())
+                                .offset(y: -18)
+                            }
+                        }
+                        .frame(width: max(38, frameRect.width), height: max(38, frameRect.height))
+                        .position(x: frameRect.midX, y: frameRect.midY)
+                        .animation(smoothSpring, value: frameRect)
                     }
 
-                    // 目标锚点 + 丝滑动态指引箭头
-                    if let subjectPt = feedback.subjectAnchor,
-                       let targetPt = feedback.targetAnchor {
-                        let start = CGPoint(x: subjectPt.x * size.width, y: subjectPt.y * size.height)
+                    // 目标锚点 + 丝滑动态指引箭头 + 自动快门 0.6s 环形充能进度
+                    if let subjectPt = store.subjectAnchor,
+                       let targetPt = store.targetAnchor {
+                        let start = mappedPoint(subjectPt, fallbackSize: size)
                         let end = CGPoint(x: targetPt.x * size.width, y: targetPt.y * size.height)
                         let pixelDistance = hypot(end.x - start.x, end.y - start.y)
 
-                        TargetAnchorRing(color: activeColor, isOptimal: feedback.isOptimal)
-                            .position(end)
-                            .animation(smoothSpring, value: end)
+                        ZStack {
+                            TargetAnchorRing(color: activeColor, isOptimal: store.isOptimal)
+                            if store.autoShutterProgress > 0.02 {
+                                Circle()
+                                    .trim(from: 0, to: CGFloat(store.autoShutterProgress))
+                                    .stroke(optimalColor, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                    .frame(width: 44, height: 44)
+                            }
+                        }
+                        .position(end)
+                        .animation(smoothSpring, value: end)
 
                         Circle()
                             .fill(activeColor)
                             .frame(width: 6.5, height: 6.5)
                             .overlay(
                                 Circle()
-                                    .stroke(Color.white.opacity(0.85), lineWidth: 1)
+                                    .stroke(Color.white.opacity(0.88), lineWidth: 1)
                             )
                             .shadow(color: activeColor.opacity(0.65), radius: 5)
                             .position(start)
                             .animation(smoothSpring, value: start)
 
-                        if !feedback.isOptimal && pixelDistance > 28 {
+                        if !store.isOptimal && pixelDistance > 28 {
                             AlignmentArrowShape(start: start, end: end)
                                 .stroke(
                                     activeColor.opacity(0.88),
@@ -119,9 +158,9 @@ struct CompositionOverlayView: View {
                     }
                 }
 
-                // 3. 电影宽画幅遮幅（16:9 / 2.35:1）
+                // 3. 6 大经典画幅光学遮幅（3:2 / 16:9 / 1:1 / 65:24 XPan / 2.39:1）
                 if let ratio = aspectRatioMode.targetRatio {
-                    CinemaLetterboxOverlay(ratio: ratio, label: aspectRatioMode.rawValue)
+                    CinemaLetterboxOverlay(ratio: ratio, label: aspectRatioMode.badgeSubtitle)
                         .allowsHitTesting(false)
                 }
 
@@ -627,7 +666,7 @@ private struct CinemaLetterboxOverlay: View {
                 Spacer()
                     .frame(height: frameHeight)
                     .overlay(alignment: .bottomTrailing) {
-                        Text("CINEMA \(label)")
+                        Text(label)
                             .font(.system(size: 9, weight: .bold, design: .monospaced))
                             .tracking(1.0)
                             .foregroundColor(.white.opacity(0.65))
