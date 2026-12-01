@@ -45,6 +45,8 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var lastCapturedImage: UIImage?
     @Published var saveToastMessage: String?
     @Published var displayZoomFactor: CGFloat = 1.0
+    @Published var minDisplayZoomFactor: CGFloat = 1.0
+    @Published var maxDisplayZoomFactor: CGFloat = 10.0
     @Published var availableZoomPresets: [CGFloat] = [1.0, 2.0]
 
     private let sessionQueue = DispatchQueue(label: "com.gs.guanzhen.camera.session")
@@ -203,41 +205,82 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     private func configureZoomPresetsLocked(for device: AVCaptureDevice, position: AVCaptureDevice.Position) {
+        let hwMin = device.minAvailableVideoZoomFactor
+        let hwMax = device.maxAvailableVideoZoomFactor
+
         guard position == .back else {
             baseOneXZoomFactor = 1.0
+            let frontMax = max(1.0, min(hwMax, 5.0))
             DispatchQueue.main.async {
+                self.minDisplayZoomFactor = 1.0
+                self.maxDisplayZoomFactor = frontMax
                 self.availableZoomPresets = [1.0]
                 self.displayZoomFactor = 1.0
             }
             return
         }
 
-        // 若包含超广角镜头，第一个切换点即为等效 1x 广角
+        // 读取虚拟多摄的所有物理镜头切换点（与 iPhone 原生相机倍率完全一致）
+        let switches = device.virtualDeviceSwitchOverVideoZoomFactors.map { CGFloat(truncating: $0) }
         let hasUltraWide = device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera
-        let oneX: CGFloat
-        if hasUltraWide, let firstSwitch = device.virtualDeviceSwitchOverVideoZoomFactors.first {
-            oneX = CGFloat(truncating: firstSwitch)
-        } else {
-            oneX = 1.0
-        }
+        let oneX: CGFloat = (hasUltraWide && !switches.isEmpty) ? switches[0] : 1.0
         baseOneXZoomFactor = oneX
+
+        // 提取真实的光学长焦倍率（例如 Pro 机型的 3x 或 5x，或双摄的 2x）
+        var opticalTeleZoom: CGFloat? = nil
+        if hasUltraWide, switches.count >= 2 {
+            opticalTeleZoom = (switches[1] / oneX * 2.0).rounded() / 2.0
+        } else if !hasUltraWide, let firstSwitch = switches.first {
+            opticalTeleZoom = (firstSwitch / oneX * 2.0).rounded() / 2.0
+        }
+
+        // 与 iPhone 原生照片模式完全一致的最小 / 最大显示倍率
+        let minDisplay = max(0.5, (hwMin / oneX * 10.0).rounded() / 10.0)
+        let nativePhotoCap: CGFloat
+        if let tele = opticalTeleZoom {
+            if tele >= 4.5 {
+                nativePhotoCap = 25.0   // 5x 潜望长焦机型（如 15 Pro Max / 16 Pro 系列）
+            } else if tele >= 2.5 {
+                nativePhotoCap = 15.0   // 3x 长焦机型（如 13/14/15 Pro）
+            } else {
+                nativePhotoCap = 10.0   // 2x 光学长焦机型
+            }
+        } else if hasUltraWide {
+            nativePhotoCap = 10.0       // 广角+超广角双摄机型
+        } else {
+            nativePhotoCap = 5.0        // 单摄机型
+        }
+        let maxDisplay = max(1.0, min(hwMax / oneX, nativePhotoCap))
 
         // 默认切到 1x 广角
         do {
             try device.lockForConfiguration()
-            device.videoZoomFactor = max(device.minAvailableVideoZoomFactor, min(oneX, device.maxAvailableVideoZoomFactor))
+            device.videoZoomFactor = max(hwMin, min(oneX, hwMax))
             device.unlockForConfiguration()
         } catch {}
 
+        // 组装本机原生焦段快捷预设（如 0.5 / 1 / 2 / 3 或 0.5 / 1 / 2 / 5）
         var presets: [CGFloat] = []
-        if hasUltraWide { presets.append(0.5) }
+        if hasUltraWide { presets.append(minDisplay) }
         presets.append(1.0)
-        if device.maxAvailableVideoZoomFactor >= oneX * 2.0 {
+        if maxDisplay >= 2.0 {
             presets.append(2.0)
+        }
+        if let tele = opticalTeleZoom, tele >= 2.5, tele <= maxDisplay {
+            presets.append(tele)
+        }
+        // 去重并升序
+        var uniquePresets: [CGFloat] = []
+        for p in presets.sorted() {
+            if !uniquePresets.contains(where: { abs($0 - p) < 0.08 }) {
+                uniquePresets.append(p)
+            }
         }
 
         DispatchQueue.main.async {
-            self.availableZoomPresets = presets
+            self.minDisplayZoomFactor = minDisplay
+            self.maxDisplayZoomFactor = maxDisplay
+            self.availableZoomPresets = uniquePresets
             self.displayZoomFactor = 1.0
         }
     }
@@ -276,17 +319,18 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     func setZoom(displayFactor: CGFloat, ramp: Bool = true) {
+        let maxDisplay = maxDisplayZoomFactor
         sessionQueue.async { [weak self] in
             guard let self, let device = self.videoInput?.device else { return }
             let targetHardwareZoom = displayFactor * self.baseOneXZoomFactor
             let minZ = device.minAvailableVideoZoomFactor
-            let maxZ = min(device.maxAvailableVideoZoomFactor, self.baseOneXZoomFactor * 6.0)
+            let maxZ = min(device.maxAvailableVideoZoomFactor, self.baseOneXZoomFactor * maxDisplay)
             let clamped = max(minZ, min(targetHardwareZoom, maxZ))
 
             do {
                 try device.lockForConfiguration()
                 if ramp {
-                    device.ramp(toVideoZoomFactor: clamped, withRate: 8.0)
+                    device.ramp(toVideoZoomFactor: clamped, withRate: 10.0)
                 } else {
                     device.cancelVideoZoomRamp()
                     device.videoZoomFactor = clamped

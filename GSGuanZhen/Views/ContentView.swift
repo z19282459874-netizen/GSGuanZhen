@@ -108,46 +108,29 @@ struct ContentView: View {
                         .padding(.bottom, 8)
                 }
 
-                // 焦段快捷切换胶囊（0.5x / 1x / 2x）
-                if camera.availableZoomPresets.count > 1 {
-                    zoomPresetBar
-                        .padding(.bottom, 10)
+                // 原生全焦段变焦胶囊 + 冰川浅蓝精密光学轮盘
+                if camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
+                    ZoomWheelView(
+                        currentZoom: camera.displayZoomFactor,
+                        minZoom: camera.minDisplayZoomFactor,
+                        maxZoom: camera.maxDisplayZoomFactor,
+                        presets: camera.availableZoomPresets,
+                        onSelectPreset: { preset in
+                            camera.setZoom(displayFactor: preset, ramp: true)
+                            pinchStartZoom = preset
+                        },
+                        onDragZoom: { zoom in
+                            camera.setZoom(displayFactor: zoom, ramp: false)
+                            pinchStartZoom = zoom
+                        }
+                    )
+                    .padding(.bottom, 10)
                 }
 
                 // 底部构图规则选择 + 快门栏
                 bottomControlPanel
             }
         }
-    }
-
-    // MARK: - 焦段切换胶囊
-
-    private var zoomPresetBar: some View {
-        HStack(spacing: 8) {
-            ForEach(camera.availableZoomPresets, id: \.self) { preset in
-                let isSelected = abs(camera.displayZoomFactor - preset) < 0.22
-                Button {
-                    camera.setZoom(displayFactor: preset, ramp: true)
-                    pinchStartZoom = preset
-                } label: {
-                    Text(formatZoom(preset))
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundColor(isSelected ? guideAccent : .white.opacity(0.85))
-                        .frame(width: 34, height: 34)
-                        .background(isSelected ? guideAccent.opacity(0.18) : Color.black.opacity(0.28))
-                        .overlay(
-                            Circle()
-                                .stroke(isSelected ? guideAccent.opacity(0.75) : Color.clear, lineWidth: 0.85)
-                        )
-                        .clipShape(Circle())
-                }
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(.ultraThinMaterial)
-        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.6))
-        .clipShape(Capsule())
     }
 
     // MARK: - 底部控制栏
