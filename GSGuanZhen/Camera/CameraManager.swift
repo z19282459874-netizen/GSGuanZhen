@@ -334,7 +334,7 @@ final class CameraManager: NSObject, ObservableObject {
         let masterNames = [LocalizationManager.shared.t("AI 自动大师", en: "AI Auto Master", ja: "AI 自動巨匠")] +
             MasterPhotographyLibrary.allMasters.map(\.name)
         let masterPicker = AVCaptureIndexPicker(
-            localizedTitle: LocalizationManager.shared.t("大师流派", en: "Master Style", ja: "巨匠スタイル"),
+            LocalizationManager.shared.t("大师流派", en: "Master Style", ja: "巨匠スタイル"),
             symbolName: "sparkles",
             localizedIndexTitles: masterNames
         )
@@ -352,7 +352,7 @@ final class CameraManager: NSObject, ObservableObject {
         let lutNames = [LocalizationManager.shared.t("跟随大师", en: "Follow Master", ja: "巨匠連動")] +
             FilmLUTLibrary.allLUTs.map(\.localizedName)
         let lutPicker = AVCaptureIndexPicker(
-            localizedTitle: LocalizationManager.shared.t("电影 LUT", en: "3D LUT", ja: "シネマLUT"),
+            LocalizationManager.shared.t("电影 LUT", en: "3D LUT", ja: "シネマLUT"),
             symbolName: "camera.filters",
             localizedIndexTitles: lutNames
         )

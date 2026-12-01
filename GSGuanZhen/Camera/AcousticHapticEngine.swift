@@ -125,7 +125,7 @@ final class AcousticHapticEngine {
                 relativeTime: 0.045
             )
             let pattern = try CHHapticPattern(events: [firstCurtain, secondCurtain], parameters: [])
-            let player = try engine.makePlayer(withPattern: pattern)
+            let player = try engine.makePlayer(with: pattern)
             try player.start(atTime: 0)
         } catch {
             rigidImpact.impactOccurred(intensity: 0.9)
