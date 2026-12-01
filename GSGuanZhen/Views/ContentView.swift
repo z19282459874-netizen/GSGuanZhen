@@ -59,9 +59,10 @@ struct ContentView: View {
                 pinchStartZoom = newVal
             }
 
-            // 2. 实时 AI 构图动态引导层
+            // 2. 实时 AI 构图动态引导层（7 大当代构图 + 杂物穿帮警示 + 电影宽画幅遮幅）
             CompositionOverlayView(
                 feedback: camera.feedback,
+                aspectRatioMode: camera.aspectRatioMode,
                 isGridVisible: camera.isGridVisible,
                 isAIEnabled: camera.isAIEnabled,
                 focusIndicatorPoint: focusPoint
@@ -140,30 +141,28 @@ struct ContentView: View {
     // MARK: - 底部控制栏
 
     private var bottomControlPanel: some View {
-        VStack(spacing: 16) {
-            // 构图规则选择器
-            HStack(spacing: 24) {
-                ForEach(CompositionRule.allCases) { rule in
-                    let isSelected = camera.preferredRule == rule
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            camera.preferredRule = rule
-                        }
-                    } label: {
-                        Text(rule.rawValue)
-                            .font(.system(size: 13, weight: isSelected ? .bold : .medium))
-                            .foregroundColor(isSelected ? guideAccent : .white.opacity(0.68))
-                            .padding(.vertical, 4)
-                            .overlay(alignment: .bottom) {
-                                if isSelected {
-                                    Capsule()
-                                        .fill(guideAccent)
-                                        .frame(width: 18, height: 2.5)
-                                        .offset(y: 4)
-                                }
+        VStack(spacing: 14) {
+            // 8 档当代构图流派横向滚动选择器
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 14) {
+                    ForEach(CompositionRule.allCases) { rule in
+                        let isSelected = camera.preferredRule == rule
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                camera.preferredRule = rule
                             }
+                        } label: {
+                            Text(rule.rawValue)
+                                .font(.system(size: 12.5, weight: isSelected ? .bold : .medium))
+                                .foregroundColor(isSelected ? .black : .white.opacity(0.82))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(isSelected ? guideAccent : Color.white.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
                     }
                 }
+                .padding(.horizontal, 18)
             }
 
             // 缩略图 / 快门 / 前后摄切换

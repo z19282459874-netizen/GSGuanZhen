@@ -17,6 +17,7 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
     @Published var flashMode: AVCaptureDevice.FlashMode = .auto
+    @Published var aspectRatioMode: AspectRatioMode = .full
     @Published var cameraPosition: AVCaptureDevice.Position = .back
     @Published var isGridVisible: Bool = true
     @Published var isAIEnabled: Bool = true {
@@ -430,11 +431,41 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
             return
         }
 
-        if let image = UIImage(data: data) {
+        let currentRatio = aspectRatioMode
+        if let rawImage = UIImage(data: data) {
+            let finalImage = Self.cropImageIfNeeded(rawImage, mode: currentRatio)
+            let finalData = (currentRatio == .full)
+                ? data
+                : (finalImage.jpegData(compressionQuality: 0.94) ?? data)
+
             DispatchQueue.main.async {
-                self.lastCapturedImage = image
+                self.lastCapturedImage = finalImage
             }
+            savePhotoToLibrary(finalData)
+        } else {
+            savePhotoToLibrary(data)
         }
-        savePhotoToLibrary(data)
+    }
+
+    /// 宽画幅模式下自动居中裁切为 16:9 或 2.35:1 电影感成片
+    private static func cropImageIfNeeded(_ image: UIImage, mode: AspectRatioMode) -> UIImage {
+        guard let targetRatio = mode.targetRatio else { return image }
+
+        // 先规范化方向，保证 CGImage 宽高与显示方向一致
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1.0
+        let normalized = UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+
+        guard let cg = normalized.cgImage else { return image }
+        let width = CGFloat(cg.width)
+        let height = CGFloat(cg.height)
+        let cropHeight = min(height, width / targetRatio)
+        let cropY = max(0, (height - cropHeight) / 2.0)
+        let cropRect = CGRect(x: 0, y: cropY, width: width, height: cropHeight).integral
+
+        guard let cropped = cg.cropping(to: cropRect) else { return normalized }
+        return UIImage(cgImage: cropped, scale: 1.0, orientation: .up)
     }
 }

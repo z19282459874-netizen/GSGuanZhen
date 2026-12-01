@@ -1,14 +1,17 @@
 import SwiftUI
 
-/// 取景器实时 AI 构图引导层：辅助线 + 四角主体追踪框 + 目标锚点 + 动态对齐箭头 + 水平仪
+/// GS 观帧 2.0 现代构图实时取景引导层
+/// 支持 7 大当代构图动态矢量叠加 + 真实画框高亮 + 边缘杂物红光警示 + 电影宽画幅遮幅 + 双模式水平仪
 struct CompositionOverlayView: View {
     let feedback: CompositionFeedback
+    let aspectRatioMode: AspectRatioMode
     let isGridVisible: Bool
     let isAIEnabled: Bool
     let focusIndicatorPoint: CGPoint?
 
     private let optimalColor = Color(red: 0.22, green: 0.88, blue: 0.56)
     private let guideAccent = Color(red: 0.98, green: 0.84, blue: 0.35)
+    private let clutterWarningColor = Color(red: 0.98, green: 0.32, blue: 0.30)
 
     var body: some View {
         GeometryReader { geo in
@@ -16,14 +19,47 @@ struct CompositionOverlayView: View {
             let activeColor = feedback.isOptimal ? optimalColor : guideAccent
 
             ZStack {
-                // 1. 构图辅助网格（三分法 / 中心十字）
+                // 1. 7 大当代构图矢量辅助线（动态适配当前流派）
                 if isGridVisible {
-                    CompositionGridView(rule: feedback.appliedRule)
-                        .allowsHitTesting(false)
+                    ModernCompositionGridView(
+                        rule: feedback.appliedRule,
+                        spiralOrientation: feedback.spiralOrientation,
+                        gazeDirection: feedback.gazeDirection,
+                        isOptimal: feedback.isOptimal,
+                        accentColor: activeColor
+                    )
+                    .allowsHitTesting(false)
                 }
 
                 // 2. AI 实时引导可视化
                 if isAIEnabled {
+                    // 边缘杂物穿帮红光警示条
+                    if !feedback.lighting.clutterEdges.isEmpty {
+                        ClutterEdgeWarningView(
+                            edges: feedback.lighting.clutterEdges,
+                            warningColor: clutterWarningColor
+                        )
+                        .allowsHitTesting(false)
+                    }
+
+                    // 框式构图：高亮 Vision 真实检测到的门窗/建筑外框
+                    if feedback.appliedRule == .frameInFrame, let box = feedback.framingBox {
+                        let boxRect = CGRect(
+                            x: box.minX * size.width,
+                            y: box.minY * size.height,
+                            width: box.width * size.width,
+                            height: box.height * size.height
+                        )
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(
+                                activeColor.opacity(0.85),
+                                style: StrokeStyle(lineWidth: 2, dash: [8, 5])
+                            )
+                            .frame(width: max(60, boxRect.width), height: max(60, boxRect.height))
+                            .position(x: boxRect.midX, y: boxRect.midY)
+                            .animation(.easeOut(duration: 0.16), value: boxRect)
+                    }
+
                     // 水平仪（常规水平线 / 俯拍双十字）
                     HorizonIndicatorView(
                         horizon: feedback.horizon,
@@ -53,12 +89,10 @@ struct CompositionOverlayView: View {
                         let end = CGPoint(x: targetPt.x * size.width, y: targetPt.y * size.height)
                         let pixelDistance = hypot(end.x - start.x, end.y - start.y)
 
-                        // 目标构图锚点圆环
                         TargetAnchorRing(color: activeColor, isOptimal: feedback.isOptimal)
                             .position(end)
                             .animation(.easeOut(duration: 0.18), value: end)
 
-                        // 主体中心点
                         Circle()
                             .fill(activeColor)
                             .frame(width: 8, height: 8)
@@ -66,7 +100,6 @@ struct CompositionOverlayView: View {
                             .position(start)
                             .animation(.easeOut(duration: 0.14), value: start)
 
-                        // 当偏移超出阈值时，绘制主体 -> 目标锚点的动态对齐箭头
                         if !feedback.isOptimal && pixelDistance > 26 {
                             AlignmentArrowShape(start: start, end: end)
                                 .stroke(
@@ -79,7 +112,13 @@ struct CompositionOverlayView: View {
                     }
                 }
 
-                // 3. 点击对焦反馈框
+                // 3. 电影宽画幅遮幅（16:9 / 2.35:1）
+                if let ratio = aspectRatioMode.targetRatio {
+                    CinemaLetterboxOverlay(ratio: ratio, label: aspectRatioMode.rawValue)
+                        .allowsHitTesting(false)
+                }
+
+                // 4. 点击对焦反馈框
                 if let focusPt = focusIndicatorPoint {
                     RoundedRectangle(cornerRadius: 4)
                         .stroke(guideAccent, lineWidth: 1.5)
@@ -93,47 +132,322 @@ struct CompositionOverlayView: View {
     }
 }
 
-// MARK: - 辅助网格
+// MARK: - 7 大现代构图动态矢量辅助线
 
-private struct CompositionGridView: View {
+private struct ModernCompositionGridView: View {
     let rule: CompositionRule
+    let spiralOrientation: SpiralOrientation
+    let gazeDirection: GazeDirection
+    let isOptimal: Bool
+    let accentColor: Color
 
     var body: some View {
         Canvas { context, size in
-            let lineColor = Color.white.opacity(0.24)
-            let lineWidth: CGFloat = 0.75
+            let baseLine = Color.white.opacity(0.24)
+            let highlightLine = accentColor.opacity(isOptimal ? 0.58 : 0.42)
 
-            if rule == .center {
-                var path = Path()
-                path.move(to: CGPoint(x: size.width / 2, y: 0))
-                path.addLine(to: CGPoint(x: size.width / 2, y: size.height))
-                path.move(to: CGPoint(x: 0, y: size.height / 2))
-                path.addLine(to: CGPoint(x: size.width, y: size.height / 2))
-                context.stroke(path, with: .color(lineColor), lineWidth: lineWidth)
+            switch rule {
+            case .goldenSpiral, .auto:
+                drawGoldenSpiral(context: &context, size: size, orientation: spiralOrientation, lineColor: highlightLine, gridColor: baseLine)
+
+            case .negativeSpace:
+                drawNegativeSpaceGuide(context: &context, size: size, gaze: gazeDirection, accent: highlightLine, base: baseLine)
+
+            case .frameInFrame:
+                drawFrameInFrameGuide(context: &context, size: size, accent: highlightLine, base: baseLine)
+
+            case .diagonal:
+                drawDiagonalGuide(context: &context, size: size, accent: highlightLine, base: baseLine)
+
+            case .symmetry:
+                drawSymmetryGuide(context: &context, size: size, accent: highlightLine, base: baseLine)
+
+            case .leadingLines:
+                drawLeadingLinesGuide(context: &context, size: size, accent: highlightLine, base: baseLine)
+
+            case .ruleOfThirds:
+                drawRuleOfThirds(context: &context, size: size, lineColor: baseLine)
+            }
+        }
+    }
+
+    private func drawRuleOfThirds(context: inout GraphicsContext, size: CGSize, lineColor: Color) {
+        var path = Path()
+        for i in 1...2 {
+            let x = size.width * CGFloat(i) / 3.0
+            let y = size.height * CGFloat(i) / 3.0
+            path.move(to: CGPoint(x: x, y: 0))
+            path.addLine(to: CGPoint(x: x, y: size.height))
+            path.move(to: CGPoint(x: 0, y: y))
+            path.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        context.stroke(path, with: .color(lineColor), lineWidth: 0.75)
+
+        let dotColor = Color.white.opacity(0.45)
+        for ix in 1...2 {
+            for iy in 1...2 {
+                let pt = CGPoint(x: size.width * CGFloat(ix) / 3.0, y: size.height * CGFloat(iy) / 3.0)
+                context.fill(Path(ellipseIn: CGRect(x: pt.x - 2, y: pt.y - 2, width: 4, height: 4)), with: .color(dotColor))
+            }
+        }
+    }
+
+    /// 黄金分割斐波那契螺线（4 象限自动镜像翻转）
+    private func drawGoldenSpiral(
+        context: inout GraphicsContext,
+        size: CGSize,
+        orientation: SpiralOrientation,
+        lineColor: Color,
+        gridColor: Color
+    ) {
+        let phi: CGFloat = 0.6180339887
+        let invPhi: CGFloat = 1.0 - phi
+
+        // 绘制细微黄金分割辅助线
+        var grid = Path()
+        for gx in [invPhi, phi] {
+            grid.move(to: CGPoint(x: size.width * gx, y: 0))
+            grid.addLine(to: CGPoint(x: size.width * gx, y: size.height))
+        }
+        for gy in [invPhi, phi] {
+            grid.move(to: CGPoint(x: 0, y: size.height * gy))
+            grid.addLine(to: CGPoint(x: size.width, y: size.height * gy))
+        }
+        context.stroke(grid, with: .color(gridColor.opacity(0.65)), lineWidth: 0.6)
+
+        // 在标准单位矩形内生成对数黄金螺线采样点，再映射到目标象限
+        let eye = orientation.focalPoint
+        let flipX: CGFloat = (orientation == .topLeft || orientation == .bottomLeft) ? -1 : 1
+        let flipY: CGFloat = (orientation == .bottomLeft || orientation == .bottomRight) ? -1 : 1
+
+        var spiral = Path()
+        let steps = 96
+        let maxTheta: CGFloat = 3.25 * .pi
+        let b: CGFloat = 0.3063489 // 黄金螺线增长率 (ln(phi) / (pi/2))
+
+        for i in 0...steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let theta = t * maxTheta
+            let r = 0.012 * exp(b * theta)
+            let nx = eye.x + flipX * r * cos(theta) * 1.12
+            let ny = eye.y + flipY * r * sin(theta) * 0.85
+            let pt = CGPoint(x: nx * size.width, y: ny * size.height)
+            if i == 0 {
+                spiral.move(to: pt)
             } else {
-                var path = Path()
-                for i in 1...2 {
-                    let x = size.width * CGFloat(i) / 3.0
-                    let y = size.height * CGFloat(i) / 3.0
-                    path.move(to: CGPoint(x: x, y: 0))
-                    path.addLine(to: CGPoint(x: x, y: size.height))
-                    path.move(to: CGPoint(x: 0, y: y))
-                    path.addLine(to: CGPoint(x: size.width, y: y))
-                }
-                context.stroke(path, with: .color(lineColor), lineWidth: lineWidth)
+                spiral.addLine(to: pt)
+            }
+        }
+        context.stroke(spiral, with: .color(lineColor), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+    }
 
-                // 四个三分交点微亮提示
-                let dotColor = Color.white.opacity(0.42)
-                for ix in 1...2 {
-                    for iy in 1...2 {
-                        let pt = CGPoint(
-                            x: size.width * CGFloat(ix) / 3.0,
-                            y: size.height * CGFloat(iy) / 3.0
-                        )
-                        let dotRect = CGRect(x: pt.x - 2, y: pt.y - 2, width: 4, height: 4)
-                        context.fill(Path(ellipseIn: dotRect), with: .color(dotColor))
-                    }
+    /// 视线留白 / 负空间极简呼吸区
+    private func drawNegativeSpaceGuide(
+        context: inout GraphicsContext,
+        size: CGSize,
+        gaze: GazeDirection,
+        accent: Color,
+        base: Color
+    ) {
+        let leaveRight = (gaze != .left)
+        let splitX = size.width * (leaveRight ? 0.38 : 0.62)
+
+        // 留白呼吸区轻盈底色
+        let breathRect = leaveRight
+            ? CGRect(x: splitX, y: 0, width: size.width - splitX, height: size.height)
+            : CGRect(x: 0, y: 0, width: splitX, height: size.height)
+        context.fill(Path(breathRect), with: .color(accent.opacity(0.06)))
+
+        // 黄金留白分割线
+        var divider = Path()
+        divider.move(to: CGPoint(x: splitX, y: 0))
+        divider.addLine(to: CGPoint(x: splitX, y: size.height))
+        context.stroke(divider, with: .color(accent.opacity(0.6)), style: StrokeStyle(lineWidth: 1.2, dash: [6, 5]))
+
+        // 水平视线参考线
+        var horizonLine = Path()
+        let eyeY = size.height * 0.38
+        horizonLine.move(to: CGPoint(x: 0, y: eyeY))
+        horizonLine.addLine(to: CGPoint(x: size.width, y: eyeY))
+        context.stroke(horizonLine, with: .color(base), lineWidth: 0.7)
+    }
+
+    /// 框式构图画中画内嵌引导框
+    private func drawFrameInFrameGuide(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        let insetW = size.width * 0.14
+        let insetH = size.height * 0.18
+        let innerRect = CGRect(x: insetW, y: insetH, width: size.width - insetW * 2, height: size.height - insetH * 2)
+        context.stroke(
+            Path(roundedRect: innerRect, cornerRadius: 8),
+            with: .color(accent.opacity(0.55)),
+            style: StrokeStyle(lineWidth: 1.2, dash: [7, 5])
+        )
+        // 四角连接线增强纵深画框感
+        var corners = Path()
+        corners.move(to: .zero); corners.addLine(to: CGPoint(x: innerRect.minX, y: innerRect.minY))
+        corners.move(to: CGPoint(x: size.width, y: 0)); corners.addLine(to: CGPoint(x: innerRect.maxX, y: innerRect.minY))
+        corners.move(to: CGPoint(x: 0, y: size.height)); corners.addLine(to: CGPoint(x: innerRect.minX, y: innerRect.maxY))
+        corners.move(to: CGPoint(x: size.width, y: size.height)); corners.addLine(to: CGPoint(x: innerRect.maxX, y: innerRect.maxY))
+        context.stroke(corners, with: .color(base), lineWidth: 0.65)
+    }
+
+    /// 对角线动感张力构图
+    private func drawDiagonalGuide(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        var diag = Path()
+        diag.move(to: .zero)
+        diag.addLine(to: CGPoint(x: size.width, y: size.height))
+        diag.move(to: CGPoint(x: size.width, y: 0))
+        diag.addLine(to: CGPoint(x: 0, y: size.height))
+        context.stroke(diag, with: .color(accent.opacity(0.55)), lineWidth: 1.1)
+
+        // 巴洛克黄金交点辅助线
+        var sub = Path()
+        sub.move(to: CGPoint(x: 0, y: size.height * 0.667))
+        sub.addLine(to: CGPoint(x: size.width * 0.667, y: 0))
+        sub.move(to: CGPoint(x: size.width * 0.333, y: size.height))
+        sub.addLine(to: CGPoint(x: size.width, y: size.height * 0.333))
+        context.stroke(sub, with: .color(base), style: StrokeStyle(lineWidth: 0.7, dash: [5, 5]))
+    }
+
+    /// 对称倒影双轴线
+    private func drawSymmetryGuide(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        var axes = Path()
+        axes.move(to: CGPoint(x: size.width / 2, y: 0))
+        axes.addLine(to: CGPoint(x: size.width / 2, y: size.height))
+        axes.move(to: CGPoint(x: 0, y: size.height / 2))
+        axes.addLine(to: CGPoint(x: size.width, y: size.height / 2))
+        context.stroke(axes, with: .color(accent.opacity(0.7)), lineWidth: 1.2)
+
+        // 对称参考内圈
+        let r = min(size.width, size.height) * 0.22
+        let circleRect = CGRect(x: size.width / 2 - r, y: size.height / 2 - r, width: r * 2, height: r * 2)
+        context.stroke(Path(ellipseIn: circleRect), with: .color(base), style: StrokeStyle(lineWidth: 0.75, dash: [4, 4]))
+    }
+
+    /// 引导线透视汇聚构图
+    private func drawLeadingLinesGuide(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        let vp = CGPoint(x: size.width * 0.5, y: size.height * 0.382)
+        var rays = Path()
+        let starts: [CGPoint] = [
+            CGPoint(x: 0, y: size.height),
+            CGPoint(x: size.width, y: size.height),
+            CGPoint(x: 0, y: size.height * 0.72),
+            CGPoint(x: size.width, y: size.height * 0.72),
+            CGPoint(x: 0, y: 0),
+            CGPoint(x: size.width, y: 0)
+        ]
+        for s in starts {
+            rays.move(to: s)
+            rays.addLine(to: vp)
+        }
+        context.stroke(rays, with: .color(accent.opacity(0.5)), style: StrokeStyle(lineWidth: 1.0, dash: [7, 5]))
+
+        var horizon = Path()
+        horizon.move(to: CGPoint(x: 0, y: vp.y))
+        horizon.addLine(to: CGPoint(x: size.width, y: vp.y))
+        context.stroke(horizon, with: .color(base), lineWidth: 0.7)
+    }
+}
+
+// MARK: - 边缘杂物穿帮红光警示条
+
+private struct ClutterEdgeWarningView: View {
+    let edges: [ClutterEdge]
+    let warningColor: Color
+
+    var body: some View {
+        ZStack {
+            if edges.contains(.left) {
+                HStack {
+                    LinearGradient(
+                        colors: [warningColor.opacity(0.55), warningColor.opacity(0.0)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 24)
+                    Spacer()
                 }
+            }
+            if edges.contains(.right) {
+                HStack {
+                    Spacer()
+                    LinearGradient(
+                        colors: [warningColor.opacity(0.0), warningColor.opacity(0.55)],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 24)
+                }
+            }
+            if edges.contains(.top) {
+                VStack {
+                    LinearGradient(
+                        colors: [warningColor.opacity(0.45), warningColor.opacity(0.0)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 22)
+                    Spacer()
+                }
+            }
+            if edges.contains(.bottom) {
+                VStack {
+                    Spacer()
+                    LinearGradient(
+                        colors: [warningColor.opacity(0.0), warningColor.opacity(0.45)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 22)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - 电影感宽画幅遮幅（16:9 / 2.35:1）
+
+private struct CinemaLetterboxOverlay: View {
+    let ratio: CGFloat
+    let label: String
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let frameHeight = min(h, w / ratio)
+            let barHeight = max(0, (h - frameHeight) / 2.0)
+
+            VStack(spacing: 0) {
+                Color.black.opacity(0.84)
+                    .frame(height: barHeight)
+                    .overlay(alignment: .bottom) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.32))
+                            .frame(height: 0.7)
+                    }
+
+                Spacer()
+                    .frame(height: frameHeight)
+                    .overlay(alignment: .bottomTrailing) {
+                        Text("CINEMA \(label)")
+                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                            .tracking(1.0)
+                            .foregroundColor(.white.opacity(0.65))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.black.opacity(0.45))
+                            .clipShape(Capsule())
+                            .padding(8)
+                    }
+
+                Color.black.opacity(0.84)
+                    .frame(height: barHeight)
+                    .overlay(alignment: .top) {
+                        Rectangle()
+                            .fill(Color.white.opacity(0.32))
+                            .frame(height: 0.7)
+                    }
             }
         }
     }
@@ -152,19 +466,18 @@ private struct SubjectCornerBox: View {
             let len = min(22, min(w, h) * 0.24)
 
             Path { path in
-                // 左上
                 path.move(to: CGPoint(x: 0, y: len))
                 path.addLine(to: CGPoint(x: 0, y: 0))
                 path.addLine(to: CGPoint(x: len, y: 0))
-                // 右上
+
                 path.move(to: CGPoint(x: w - len, y: 0))
                 path.addLine(to: CGPoint(x: w, y: 0))
                 path.addLine(to: CGPoint(x: w, y: len))
-                // 右下
+
                 path.move(to: CGPoint(x: w, y: h - len))
                 path.addLine(to: CGPoint(x: w, y: h))
                 path.addLine(to: CGPoint(x: w - len, y: h))
-                // 左下
+
                 path.move(to: CGPoint(x: len, y: h))
                 path.addLine(to: CGPoint(x: 0, y: h))
                 path.addLine(to: CGPoint(x: 0, y: h - len))
@@ -202,7 +515,7 @@ private struct TargetAnchorRing: View {
     }
 }
 
-// MARK: - 动态指引箭头（从主体指向目标锚点）
+// MARK: - 动态指引箭头
 
 private struct AlignmentArrowShape: Shape {
     let start: CGPoint
@@ -217,15 +530,12 @@ private struct AlignmentArrowShape: Shape {
 
         let ux = dx / dist
         let uy = dy / dist
-
-        // 留出起止圆点间距，视觉更干净
         let trimmedStart = CGPoint(x: start.x + ux * 10, y: start.y + uy * 10)
         let trimmedEnd = CGPoint(x: end.x - ux * 18, y: end.y - uy * 18)
 
         path.move(to: trimmedStart)
         path.addLine(to: trimmedEnd)
 
-        // 箭头双翼
         let headLength: CGFloat = 11
         let headAngle: CGFloat = .pi / 6
         let angle = atan2(uy, ux)
@@ -247,7 +557,7 @@ private struct AlignmentArrowShape: Shape {
     }
 }
 
-// MARK: - 水平仪（常规水平线 + 俯拍双十字）
+// MARK: - 水平仪
 
 private struct HorizonIndicatorView: View {
     let horizon: HorizonStatus
@@ -258,7 +568,6 @@ private struct HorizonIndicatorView: View {
         let color = horizon.isLevel ? optimalColor : accentColor
 
         if horizon.isTopDown {
-            // 俯拍双十字对齐仪
             ZStack {
                 CrosshairIcon()
                     .stroke(Color.white.opacity(0.5), lineWidth: 1.4)
@@ -274,9 +583,7 @@ private struct HorizonIndicatorView: View {
                     .animation(.easeOut(duration: 0.1), value: horizon.topDownOffset)
             }
         } else {
-            // 常规手持水平仪（倾斜 > 1.2° 或刚水平时保持清晰反馈）
             ZStack {
-                // 固定参考短横线
                 HStack(spacing: 74) {
                     Rectangle()
                         .fill(Color.white.opacity(0.45))
@@ -286,7 +593,6 @@ private struct HorizonIndicatorView: View {
                         .frame(width: 14, height: 1.5)
                 }
 
-                // 随手机滚转的动态水平线
                 Rectangle()
                     .fill(color)
                     .frame(width: horizon.isLevel ? 86 : 64, height: horizon.isLevel ? 2.0 : 1.6)

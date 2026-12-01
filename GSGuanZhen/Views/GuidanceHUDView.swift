@@ -1,78 +1,96 @@
 import AVFoundation
 import SwiftUI
 
-/// 顶部功能栏 + 悬浮 AI 实时构图提示胶囊
+/// GS 观帧 2.0 顶部功能栏 + 悬浮 AI 导演构图胶囊 + 万物语义/光影/穿帮徽章
 struct GuidanceHUDView: View {
     @ObservedObject var camera: CameraManager
 
     private let optimalColor = Color(red: 0.22, green: 0.88, blue: 0.56)
     private let guideAccent = Color(red: 0.98, green: 0.84, blue: 0.35)
+    private let alertColor = Color(red: 0.98, green: 0.42, blue: 0.36)
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             // 顶部极简操作栏
-            HStack {
-                // 闪光灯切换
+            HStack(spacing: 8) {
+                // 闪光灯
                 Button(action: { camera.cycleFlashMode() }) {
                     Image(systemName: flashSymbolName)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(camera.flashMode == .on ? guideAccent : .white)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 36, height: 36)
                         .background(.ultraThinMaterial)
                         .clipShape(Circle())
+                }
+
+                // 电影画幅一键切换（4:3 / 16:9 / 2.35:1）
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.22)) {
+                        camera.aspectRatioMode = camera.aspectRatioMode.next
+                    }
+                }) {
+                    Text(camera.aspectRatioMode.rawValue)
+                        .font(.system(size: 11, weight: .bold, design: .monospaced))
+                        .foregroundColor(camera.aspectRatioMode == .full ? .white.opacity(0.9) : guideAccent)
+                        .padding(.horizontal, 10)
+                        .frame(height: 36)
+                        .background(.ultraThinMaterial)
+                        .overlay(
+                            Capsule()
+                                .stroke(camera.aspectRatioMode == .full ? Color.clear : guideAccent.opacity(0.75), lineWidth: 1)
+                        )
+                        .clipShape(Capsule())
                 }
 
                 Spacer()
 
                 // 品牌标识
                 Text("GS 观帧")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .tracking(1.2)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .tracking(1.1)
                     .foregroundColor(.white.opacity(0.92))
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(Color.black.opacity(0.35))
                     .clipShape(Capsule())
 
                 Spacer()
 
-                HStack(spacing: 8) {
-                    // 网格开关
-                    Button(action: { camera.isGridVisible.toggle() }) {
-                        Image(systemName: "grid")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundColor(camera.isGridVisible ? guideAccent : .white.opacity(0.65))
-                            .frame(width: 38, height: 38)
-                            .background(.ultraThinMaterial)
-                            .clipShape(Circle())
-                    }
+                // 辅助线开关
+                Button(action: { camera.isGridVisible.toggle() }) {
+                    Image(systemName: "grid")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(camera.isGridVisible ? guideAccent : .white.opacity(0.65))
+                        .frame(width: 36, height: 36)
+                        .background(.ultraThinMaterial)
+                        .clipShape(Circle())
+                }
 
-                    // AI 构图开关
-                    Button(action: { camera.isAIEnabled.toggle() }) {
-                        Text("AI")
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundColor(camera.isAIEnabled ? .black : .white.opacity(0.7))
-                            .frame(width: 38, height: 38)
-                            .background(camera.isAIEnabled ? guideAccent : Color.black.opacity(0.45))
-                            .clipShape(Circle())
-                    }
+                // AI 导演开关
+                Button(action: { camera.isAIEnabled.toggle() }) {
+                    Text("AI")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundColor(camera.isAIEnabled ? .black : .white.opacity(0.7))
+                        .frame(width: 36, height: 36)
+                        .background(camera.isAIEnabled ? guideAccent : Color.black.opacity(0.45))
+                        .clipShape(Circle())
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
 
-            // 实时 AI 构图状态与方向提示胶囊
+            // 实时 AI 导演构图状态胶囊
             if camera.isAIEnabled {
                 let fb = camera.feedback
                 let badgeColor = fb.isOptimal ? optimalColor : guideAccent
 
-                VStack(spacing: 4) {
-                    HStack(spacing: 10) {
-                        // 场景标签
+                VStack(spacing: 5) {
+                    HStack(spacing: 8) {
+                        // 当前激活的现代构图流派徽章
                         HStack(spacing: 4) {
                             Image(systemName: fb.scene.symbolName)
-                                .font(.system(size: 12, weight: .semibold))
-                            Text(fb.scene.rawValue)
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(fb.appliedRule.shortLabel)
+                                .font(.system(size: 11, weight: .bold))
                         }
                         .foregroundColor(badgeColor)
                         .padding(.horizontal, 8)
@@ -80,31 +98,31 @@ struct GuidanceHUDView: View {
                         .background(badgeColor.opacity(0.16))
                         .clipShape(Capsule())
 
-                        // 主提示语
+                        // 动态机位提示
                         Text(fb.primaryHint)
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 12.5, weight: .medium))
                             .foregroundColor(.white)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.85)
+                            .minimumScaleFactor(0.82)
 
-                        // 实时构图分环
+                        // 实时评分环
                         ScoreBadgeView(score: fb.score, color: badgeColor)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
                     .background(.ultraThinMaterial)
                     .overlay(
                         Capsule()
-                            .stroke(badgeColor.opacity(fb.isOptimal ? 0.85 : 0.25), lineWidth: 1)
+                            .stroke(badgeColor.opacity(fb.isOptimal ? 0.85 : 0.28), lineWidth: 1)
                     )
                     .clipShape(Capsule())
                     .shadow(color: .black.opacity(0.35), radius: 8, x: 0, y: 4)
 
-                    // 实时识别出的画面元素胶囊（山、水、天、地、云、雾、花、城、宠、食等）
-                    if !fb.detectedElements.isEmpty {
+                    // 实时画面元素胶囊 + 光影/穿帮警示徽章
+                    if !fb.detectedElements.isEmpty || fb.lighting.lightingAlert != nil || !fb.lighting.clutterEdges.isEmpty {
                         HStack(spacing: 6) {
                             ForEach(fb.detectedElements) { tag in
-                                HStack(spacing: 4) {
+                                HStack(spacing: 3) {
                                     Image(systemName: tag.symbolName)
                                         .font(.system(size: 10, weight: .semibold))
                                         .foregroundColor(tagTintColor(for: tag.group))
@@ -112,13 +130,40 @@ struct GuidanceHUDView: View {
                                         .font(.system(size: 11, weight: .semibold))
                                         .foregroundColor(.white.opacity(0.94))
                                 }
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background(Color.black.opacity(0.46))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Color.black.opacity(0.48))
                                 .overlay(
                                     Capsule()
                                         .stroke(tagTintColor(for: tag.group).opacity(0.45), lineWidth: 0.8)
                                 )
+                                .clipShape(Capsule())
+                            }
+
+                            if !fb.lighting.clutterEdges.isEmpty {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "exclamationmark.triangle.fill")
+                                        .font(.system(size: 9))
+                                    Text("边缘穿帮")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                }
+                                .foregroundColor(alertColor)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(alertColor.opacity(0.18))
+                                .overlay(Capsule().stroke(alertColor.opacity(0.55), lineWidth: 0.8))
+                                .clipShape(Capsule())
+                            } else if fb.lighting.overexposedRatio > 0.14 {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "sun.max.trianglebadge.exclamationmark")
+                                        .font(.system(size: 9))
+                                    Text("高光过曝")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                }
+                                .foregroundColor(alertColor)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(alertColor.opacity(0.18))
                                 .clipShape(Capsule())
                             }
                         }
@@ -126,18 +171,20 @@ struct GuidanceHUDView: View {
                         .animation(.easeOut(duration: 0.2), value: fb.detectedElements.map(\.id))
                     }
 
-                    // 次级提示（例如留白/微调角度/元素专属构图贴士）
+                    // 摄影师专属构图/光影贴士
                     if let secondary = fb.secondaryHint {
                         Text(secondary)
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(.white.opacity(0.85))
+                            .foregroundColor(.white.opacity(0.88))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 3)
-                            .background(Color.black.opacity(0.48))
+                            .background(Color.black.opacity(0.52))
                             .clipShape(Capsule())
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 14)
                 .animation(.easeOut(duration: 0.16), value: fb.primaryHint)
             }
         }
@@ -160,6 +207,7 @@ struct GuidanceHUDView: View {
         case .cloudFog: return Color(red: 0.84, green: 0.90, blue: 0.96)
         case .earth: return Color(red: 0.62, green: 0.88, blue: 0.45)
         case .urban: return Color(red: 0.98, green: 0.78, blue: 0.42)
+        case .light: return Color(red: 1.00, green: 0.84, blue: 0.38)
         case .food: return Color(red: 1.00, green: 0.64, blue: 0.36)
         case .animal: return Color(red: 1.00, green: 0.74, blue: 0.52)
         case .portrait: return Color(red: 0.98, green: 0.62, blue: 0.76)

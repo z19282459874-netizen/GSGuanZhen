@@ -3,29 +3,49 @@ import Foundation
 import ImageIO
 import Vision
 
-/// 基于 Apple Vision 框架的端侧实时视觉分析器
-/// 单帧并发执行：人脸检测 + 人体检测 + 视觉显著性检测 + 地平线检测 + 万物语义分类
+/// 端侧 5 维离线视觉感知器：
+/// 人脸+视线 yaw + 人体 + 萌宠精准框 + 门窗几何框 + 多物体显著性 + 地平线 + 万物分类 + 像素光影杂物诊断
 final class VisionAnalyzer {
+    private let lightAnalyzer = LightAndEdgeAnalyzer()
+
     private var frameCounter: Int = 0
     private var cachedClassifications: [(identifier: String, confidence: Float)] = []
+    private var cachedFrameRects: [CGRect] = []
+    private var cachedObjectRects: [CGRect] = []
 
     func analyze(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation
     ) -> VisionFrameResult {
         frameCounter += 1
-        let shouldClassify = (frameCounter == 1) || (frameCounter % 2 == 0)
+        let runHeavy = (frameCounter == 1) || (frameCounter % 2 == 0)
 
         let faceRequest = VNDetectFaceRectanglesRequest()
         let humanRequest = VNDetectHumanRectanglesRequest()
         humanRequest.upperBodyOnly = false
+        let animalRequest = VNRecognizeAnimalsRequest()
         let saliencyRequest = VNGenerateAttentionBasedSaliencyImageRequest()
         let horizonRequest = VNDetectHorizonRequest()
 
-        var requests: [VNRequest] = [faceRequest, humanRequest, saliencyRequest, horizonRequest]
+        var requests: [VNRequest] = [
+            faceRequest,
+            humanRequest,
+            animalRequest,
+            saliencyRequest,
+            horizonRequest
+        ]
+
         let classifyRequest = VNClassifyImageRequest()
-        if shouldClassify {
-            requests.append(classifyRequest)
+        let rectRequest = VNDetectRectanglesRequest()
+        rectRequest.minimumAspectRatio = 0.35
+        rectRequest.maximumAspectRatio = 1.0
+        rectRequest.minimumSize = 0.30
+        rectRequest.minimumConfidence = 0.65
+        rectRequest.maximumObservations = 2
+        let objectnessRequest = VNGenerateObjectnessBasedSaliencyImageRequest()
+
+        if runHeavy {
+            requests.append(contentsOf: [classifyRequest, rectRequest, objectnessRequest])
         }
 
         let handler = VNImageRequestHandler(
@@ -39,18 +59,28 @@ final class VisionAnalyzer {
         } catch {
             return VisionFrameResult(
                 faceRects: [],
+                primaryFaceYaw: nil,
                 humanRects: [],
+                animalRects: [],
                 salientRects: [],
+                objectRects: cachedObjectRects,
+                frameRects: cachedFrameRects,
                 visionHorizonDegrees: nil,
-                classifications: cachedClassifications
+                classifications: cachedClassifications,
+                lighting: .neutral
             )
         }
 
-        let faceRects = (faceRequest.results ?? [])
+        let sortedFaces = (faceRequest.results ?? [])
+            .sorted { Self.area(Self.visionToUIKitRect($0.boundingBox)) > Self.area(Self.visionToUIKitRect($1.boundingBox)) }
+        let faceRects = sortedFaces.map { Self.visionToUIKitRect($0.boundingBox) }
+        let primaryFaceYaw = sortedFaces.first?.yaw?.doubleValue
+
+        let humanRects = (humanRequest.results ?? [])
             .map { Self.visionToUIKitRect($0.boundingBox) }
             .sorted { Self.area($0) > Self.area($1) }
 
-        let humanRects = (humanRequest.results ?? [])
+        let animalRects = (animalRequest.results ?? [])
             .map { Self.visionToUIKitRect($0.boundingBox) }
             .sorted { Self.area($0) > Self.area($1) }
 
@@ -63,23 +93,49 @@ final class VisionAnalyzer {
             horizonDegrees = Double(horizonObs.angle) * 180.0 / .pi
         }
 
-        if shouldClassify, let observations = classifyRequest.results {
-            cachedClassifications = observations
-                .filter { $0.confidence >= 0.18 }
-                .prefix(16)
-                .map { ($0.identifier, $0.confidence) }
+        if runHeavy {
+            if let observations = classifyRequest.results {
+                cachedClassifications = observations
+                    .filter { $0.confidence >= 0.16 }
+                    .prefix(18)
+                    .map { ($0.identifier, $0.confidence) }
+            }
+            if let rects = rectRequest.results {
+                cachedFrameRects = rects
+                    .map { Self.visionToUIKitRect($0.boundingBox) }
+                    .filter {
+                        let a = Self.area($0)
+                        return a >= 0.14 && a <= 0.88
+                    }
+                    .sorted { Self.area($0) > Self.area($1) }
+            }
+            if let objs = objectnessRequest.results?.first?.salientObjects {
+                cachedObjectRects = objs.map { Self.visionToUIKitRect($0.boundingBox) }
+            }
         }
+
+        let roughPrimarySubject = humanRects.first ?? faceRects.first ?? animalRects.first ?? salientRects.first
+        let lighting = lightAnalyzer.analyze(
+            pixelBuffer: pixelBuffer,
+            orientation: orientation,
+            primarySubjectRect: roughPrimarySubject,
+            secondaryObjectRects: cachedObjectRects
+        )
 
         return VisionFrameResult(
             faceRects: faceRects,
+            primaryFaceYaw: primaryFaceYaw,
             humanRects: humanRects,
+            animalRects: animalRects,
             salientRects: salientRects,
+            objectRects: cachedObjectRects,
+            frameRects: cachedFrameRects,
             visionHorizonDegrees: horizonDegrees,
-            classifications: cachedClassifications
+            classifications: cachedClassifications,
+            lighting: lighting
         )
     }
 
-    /// Vision 坐标系原点在左下角，转换为 SwiftUI/UIKit 左上角原点的归一化坐标
     private static func visionToUIKitRect(_ rect: CGRect) -> CGRect {
         let clampedX = max(0, min(1, rect.origin.x))
         let clampedY = max(0, min(1, 1.0 - rect.origin.y - rect.size.height))
