@@ -19,9 +19,10 @@ struct CompositionOverlayView: View {
             let activeColor = feedback.isOptimal ? optimalColor : guideAccent
 
             ZStack {
-                // 1. 7 大当代构图矢量辅助线（动态适配当前流派）
+                // 1. 世界大师专属几何骨架 + 7 大当代构图矢量辅助线
                 if isGridVisible {
                     ModernCompositionGridView(
+                        geometry: feedback.activeMaster.overlayGeometry,
                         rule: feedback.appliedRule,
                         spiralOrientation: feedback.spiralOrientation,
                         gazeDirection: feedback.gazeDirection,
@@ -132,9 +133,10 @@ struct CompositionOverlayView: View {
     }
 }
 
-// MARK: - 7 大现代构图动态矢量辅助线
+// MARK: - 世界大师专属几何骨架 + 7 大现代构图动态矢量辅助线
 
 private struct ModernCompositionGridView: View {
+    let geometry: MasterOverlayGeometry
     let rule: CompositionRule
     let spiralOrientation: SpiralOrientation
     let gazeDirection: GazeDirection
@@ -144,31 +146,220 @@ private struct ModernCompositionGridView: View {
     var body: some View {
         Canvas { context, size in
             let baseLine = Color.white.opacity(0.24)
-            let highlightLine = accentColor.opacity(isOptimal ? 0.58 : 0.42)
+            let highlightLine = accentColor.opacity(isOptimal ? 0.62 : 0.45)
 
-            switch rule {
-            case .goldenSpiral, .auto:
-                drawGoldenSpiral(context: &context, size: size, orientation: spiralOrientation, lineColor: highlightLine, gridColor: baseLine)
+            switch geometry {
+            case .standard(let stdRule):
+                drawStandardRule(stdRule == .auto ? rule : stdRule, context: &context, size: size, highlight: highlightLine, base: baseLine)
 
-            case .negativeSpace:
-                drawNegativeSpaceGuide(context: &context, size: size, gaze: gazeDirection, accent: highlightLine, base: baseLine)
+            case .horizonSplit(let ratio, let upperLabel, let lowerLabel):
+                drawHorizonSplit(context: &context, size: size, ratio: ratio, upperLabel: upperLabel, lowerLabel: lowerLabel, accent: highlightLine, base: baseLine)
 
-            case .frameInFrame:
-                drawFrameInFrameGuide(context: &context, size: size, accent: highlightLine, base: baseLine)
+            case .goldenTriangle:
+                drawGoldenTriangle(context: &context, size: size, accent: highlightLine, base: baseLine)
 
-            case .diagonal:
-                drawDiagonalGuide(context: &context, size: size, accent: highlightLine, base: baseLine)
+            case .dynamicDiagonalSlash:
+                drawDynamicDiagonalSlash(context: &context, size: size, accent: highlightLine, base: baseLine)
 
-            case .symmetry:
-                drawSymmetryGuide(context: &context, size: size, accent: highlightLine, base: baseLine)
+            case .centerAxisStrict:
+                drawCenterAxisStrict(context: &context, size: size, accent: highlightLine, base: baseLine)
 
-            case .leadingLines:
-                drawLeadingLinesGuide(context: &context, size: size, accent: highlightLine, base: baseLine)
+            case .layeredForeground:
+                drawLayeredForeground(context: &context, size: size, accent: highlightLine, base: baseLine)
 
-            case .ruleOfThirds:
-                drawRuleOfThirds(context: &context, size: size, lineColor: baseLine)
+            case .eyeLevelBand(let yRatio):
+                drawEyeLevelBand(context: &context, size: size, yRatio: yRatio, accent: highlightLine, base: baseLine)
+
+            case .architecturalGrid:
+                drawArchitecturalGrid(context: &context, size: size, accent: highlightLine, base: baseLine)
             }
         }
+    }
+
+    private func drawStandardRule(
+        _ targetRule: CompositionRule,
+        context: inout GraphicsContext,
+        size: CGSize,
+        highlight: Color,
+        base: Color
+    ) {
+        switch targetRule {
+        case .goldenSpiral, .auto:
+            drawGoldenSpiral(context: &context, size: size, orientation: spiralOrientation, lineColor: highlight, gridColor: base)
+        case .negativeSpace:
+            drawNegativeSpaceGuide(context: &context, size: size, gaze: gazeDirection, accent: highlight, base: base)
+        case .frameInFrame:
+            drawFrameInFrameGuide(context: &context, size: size, accent: highlight, base: base)
+        case .diagonal:
+            drawDiagonalGuide(context: &context, size: size, accent: highlight, base: base)
+        case .symmetry:
+            drawSymmetryGuide(context: &context, size: size, accent: highlight, base: base)
+        case .leadingLines:
+            drawLeadingLinesGuide(context: &context, size: size, accent: highlight, base: base)
+        case .ruleOfThirds:
+            drawRuleOfThirds(context: &context, size: size, lineColor: base)
+        }
+    }
+
+    /// 杉本博司 50% / 透纳 76% / 郎静山 66% 定制地平线分割骨架
+    private func drawHorizonSplit(
+        context: inout GraphicsContext,
+        size: CGSize,
+        ratio: CGFloat,
+        upperLabel: String,
+        lowerLabel: String,
+        accent: Color,
+        base: Color
+    ) {
+        let y = size.height * ratio
+        var line = Path()
+        line.move(to: CGPoint(x: 0, y: y))
+        line.addLine(to: CGPoint(x: size.width, y: y))
+        context.stroke(line, with: .color(accent), style: StrokeStyle(lineWidth: 1.5, dash: [8, 5]))
+
+        // 垂直黄金辅助线
+        var vLine = Path()
+        vLine.move(to: CGPoint(x: size.width * 0.5, y: 0))
+        vLine.addLine(to: CGPoint(x: size.width * 0.5, y: size.height))
+        context.stroke(vLine, with: .color(base.opacity(0.7)), lineWidth: 0.65)
+
+        // 上下空间比例轻标注
+        let upperText = Text(upperLabel).font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.62))
+        let lowerText = Text(lowerLabel).font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.62))
+        context.draw(upperText, at: CGPoint(x: size.width - 54, y: max(90, y - 16)))
+        context.draw(lowerText, at: CGPoint(x: size.width - 54, y: min(size.height - 140, y + 16)))
+    }
+
+    /// 乔治·莫兰迪 / 古典静物黄金三角稳定构图
+    private func drawGoldenTriangle(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        var diag = Path()
+        diag.move(to: CGPoint(x: 0, y: size.height))
+        diag.addLine(to: CGPoint(x: size.width, y: 0))
+        context.stroke(diag, with: .color(base), lineWidth: 0.85)
+
+        // 中心稳定等腰黄金三角形
+        let apex = CGPoint(x: size.width * 0.5, y: size.height * 0.24)
+        let leftBase = CGPoint(x: size.width * 0.14, y: size.height * 0.74)
+        let rightBase = CGPoint(x: size.width * 0.86, y: size.height * 0.74)
+
+        var tri = Path()
+        tri.move(to: apex)
+        tri.addLine(to: leftBase)
+        tri.addLine(to: rightBase)
+        tri.closeSubpath()
+        context.stroke(tri, with: .color(accent), style: StrokeStyle(lineWidth: 1.4, lineJoin: .round))
+        context.fill(tri, with: .color(accent.opacity(0.05)))
+    }
+
+    /// 何藩戏剧光影斜切与画中框景
+    private func drawDynamicDiagonalSlash(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        // 戏剧斜切光束带
+        var beam = Path()
+        beam.move(to: CGPoint(x: size.width * 0.62, y: 0))
+        beam.addLine(to: CGPoint(x: size.width, y: 0))
+        beam.addLine(to: CGPoint(x: size.width * 0.42, y: size.height))
+        beam.addLine(to: CGPoint(x: 0, y: size.height))
+        beam.closeSubpath()
+        context.fill(beam, with: .color(accent.opacity(0.07)))
+
+        var slash = Path()
+        slash.move(to: CGPoint(x: size.width * 0.62, y: 0))
+        slash.addLine(to: CGPoint(x: 0, y: size.height))
+        slash.move(to: CGPoint(x: size.width, y: 0))
+        slash.addLine(to: CGPoint(x: size.width * 0.42, y: size.height))
+        context.stroke(slash, with: .color(accent), style: StrokeStyle(lineWidth: 1.2, dash: [7, 4]))
+
+        drawFrameInFrameGuide(context: &context, size: size, accent: base, base: base)
+    }
+
+    /// 韦斯·安德森 / 瑞士俯拍绝对中轴强迫症双轴靶心
+    private func drawCenterAxisStrict(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        let cx = size.width * 0.5
+        let cy = size.height * 0.5
+
+        var axes = Path()
+        axes.move(to: CGPoint(x: cx, y: 0)); axes.addLine(to: CGPoint(x: cx, y: size.height))
+        axes.move(to: CGPoint(x: 0, y: cy)); axes.addLine(to: CGPoint(x: size.width, y: cy))
+        context.stroke(axes, with: .color(accent), lineWidth: 1.3)
+
+        // 对称等距侧翼参考线
+        var wings = Path()
+        for offset in [0.22, 0.78] as [CGFloat] {
+            wings.move(to: CGPoint(x: size.width * offset, y: 0))
+            wings.addLine(to: CGPoint(x: size.width * offset, y: size.height))
+        }
+        context.stroke(wings, with: .color(base), style: StrokeStyle(lineWidth: 0.75, dash: [4, 5]))
+
+        let r1 = min(size.width, size.height) * 0.14
+        let r2 = min(size.width, size.height) * 0.28
+        context.stroke(Path(ellipseIn: CGRect(x: cx - r1, y: cy - r1, width: r1 * 2, height: r1 * 2)), with: .color(accent), lineWidth: 1.2)
+        context.stroke(Path(ellipseIn: CGRect(x: cx - r2, y: cy - r2, width: r2 * 2, height: r2 * 2)), with: .color(base), style: StrokeStyle(lineWidth: 0.75, dash: [5, 5]))
+    }
+
+    /// 安塞尔·亚当斯 / 索尔·莱特三层纵深分区（远景-中景-前景）
+    private func drawLayeredForeground(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        let y1 = size.height * 0.34
+        let y2 = size.height * 0.68
+
+        var layers = Path()
+        layers.move(to: CGPoint(x: 0, y: y1)); layers.addLine(to: CGPoint(x: size.width, y: y1))
+        layers.move(to: CGPoint(x: 0, y: y2)); layers.addLine(to: CGPoint(x: size.width, y: y2))
+        context.stroke(layers, with: .color(accent), style: StrokeStyle(lineWidth: 1.15, dash: [7, 5]))
+
+        // 底部前景锚定阴影提示区
+        let fgRect = CGRect(x: 0, y: y2, width: size.width, height: size.height - y2)
+        context.fill(Path(fgRect), with: .color(accent.opacity(0.05)))
+
+        let t1 = Text("远景 / 天空").font(.system(size: 9.5, weight: .semibold)).foregroundColor(.white.opacity(0.55))
+        let t2 = Text("中景主体").font(.system(size: 9.5, weight: .semibold)).foregroundColor(.white.opacity(0.65))
+        let t3 = Text("前景锚点 / 遮挡").font(.system(size: 9.5, weight: .semibold)).foregroundColor(.white.opacity(0.55))
+        context.draw(t1, at: CGPoint(x: 48, y: y1 - 14))
+        context.draw(t2, at: CGPoint(x: 44, y: (y1 + y2) * 0.5))
+        context.draw(t3, at: CGPoint(x: 56, y: y2 + 14))
+    }
+
+    /// 岩合光昭 / 国家地理动物齐眼平视带
+    private func drawEyeLevelBand(context: inout GraphicsContext, size: CGSize, yRatio: CGFloat, accent: Color, base: Color) {
+        let bandCenterY = size.height * yRatio
+        let bandH: CGFloat = size.height * 0.14
+        let bandRect = CGRect(x: 0, y: bandCenterY - bandH / 2, width: size.width, height: bandH)
+        context.fill(Path(bandRect), with: .color(accent.opacity(0.07)))
+
+        var lines = Path()
+        lines.move(to: CGPoint(x: 0, y: bandCenterY)); lines.addLine(to: CGPoint(x: size.width, y: bandCenterY))
+        context.stroke(lines, with: .color(accent), style: StrokeStyle(lineWidth: 1.3, dash: [6, 4]))
+
+        var thirds = Path()
+        for rx in [1.0 / 3.0, 2.0 / 3.0] as [CGFloat] {
+            thirds.move(to: CGPoint(x: size.width * rx, y: 0))
+            thirds.addLine(to: CGPoint(x: size.width * rx, y: size.height))
+        }
+        context.stroke(thirds, with: .color(base), lineWidth: 0.7)
+
+        let label = Text("齐眼平视线").font(.system(size: 10, weight: .semibold)).foregroundColor(.white.opacity(0.65))
+        context.draw(label, at: CGPoint(x: size.width - 42, y: bandCenterY - 12))
+    }
+
+    /// 格尔斯基 / 包豪斯建筑平行秩序网格
+    private func drawArchitecturalGrid(context: inout GraphicsContext, size: CGSize, accent: Color, base: Color) {
+        var grid = Path()
+        for i in 1...3 {
+            let x = size.width * CGFloat(i) / 4.0
+            grid.move(to: CGPoint(x: x, y: 0))
+            grid.addLine(to: CGPoint(x: x, y: size.height))
+        }
+        for j in 1...4 {
+            let y = size.height * CGFloat(j) / 5.0
+            grid.move(to: CGPoint(x: 0, y: y))
+            grid.addLine(to: CGPoint(x: size.width, y: y))
+        }
+        context.stroke(grid, with: .color(base), lineWidth: 0.75)
+
+        // 中央垂直基准线高亮
+        var centerV = Path()
+        centerV.move(to: CGPoint(x: size.width * 0.5, y: 0))
+        centerV.addLine(to: CGPoint(x: size.width * 0.5, y: size.height))
+        context.stroke(centerV, with: .color(accent), lineWidth: 1.2)
     }
 
     private func drawRuleOfThirds(context: inout GraphicsContext, size: CGSize, lineColor: Color) {

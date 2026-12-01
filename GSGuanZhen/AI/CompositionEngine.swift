@@ -1,8 +1,8 @@
 import CoreGraphics
 import Foundation
 
-/// GS 观帧 2.0 现代 AI 构图导演引擎
-/// 支持 7 大当代摄影构图流派自适应决策、视线留白、画中画框式检测、光影与杂物穿帮扣分提醒
+/// GS 观帧 3.0 世界大师 AI 构图导演引擎
+/// 支持 24 位世界摄影大师流派自适应匹配、7 大当代构图与专属大师几何骨架、视线留白、画中画框式检测、光影与杂物穿帮扣分提醒
 final class CompositionEngine {
     private let semanticClassifier = SemanticClassifier()
 
@@ -11,6 +11,11 @@ final class CompositionEngine {
     private var smoothedFrameBox: CGRect?
     private var smoothedScore: Double = 60
     private var wasOptimal: Bool = false
+
+    // 自动大师匹配防抖，防止画面轻微晃动导致大师流派频繁跳变
+    private var stableAutoMaster: MasterStyle = MasterPhotographyLibrary.defaultMaster
+    private var pendingAutoMasterID: String?
+    private var pendingAutoMasterHits: Int = 0
 
     private let rectAlpha: CGFloat = 0.28
     private let scoreAlpha: Double = 0.24
@@ -33,13 +38,16 @@ final class CompositionEngine {
         smoothedFrameBox = nil
         smoothedScore = 60
         wasOptimal = false
+        pendingAutoMasterID = nil
+        pendingAutoMasterHits = 0
         semanticClassifier.reset()
     }
 
     func evaluate(
         vision: VisionFrameResult,
         horizon: HorizonStatus,
-        preferredRule: CompositionRule
+        preferredRule: CompositionRule,
+        masterSelection: MasterSelectionMode = .auto
     ) -> CompositionFeedback {
         let hasPerson = !vision.faceRects.isEmpty || !vision.humanRects.isEmpty
         let hasAnimal = !vision.animalRects.isEmpty
@@ -83,16 +91,35 @@ final class CompositionEngine {
             smoothedBox = nil
         }
 
-        // 5. 智能导演选择当代构图流派（或尊重用户手动选择）
-        let appliedRule = chooseCompositionRule(
-            preferred: preferredRule,
-            scene: scene,
-            elements: detectedElements,
-            gaze: gazeDirection,
-            frameBox: smoothedBox,
-            lighting: vision.lighting,
-            horizon: horizon
-        )
+        // 5. 世界摄影大师匹配（AI 自动导演匹配 或 锁定用户手选大师）
+        let activeMaster: MasterStyle
+        let isAutoMaster: Bool
+        switch masterSelection {
+        case .manual(let manualMaster):
+            activeMaster = manualMaster
+            isAutoMaster = false
+        case .auto:
+            let candidate = MasterPhotographyLibrary.matchBestMaster(
+                scene: scene,
+                elements: detectedElements,
+                gaze: gazeDirection,
+                frameBox: smoothedBox,
+                lighting: vision.lighting,
+                isTopDown: horizon.isTopDown
+            )
+            activeMaster = stabilizeAutoMaster(candidate: candidate)
+            isAutoMaster = true
+        }
+
+        // 5b. 构图流派：优先尊重手动大师自带流派，其次尊重手动规则
+        let appliedRule: CompositionRule
+        if !isAutoMaster {
+            appliedRule = activeMaster.baseRule
+        } else if preferredRule != .auto {
+            appliedRule = preferredRule
+        } else {
+            appliedRule = activeMaster.baseRule
+        }
 
         // 6. 融合视觉地平线与陀螺仪倾角
         let effectiveHorizon: HorizonStatus
@@ -115,6 +142,8 @@ final class CompositionEngine {
             return evaluateAmbientScene(
                 scene: scene == .scanning ? .landscape : scene,
                 appliedRule: appliedRule,
+                activeMaster: activeMaster,
+                isMasterAutoMatched: isAutoMaster,
                 framingBox: smoothedBox,
                 horizon: effectiveHorizon,
                 lighting: vision.lighting,
@@ -129,15 +158,20 @@ final class CompositionEngine {
         // 9. 自适应决定黄金螺旋象限方向
         let spiralOrientation = chooseSpiralOrientation(subjectAnchor: subjectAnchor, scene: scene, gaze: gazeDirection)
 
-        // 10. 计算当前流派的目标构图锚点
-        let targetAnchor = computeTargetAnchor(
-            rule: appliedRule,
-            subjectAnchor: subjectAnchor,
-            scene: scene,
-            gaze: gazeDirection,
-            spiral: spiralOrientation,
-            frameBox: smoothedBox
-        )
+        // 10. 计算当前流派/大师的目标构图锚点
+        let targetAnchor: CGPoint
+        if let customAnchor = activeMaster.preferredAnchor, appliedRule != .negativeSpace, appliedRule != .frameInFrame {
+            targetAnchor = customAnchor
+        } else {
+            targetAnchor = computeTargetAnchor(
+                rule: appliedRule,
+                subjectAnchor: subjectAnchor,
+                scene: scene,
+                gaze: gazeDirection,
+                spiral: spiralOrientation,
+                frameBox: smoothedBox
+            )
+        }
 
         let dx = targetAnchor.x - subjectAnchor.x
         let dy = targetAnchor.y - subjectAnchor.y
@@ -175,17 +209,19 @@ final class CompositionEngine {
         let isOptimal = optimalCandidate || keepOptimal
         wasOptimal = isOptimal
 
-        let directorTip = SemanticClassifier.directorTip(
+        let semanticTip = SemanticClassifier.directorTip(
             for: detectedElements,
             rule: appliedRule,
             gaze: gazeDirection,
             isTopDown: effectiveHorizon.isTopDown,
             lighting: vision.lighting
         )
+        let directorTip = activeMaster.shootingTip.isEmpty ? semanticTip : activeMaster.shootingTip
 
         let (primaryHint, secondaryHint) = buildHints(
             scene: scene,
             appliedRule: appliedRule,
+            activeMaster: activeMaster,
             dx: dx,
             dy: dy,
             distance: distance,
@@ -200,6 +236,8 @@ final class CompositionEngine {
         return CompositionFeedback(
             scene: scene,
             appliedRule: appliedRule,
+            activeMaster: activeMaster,
+            isMasterAutoMatched: isAutoMaster,
             score: finalScore,
             isOptimal: isOptimal,
             detectedElements: detectedElements,
@@ -216,6 +254,27 @@ final class CompositionEngine {
             primaryHint: primaryHint,
             secondaryHint: secondaryHint
         )
+    }
+
+    /// 连续 6 帧（约 0.65 秒）命中同一新大师才切换，防止画面轻微晃动时大师名称频繁抖动
+    private func stabilizeAutoMaster(candidate: MasterStyle) -> MasterStyle {
+        if candidate.id == stableAutoMaster.id {
+            pendingAutoMasterID = nil
+            pendingAutoMasterHits = 0
+            return stableAutoMaster
+        }
+        if pendingAutoMasterID == candidate.id {
+            pendingAutoMasterHits += 1
+            if pendingAutoMasterHits >= 6 {
+                stableAutoMaster = candidate
+                pendingAutoMasterID = nil
+                pendingAutoMasterHits = 0
+            }
+        } else {
+            pendingAutoMasterID = candidate.id
+            pendingAutoMasterHits = 1
+        }
+        return stableAutoMaster
     }
 
     // MARK: - 场景与主体定位
@@ -477,6 +536,8 @@ final class CompositionEngine {
     private func evaluateAmbientScene(
         scene: SceneCategory,
         appliedRule: CompositionRule,
+        activeMaster: MasterStyle,
+        isMasterAutoMatched: Bool,
         framingBox: CGRect?,
         horizon: HorizonStatus,
         lighting: LightingDiagnosis,
@@ -498,35 +559,31 @@ final class CompositionEngine {
         let isOptimal = horizon.isLevel && finalScore >= 85 && lighting.clutterEdges.isEmpty
         wasOptimal = isOptimal
 
-        let tip = SemanticClassifier.directorTip(
-            for: detectedElements,
-            rule: appliedRule,
-            gaze: .none,
-            isTopDown: horizon.isTopDown,
-            lighting: lighting
-        )
+        let tip = activeMaster.shootingTip
 
         let primaryHint: String
         let secondaryHint: String?
 
         if horizon.isTopDown {
-            primaryHint = horizon.isLevel ? "俯拍已水平，构图工整可拍" : "对齐中央双十字保持桌面平行"
+            primaryHint = horizon.isLevel ? "俯拍已水平，\(activeMaster.name)构图极佳" : "对齐中央双十字保持桌面平行"
             secondaryHint = tip
         } else if !horizon.isLevel {
             let dir = horizon.rollDegrees > 0 ? "向左微旋" : "向右微旋"
             primaryHint = "\(dir)校正地平线 (\(Int(angleAbs.rounded()))°)"
-            secondaryHint = tip ?? "当前流派：\(appliedRule.rawValue)"
+            secondaryHint = tip
         } else if let edge = lighting.clutterEdges.first {
             primaryHint = "\(edge.rawValue)边缘有杂物入镜，微转避开"
             secondaryHint = tip
         } else {
-            primaryHint = "\(appliedRule.rawValue)已就绪，地平线稳健"
-            secondaryHint = tip ?? "可切换 2.35:1 电影宽幅增强大片感"
+            primaryHint = "\(activeMaster.name)构图已就绪，地平线稳健"
+            secondaryHint = tip
         }
 
         return CompositionFeedback(
             scene: scene,
             appliedRule: appliedRule,
+            activeMaster: activeMaster,
+            isMasterAutoMatched: isMasterAutoMatched,
             score: finalScore,
             isOptimal: isOptimal,
             detectedElements: detectedElements,
@@ -548,6 +605,7 @@ final class CompositionEngine {
     private func buildHints(
         scene: SceneCategory,
         appliedRule: CompositionRule,
+        activeMaster: MasterStyle,
         dx: CGFloat,
         dy: CGFloat,
         distance: CGFloat,
@@ -559,7 +617,7 @@ final class CompositionEngine {
         isOptimal: Bool
     ) -> (String, String?) {
         if isOptimal {
-            return ("\(appliedRule.rawValue)构图极佳，稳住拍摄", directorTip)
+            return ("\(activeMaster.name)构图极佳，稳住拍摄", directorTip)
         }
 
         var secondary: String? = directorTip

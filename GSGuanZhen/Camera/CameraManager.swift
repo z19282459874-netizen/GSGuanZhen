@@ -16,6 +16,14 @@ final class CameraManager: NSObject, ObservableObject {
             ruleLock.unlock()
         }
     }
+    @Published var masterSelection: MasterSelectionMode = .auto {
+        didSet {
+            masterLock.lock()
+            lockedMasterSelection = masterSelection
+            masterLock.unlock()
+        }
+    }
+    @Published var isMasterToneEnabled: Bool = true
     @Published var flashMode: AVCaptureDevice.FlashMode = .auto
     @Published var aspectRatioMode: AspectRatioMode = .full
     @Published var cameraPosition: AVCaptureDevice.Position = .back
@@ -62,6 +70,8 @@ final class CameraManager: NSObject, ObservableObject {
 
     private let ruleLock = NSLock()
     private var lockedPreferredRule: CompositionRule = .auto
+    private let masterLock = NSLock()
+    private var lockedMasterSelection: MasterSelectionMode = .auto
     private let aiLock = NSLock()
     private var lockedAIEnabled: Bool = true
 
@@ -234,6 +244,18 @@ final class CameraManager: NSObject, ObservableObject {
 
     // MARK: - 交互控制
 
+    /// 切换世界摄影大师（传 nil 恢复 AI 自动场景匹配大师；手选大师时自动联动推荐画幅）
+    func selectMaster(_ master: MasterStyle?) {
+        if let master {
+            masterSelection = .manual(master)
+            preferredRule = master.baseRule
+            aspectRatioMode = master.preferredAspectRatio
+        } else {
+            masterSelection = .auto
+            preferredRule = .auto
+        }
+    }
+
     func switchCamera() {
         let nextPosition: AVCaptureDevice.Position = (cameraPosition == .back) ? .front : .back
         DispatchQueue.main.async {
@@ -388,10 +410,15 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         let rule = lockedPreferredRule
         ruleLock.unlock()
 
+        masterLock.lock()
+        let masterMode = lockedMasterSelection
+        masterLock.unlock()
+
         let result = compositionEngine.evaluate(
             vision: visionResult,
             horizon: horizonStatus,
-            preferredRule: rule
+            preferredRule: rule,
+            masterSelection: masterMode
         )
 
         isAnalyzingFrame = false
@@ -432,11 +459,18 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         }
 
         let currentRatio = aspectRatioMode
+        let applyTone = isMasterToneEnabled
+        let tonePreset = feedback.activeMaster.tonePreset
+
         if let rawImage = UIImage(data: data) {
-            let finalImage = Self.cropImageIfNeeded(rawImage, mode: currentRatio)
-            let finalData = (currentRatio == .full)
-                ? data
-                : (finalImage.jpegData(compressionQuality: 0.94) ?? data)
+            let tonedImage = applyTone
+                ? MasterToneProcessor.applyTone(to: rawImage, preset: tonePreset)
+                : rawImage
+            let finalImage = Self.cropImageIfNeeded(tonedImage, mode: currentRatio)
+            let needsReencode = (currentRatio != .full) || (applyTone && tonePreset != .natural)
+            let finalData = needsReencode
+                ? (finalImage.jpegData(compressionQuality: 0.94) ?? data)
+                : data
 
             DispatchQueue.main.async {
                 self.lastCapturedImage = finalImage

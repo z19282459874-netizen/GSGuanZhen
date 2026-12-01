@@ -179,10 +179,28 @@ struct VisionFrameResult {
     let lighting: LightingDiagnosis
 }
 
+/// 大师模式选择状态：AI 自动匹配世界大师 / 手动锁定指定大师
+enum MasterSelectionMode: Equatable {
+    case auto
+    case manual(MasterStyle)
+
+    var manualMaster: MasterStyle? {
+        if case let .manual(master) = self { return master }
+        return nil
+    }
+
+    var isAuto: Bool {
+        if case .auto = self { return true }
+        return false
+    }
+}
+
 /// 输出给取景器 UI 的实时构图引导状态
 struct CompositionFeedback: Equatable {
     let scene: SceneCategory
     let appliedRule: CompositionRule
+    let activeMaster: MasterStyle
+    let isMasterAutoMatched: Bool
     let score: Int
     let isOptimal: Bool
     let detectedElements: [SemanticTag]
@@ -205,6 +223,8 @@ struct CompositionFeedback: Equatable {
     static let initial = CompositionFeedback(
         scene: .scanning,
         appliedRule: .goldenSpiral,
+        activeMaster: MasterPhotographyLibrary.defaultMaster,
+        isMasterAutoMatched: true,
         score: 0,
         isOptimal: false,
         detectedElements: [],
@@ -218,7 +238,7 @@ struct CompositionFeedback: Equatable {
         zoomSuggestion: .none,
         horizon: .neutral,
         lighting: .neutral,
-        primaryHint: "端侧 AI 观帧已就绪，对准主体",
+        primaryHint: "世界大师观帧引擎已就绪，对准主体",
         secondaryHint: nil
     )
 }

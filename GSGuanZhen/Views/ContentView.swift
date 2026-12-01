@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var focusPoint: CGPoint?
     @State private var showShutterFlash = false
     @State private var showPreviewSheet = false
+    @State private var showMasterLibrary = false
     @State private var pinchStartZoom: CGFloat = 1.0
 
     private let optimalColor = Color(red: 0.22, green: 0.88, blue: 0.56)
@@ -33,17 +34,24 @@ struct ContentView: View {
                 PhotoPreviewSheet(image: img)
             }
         }
+        .sheet(isPresented: $showMasterLibrary) {
+            MasterLibrarySheet(camera: camera)
+        }
     }
 
     // MARK: - 主相机取景与控制界面
 
     private var cameraInterfaceView: some View {
         ZStack {
-            // 1. 全屏实时相机取景层
+            // 1. 全屏实时相机取景层（支持 60fps 硬件加速大师影调预览）
             CameraPreviewView(session: camera.session) { viewPoint, devicePoint in
                 camera.focus(at: devicePoint)
                 triggerFocusIndicator(at: viewPoint)
             }
+            .masterTonePreview(
+                preset: camera.feedback.activeMaster.tonePreset,
+                isEnabled: camera.isMasterToneEnabled
+            )
             .ignoresSafeArea()
             .gesture(
                 MagnificationGesture()
@@ -79,8 +87,10 @@ struct ContentView: View {
 
             // 4. 上下 HUD 控件层
             VStack {
-                GuidanceHUDView(camera: camera)
-                    .padding(.top, 8)
+                GuidanceHUDView(camera: camera) {
+                    showMasterLibrary = true
+                }
+                .padding(.top, 8)
 
                 Spacer()
 
@@ -140,29 +150,90 @@ struct ContentView: View {
 
     // MARK: - 底部控制栏
 
+    /// 将当前题材相关的世界摄影大师排在最前，方便实拍时一秒横向切换对比同题材不同大师
+    private var orderedQuickMasters: [MasterStyle] {
+        let activeDomain = camera.feedback.activeMaster.domain
+        let sameDomain = MasterPhotographyLibrary.allMasters.filter { $0.domain == activeDomain }
+        let others = MasterPhotographyLibrary.allMasters.filter { $0.domain != activeDomain }
+        return sameDomain + others
+    }
+
     private var bottomControlPanel: some View {
         VStack(spacing: 14) {
-            // 8 档当代构图流派横向滚动选择器
+            // 世界摄影大师快捷切换条（AI 自动匹配 + 24 位大师按当前题材智能排序 + 大师库）
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 14) {
-                    ForEach(CompositionRule.allCases) { rule in
-                        let isSelected = camera.preferredRule == rule
+                HStack(spacing: 9) {
+                    // AI 自动匹配世界大师胶囊
+                    let isAuto = camera.masterSelection.isAuto
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            camera.selectMaster(nil)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("AI 匹配大师")
+                                .font(.system(size: 12, weight: isAuto ? .bold : .medium))
+                        }
+                        .foregroundColor(isAuto ? .black : .white.opacity(0.88))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6.5)
+                        .background(isAuto ? optimalColor : Color.white.opacity(0.14))
+                        .clipShape(Capsule())
+                    }
+
+                    // 全部大师库入口按钮
+                    Button {
+                        showMasterLibrary = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "books.vertical.fill")
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("全库 24 位")
+                                .font(.system(size: 12, weight: .semibold))
+                        }
+                        .foregroundColor(guideAccent)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6.5)
+                        .background(guideAccent.opacity(0.16))
+                        .overlay(Capsule().stroke(guideAccent.opacity(0.5), lineWidth: 0.8))
+                        .clipShape(Capsule())
+                    }
+
+                    // 各国大师快捷胶囊
+                    ForEach(orderedQuickMasters) { master in
+                        let isSelected = camera.masterSelection.manualMaster?.id == master.id
+                        let isAutoHighlighted = isAuto && camera.feedback.activeMaster.id == master.id
                         Button {
                             withAnimation(.easeInOut(duration: 0.18)) {
-                                camera.preferredRule = rule
+                                camera.selectMaster(master)
                             }
                         } label: {
-                            Text(rule.rawValue)
-                                .font(.system(size: 12.5, weight: isSelected ? .bold : .medium))
-                                .foregroundColor(isSelected ? .black : .white.opacity(0.82))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(isSelected ? guideAccent : Color.white.opacity(0.12))
-                                .clipShape(Capsule())
+                            HStack(spacing: 4) {
+                                Text(master.name)
+                                    .font(.system(size: 12, weight: (isSelected || isAutoHighlighted) ? .bold : .medium))
+                                Text(master.domain.rawValue)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .opacity(0.75)
+                            }
+                            .foregroundColor(isSelected ? .black : .white.opacity(0.88))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6.5)
+                            .background(
+                                isSelected
+                                    ? guideAccent
+                                    : (isAutoHighlighted ? optimalColor.opacity(0.24) : Color.white.opacity(0.12))
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(isAutoHighlighted && !isSelected ? optimalColor.opacity(0.7) : Color.clear, lineWidth: 1)
+                            )
+                            .clipShape(Capsule())
                         }
                     }
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
             }
 
             // 缩略图 / 快门 / 前后摄切换

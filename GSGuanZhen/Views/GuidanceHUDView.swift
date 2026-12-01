@@ -1,9 +1,10 @@
 import AVFoundation
 import SwiftUI
 
-/// GS 观帧 2.0 顶部功能栏 + 悬浮 AI 导演构图胶囊 + 万物语义/光影/穿帮徽章
+/// GS 观帧 3.0 顶部功能栏 + 世界大师导演构图胶囊 + 万物语义/光影/穿帮徽章
 struct GuidanceHUDView: View {
     @ObservedObject var camera: CameraManager
+    var onOpenMasterLibrary: () -> Void
 
     private let optimalColor = Color(red: 0.22, green: 0.88, blue: 0.56)
     private let guideAccent = Color(red: 0.98, green: 0.84, blue: 0.35)
@@ -44,17 +45,42 @@ struct GuidanceHUDView: View {
 
                 Spacer()
 
-                // 品牌标识
-                Text("GS 观帧")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .tracking(1.1)
-                    .foregroundColor(.white.opacity(0.92))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(Color.black.opacity(0.35))
+                // 大师灵感库快速入口（点击打开 24 位世界大师库）
+                Button(action: onOpenMasterLibrary) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "globe.asia.australia.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(guideAccent)
+                        Text("GS 观帧 · 大师库")
+                            .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white.opacity(0.95))
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.42))
+                    .overlay(Capsule().stroke(guideAccent.opacity(0.45), lineWidth: 0.8))
                     .clipShape(Capsule())
+                }
 
                 Spacer()
+
+                // 大师影调一键开关（实时预览 + 成片调色）
+                Button(action: {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        camera.isMasterToneEnabled.toggle()
+                    }
+                }) {
+                    Image(systemName: "camera.filters")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundColor(camera.isMasterToneEnabled ? guideAccent : .white.opacity(0.55))
+                        .frame(width: 36, height: 36)
+                        .background(.ultraThinMaterial)
+                        .overlay(
+                            Circle()
+                                .stroke(camera.isMasterToneEnabled ? guideAccent.opacity(0.65) : Color.clear, lineWidth: 1)
+                        )
+                        .clipShape(Circle())
+                }
 
                 // 辅助线开关
                 Button(action: { camera.isGridVisible.toggle() }) {
@@ -76,34 +102,38 @@ struct GuidanceHUDView: View {
                         .clipShape(Circle())
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
 
-            // 实时 AI 导演构图状态胶囊
+            // 实时世界大师导演构图状态胶囊
             if camera.isAIEnabled {
                 let fb = camera.feedback
+                let master = fb.activeMaster
                 let badgeColor = fb.isOptimal ? optimalColor : guideAccent
 
                 VStack(spacing: 5) {
                     HStack(spacing: 8) {
-                        // 当前激活的现代构图流派徽章
-                        HStack(spacing: 4) {
-                            Image(systemName: fb.scene.symbolName)
-                                .font(.system(size: 11, weight: .semibold))
-                            Text(fb.appliedRule.shortLabel)
-                                .font(.system(size: 11, weight: .bold))
+                        // 当前激活的世界摄影大师徽章（点击可切换大师）
+                        Button(action: onOpenMasterLibrary) {
+                            HStack(spacing: 4) {
+                                Image(systemName: fb.isMasterAutoMatched ? "sparkles" : master.domain.symbolName)
+                                    .font(.system(size: 10.5, weight: .bold))
+                                Text(master.name)
+                                    .font(.system(size: 11.5, weight: .bold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundColor(badgeColor)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(badgeColor.opacity(0.18))
+                            .clipShape(Capsule())
                         }
-                        .foregroundColor(badgeColor)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(badgeColor.opacity(0.16))
-                        .clipShape(Capsule())
 
                         // 动态机位提示
                         Text(fb.primaryHint)
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundColor(.white)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.80)
 
                         // 实时评分环
                         ScoreBadgeView(score: fb.score, color: badgeColor)
@@ -117,6 +147,31 @@ struct GuidanceHUDView: View {
                     )
                     .clipShape(Capsule())
                     .shadow(color: .black.opacity(0.35), radius: 8, x: 0, y: 4)
+
+                    // 大师国籍/流派/影调状态条 + 实时识别元素徽章
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Text(master.origin)
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundColor(guideAccent)
+                            Text("·")
+                                .foregroundColor(.white.opacity(0.4))
+                            Text(master.schoolTitle)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.92))
+                            if camera.isMasterToneEnabled && master.tonePreset != .natural {
+                                Text("· \(master.tonePreset.rawValue)")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.72))
+                            }
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3.5)
+                        .background(Color.black.opacity(0.50))
+                        .clipShape(Capsule())
+                    }
 
                     // 实时画面元素胶囊 + 光影/穿帮警示徽章
                     if !fb.detectedElements.isEmpty || fb.lighting.lightingAlert != nil || !fb.lighting.clutterEdges.isEmpty {
