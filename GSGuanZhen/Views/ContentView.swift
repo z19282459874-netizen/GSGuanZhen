@@ -10,8 +10,9 @@ struct ContentView: View {
     @State private var showMasterLibrary = false
     @State private var pinchStartZoom: CGFloat = 1.0
 
-    private let optimalColor = Color(red: 0.22, green: 0.88, blue: 0.56)
-    private let guideAccent = Color(red: 0.98, green: 0.84, blue: 0.35)
+    private let optimalColor = Color(red: 0.44, green: 0.93, blue: 0.98)
+    private let guideAccent = Color(red: 0.58, green: 0.84, blue: 1.00)
+    private let deepInk = Color(red: 0.04, green: 0.12, blue: 0.22)
 
     var body: some View {
         ZStack {
@@ -122,7 +123,7 @@ struct ContentView: View {
     // MARK: - 焦段切换胶囊
 
     private var zoomPresetBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             ForEach(camera.availableZoomPresets, id: \.self) { preset in
                 let isSelected = abs(camera.displayZoomFactor - preset) < 0.22
                 Button {
@@ -130,21 +131,22 @@ struct ContentView: View {
                     pinchStartZoom = preset
                 } label: {
                     Text(formatZoom(preset))
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundColor(isSelected ? guideAccent : .white)
-                        .frame(width: 36, height: 36)
-                        .background(isSelected ? Color.black.opacity(0.75) : Color.black.opacity(0.38))
+                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                        .foregroundColor(isSelected ? guideAccent : .white.opacity(0.85))
+                        .frame(width: 34, height: 34)
+                        .background(isSelected ? guideAccent.opacity(0.18) : Color.black.opacity(0.28))
                         .overlay(
                             Circle()
-                                .stroke(isSelected ? guideAccent.opacity(0.8) : Color.clear, lineWidth: 1)
+                                .stroke(isSelected ? guideAccent.opacity(0.75) : Color.clear, lineWidth: 0.85)
                         )
                         .clipShape(Circle())
                 }
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 7)
         .padding(.vertical, 4)
         .background(.ultraThinMaterial)
+        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 0.6))
         .clipShape(Capsule())
     }
 
@@ -172,14 +174,14 @@ struct ContentView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "sparkles")
-                                .font(.system(size: 11, weight: .bold))
-                            Text("AI 匹配大师")
-                                .font(.system(size: 12, weight: isAuto ? .bold : .medium))
+                                .font(.system(size: 10.5, weight: .semibold))
+                            Text("AI 大师")
+                                .font(.system(size: 11.5, weight: isAuto ? .bold : .medium))
                         }
-                        .foregroundColor(isAuto ? .black : .white.opacity(0.88))
+                        .foregroundColor(isAuto ? deepInk : .white.opacity(0.85))
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6.5)
-                        .background(isAuto ? optimalColor : Color.white.opacity(0.14))
+                        .padding(.vertical, 6)
+                        .background(isAuto ? guideAccent : Color.white.opacity(0.10))
                         .clipShape(Capsule())
                     }
 
@@ -188,16 +190,16 @@ struct ContentView: View {
                         showMasterLibrary = true
                     } label: {
                         HStack(spacing: 4) {
-                            Image(systemName: "books.vertical.fill")
-                                .font(.system(size: 10.5, weight: .semibold))
-                            Text("全库 24 位")
-                                .font(.system(size: 12, weight: .semibold))
+                            Image(systemName: "square.grid.2x2")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("灵感库")
+                                .font(.system(size: 11.5, weight: .medium))
                         }
                         .foregroundColor(guideAccent)
                         .padding(.horizontal, 11)
-                        .padding(.vertical, 6.5)
-                        .background(guideAccent.opacity(0.16))
-                        .overlay(Capsule().stroke(guideAccent.opacity(0.5), lineWidth: 0.8))
+                        .padding(.vertical, 6)
+                        .background(guideAccent.opacity(0.14))
+                        .overlay(Capsule().stroke(guideAccent.opacity(0.42), lineWidth: 0.75))
                         .clipShape(Capsule())
                     }
 
@@ -212,22 +214,22 @@ struct ContentView: View {
                         } label: {
                             HStack(spacing: 4) {
                                 Text(master.name)
-                                    .font(.system(size: 12, weight: (isSelected || isAutoHighlighted) ? .bold : .medium))
+                                    .font(.system(size: 11.5, weight: (isSelected || isAutoHighlighted) ? .semibold : .regular))
                                 Text(master.domain.rawValue)
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                    .opacity(0.75)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .opacity(0.70)
                             }
-                            .foregroundColor(isSelected ? .black : .white.opacity(0.88))
+                            .foregroundColor(isSelected ? deepInk : .white.opacity(0.88))
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 6.5)
+                            .padding(.vertical, 6)
                             .background(
                                 isSelected
                                     ? guideAccent
-                                    : (isAutoHighlighted ? optimalColor.opacity(0.24) : Color.white.opacity(0.12))
+                                    : (isAutoHighlighted ? guideAccent.opacity(0.20) : Color.white.opacity(0.09))
                             )
                             .overlay(
                                 Capsule()
-                                    .stroke(isAutoHighlighted && !isSelected ? optimalColor.opacity(0.7) : Color.clear, lineWidth: 1)
+                                    .stroke(isAutoHighlighted && !isSelected ? guideAccent.opacity(0.65) : Color.clear, lineWidth: 0.85)
                             )
                             .clipShape(Capsule())
                         }
@@ -266,20 +268,20 @@ struct ContentView: View {
 
                 Spacer()
 
-                // 中：高质感快门按钮（AI 构图达标时外圈绿光提示）
+                // 中：冰川浅蓝呼吸快门按钮（AI 构图达标时外圈亮起纯净冰蓝微光）
                 let isOptimal = camera.isAIEnabled && camera.feedback.isOptimal
                 Button {
                     triggerCapture()
                 } label: {
                     ZStack {
                         Circle()
-                            .stroke(isOptimal ? optimalColor : .white, lineWidth: 4)
-                            .frame(width: 76, height: 76)
-                            .shadow(color: isOptimal ? optimalColor.opacity(0.75) : .clear, radius: 10)
+                            .stroke(isOptimal ? optimalColor : Color.white.opacity(0.92), lineWidth: isOptimal ? 3.5 : 3.0)
+                            .frame(width: 74, height: 74)
+                            .shadow(color: isOptimal ? optimalColor.opacity(0.75) : .clear, radius: 12)
 
                         Circle()
                             .fill(isOptimal ? optimalColor.opacity(0.95) : .white)
-                            .frame(width: camera.isCapturing ? 56 : 62, height: camera.isCapturing ? 56 : 62)
+                            .frame(width: camera.isCapturing ? 54 : 60, height: camera.isCapturing ? 54 : 60)
                             .animation(.easeInOut(duration: 0.1), value: camera.isCapturing)
                     }
                 }

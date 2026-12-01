@@ -8,8 +8,8 @@ struct MasterLibrarySheet: View {
     @State private var selectedDomain: MasterSubjectDomain? = nil
     @State private var searchText: String = ""
 
-    private let guideAccent = Color(red: 0.98, green: 0.84, blue: 0.35)
-    private let optimalColor = Color(red: 0.22, green: 0.88, blue: 0.56)
+    private let guideAccent = Color(red: 0.58, green: 0.84, blue: 1.00)
+    private let optimalColor = Color(red: 0.44, green: 0.93, blue: 0.98)
 
     private var filteredMasters: [MasterStyle] {
         MasterPhotographyLibrary.allMasters.filter { master in
@@ -29,7 +29,15 @@ struct MasterLibrarySheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.06, green: 0.06, blue: 0.08).ignoresSafeArea()
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.04, green: 0.07, blue: 0.12),
+                        Color(red: 0.06, green: 0.09, blue: 0.15)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .ignoresSafeArea()
 
                 VStack(spacing: 12) {
                     // AI 自动大师总开关卡片

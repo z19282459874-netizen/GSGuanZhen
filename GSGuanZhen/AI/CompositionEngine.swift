@@ -8,17 +8,26 @@ final class CompositionEngine {
 
     private var smoothedSubjectRect: CGRect?
     private var smoothedSubjectAnchor: CGPoint?
+    private var smoothedTargetAnchor: CGPoint?
+    private var lockedRawTargetAnchor: CGPoint?
+    private var lockedSpiralOrientation: SpiralOrientation?
+    private var lastAnchorRuleID: String?
     private var smoothedFrameBox: CGRect?
     private var smoothedScore: Double = 60
     private var wasOptimal: Bool = false
+
+    // 丢帧保持 + 离群瞬移拦截（杜绝指示点乱跳和闪烁）
+    private var missedSubjectFrames: Int = 0
+    private let maxHoldMissedFrames: Int = 6
+    private var pendingOutlierAnchor: CGPoint?
+    private var pendingOutlierHits: Int = 0
 
     // 自动大师匹配防抖，防止画面轻微晃动导致大师流派频繁跳变
     private var stableAutoMaster: MasterStyle = MasterPhotographyLibrary.defaultMaster
     private var pendingAutoMasterID: String?
     private var pendingAutoMasterHits: Int = 0
 
-    private let rectAlpha: CGFloat = 0.28
-    private let scoreAlpha: Double = 0.24
+    private let scoreAlpha: Double = 0.18
 
     private let thirdPoints: [CGPoint] = [
         CGPoint(x: 1.0 / 3.0, y: 1.0 / 3.0),
@@ -35,9 +44,16 @@ final class CompositionEngine {
     func reset() {
         smoothedSubjectRect = nil
         smoothedSubjectAnchor = nil
+        smoothedTargetAnchor = nil
+        lockedRawTargetAnchor = nil
+        lockedSpiralOrientation = nil
+        lastAnchorRuleID = nil
         smoothedFrameBox = nil
         smoothedScore = 60
         wasOptimal = false
+        missedSubjectFrames = 0
+        pendingOutlierAnchor = nil
+        pendingOutlierHits = 0
         pendingAutoMasterID = nil
         pendingAutoMasterHits = 0
         semanticClassifier.reset()
@@ -135,10 +151,27 @@ final class CompositionEngine {
             effectiveHorizon = horizon
         }
 
-        // 7. 纯风光/建筑无局部主体时的评估路径
-        guard let rawRect, let rawAnchor else {
+        // 7. 丢帧保持 + 纯风光/建筑无局部主体时的评估路径
+        let effectiveRawRect: CGRect
+        let effectiveRawAnchor: CGPoint
+        if let rawRect, let rawAnchor {
+            missedSubjectFrames = 0
+            effectiveRawRect = rawRect
+            effectiveRawAnchor = rawAnchor
+        } else if let heldRect = smoothedSubjectRect,
+                  let heldAnchor = smoothedSubjectAnchor,
+                  missedSubjectFrames < maxHoldMissedFrames {
+            // 偶发丢检时保持上一帧平滑主体，杜绝指示点闪烁消失
+            missedSubjectFrames += 1
+            effectiveRawRect = heldRect
+            effectiveRawAnchor = heldAnchor
+        } else {
             smoothedSubjectRect = nil
             smoothedSubjectAnchor = nil
+            smoothedTargetAnchor = nil
+            lockedRawTargetAnchor = nil
+            pendingOutlierAnchor = nil
+            pendingOutlierHits = 0
             return evaluateAmbientScene(
                 scene: scene == .scanning ? .landscape : scene,
                 appliedRule: appliedRule,
@@ -151,19 +184,20 @@ final class CompositionEngine {
             )
         }
 
-        // 8. 平滑主体边界框与参考锚点
-        let subjectRect = smoothRect(current: rawRect)
-        let subjectAnchor = smoothPoint(current: rawAnchor)
+        // 8. 离群瞬移拦截 + 自适应阻尼平滑主体边界框与参考锚点
+        let (subjectRect, subjectAnchor) = updateStableSubject(rawRect: effectiveRawRect, rawAnchor: effectiveRawAnchor)
 
-        // 9. 自适应决定黄金螺旋象限方向
-        let spiralOrientation = chooseSpiralOrientation(subjectAnchor: subjectAnchor, scene: scene, gaze: gazeDirection)
+        // 9. 带滞回锁的黄金螺旋象限方向（防止中线附近左右横跳）
+        let rawSpiral = chooseSpiralOrientation(subjectAnchor: subjectAnchor, scene: scene, gaze: gazeDirection)
+        let spiralOrientation = stabilizeSpiral(candidate: rawSpiral, subjectAnchor: subjectAnchor)
 
-        // 10. 计算当前流派/大师的目标构图锚点
-        let targetAnchor: CGPoint
+        // 10. 计算当前流派/大师的目标构图锚点，并施加滞回锁定与平滑插值
+        let anchorContextKey = "\(activeMaster.id)_\(appliedRule.rawValue)"
+        let rawTargetAnchor: CGPoint
         if let customAnchor = activeMaster.preferredAnchor, appliedRule != .negativeSpace, appliedRule != .frameInFrame {
-            targetAnchor = customAnchor
+            rawTargetAnchor = customAnchor
         } else {
-            targetAnchor = computeTargetAnchor(
+            rawTargetAnchor = computeTargetAnchor(
                 rule: appliedRule,
                 subjectAnchor: subjectAnchor,
                 scene: scene,
@@ -172,6 +206,11 @@ final class CompositionEngine {
                 frameBox: smoothedBox
             )
         }
+        let targetAnchor = stabilizeAndSmoothTargetAnchor(
+            candidate: rawTargetAnchor,
+            subjectAnchor: subjectAnchor,
+            contextKey: anchorContextKey
+        )
 
         let dx = targetAnchor.x - subjectAnchor.x
         let dy = targetAnchor.y - subjectAnchor.y
@@ -677,21 +716,114 @@ final class CompositionEngine {
         return ("微调稳住\(appliedRule.rawValue)构图", secondary)
     }
 
-    // MARK: - EMA 平滑
+    // MARK: - 云台级自适应阻尼平滑 & 滞回防跳算法
 
-    private func smoothRect(current: CGRect) -> CGRect {
-        guard let prev = smoothedSubjectRect else {
-            smoothedSubjectRect = current
-            return current
+    private func updateStableSubject(rawRect: CGRect, rawAnchor: CGPoint) -> (CGRect, CGPoint) {
+        guard let prevRect = smoothedSubjectRect, let prevAnchor = smoothedSubjectAnchor else {
+            smoothedSubjectRect = rawRect
+            smoothedSubjectAnchor = rawAnchor
+            return (rawRect, rawAnchor)
         }
-        let a = rectAlpha
-        let next = CGRect(
-            x: prev.origin.x + (current.origin.x - prev.origin.x) * a,
-            y: prev.origin.y + (current.origin.y - prev.origin.y) * a,
-            width: prev.size.width + (current.size.width - prev.size.width) * a,
-            height: prev.size.height + (current.size.height - prev.size.height) * a
+
+        let jumpDist = hypot(rawAnchor.x - prevAnchor.x, rawAnchor.y - prevAnchor.y)
+
+        // 离群瞬移防护：单帧突然跳远 (> 0.20) 需连续 3 帧稳定在新区域才切过去
+        if jumpDist > 0.20 {
+            if let pending = pendingOutlierAnchor,
+               hypot(rawAnchor.x - pending.x, rawAnchor.y - pending.y) < 0.11 {
+                pendingOutlierHits += 1
+                pendingOutlierAnchor = rawAnchor
+                if pendingOutlierHits < 3 {
+                    return (prevRect, prevAnchor)
+                }
+                pendingOutlierAnchor = nil
+                pendingOutlierHits = 0
+            } else {
+                pendingOutlierAnchor = rawAnchor
+                pendingOutlierHits = 1
+                return (prevRect, prevAnchor)
+            }
+        } else {
+            pendingOutlierAnchor = nil
+            pendingOutlierHits = 0
+        }
+
+        // 速度自适应阻尼（One-Euro 思路）：微抖死区内近乎冻结，大位移时顺滑跟进
+        let pointAlpha: CGFloat
+        if jumpDist < 0.012 {
+            pointAlpha = 0.04
+        } else if jumpDist < 0.045 {
+            pointAlpha = 0.11
+        } else {
+            pointAlpha = min(0.24, 0.11 + (jumpDist - 0.045) * 0.9)
+        }
+        let rectAlpha = pointAlpha * 0.85
+
+        let nextAnchor = CGPoint(
+            x: prevAnchor.x + (rawAnchor.x - prevAnchor.x) * pointAlpha,
+            y: prevAnchor.y + (rawAnchor.y - prevAnchor.y) * pointAlpha
         )
-        smoothedSubjectRect = next
+        let nextRect = CGRect(
+            x: prevRect.origin.x + (rawRect.origin.x - prevRect.origin.x) * rectAlpha,
+            y: prevRect.origin.y + (rawRect.origin.y - prevRect.origin.y) * rectAlpha,
+            width: prevRect.size.width + (rawRect.size.width - prevRect.size.width) * rectAlpha,
+            height: prevRect.size.height + (rawRect.size.height - prevRect.size.height) * rectAlpha
+        )
+
+        smoothedSubjectAnchor = nextAnchor
+        smoothedSubjectRect = nextRect
+        return (nextRect, nextAnchor)
+    }
+
+    private func stabilizeSpiral(candidate: SpiralOrientation, subjectAnchor: CGPoint) -> SpiralOrientation {
+        guard let locked = lockedSpiralOrientation else {
+            lockedSpiralOrientation = candidate
+            return candidate
+        }
+        if locked == candidate { return locked }
+        let distLocked = hypot(locked.focalPoint.x - subjectAnchor.x, locked.focalPoint.y - subjectAnchor.y)
+        let distCandidate = hypot(candidate.focalPoint.x - subjectAnchor.x, candidate.focalPoint.y - subjectAnchor.y)
+        // 新象限焦点必须比当前明显更近 (> 0.09) 才切换，彻底杜绝中线来回翻转
+        if distCandidate + 0.09 < distLocked {
+            lockedSpiralOrientation = candidate
+            return candidate
+        }
+        return locked
+    }
+
+    private func stabilizeAndSmoothTargetAnchor(
+        candidate: CGPoint,
+        subjectAnchor: CGPoint,
+        contextKey: String
+    ) -> CGPoint {
+        if lastAnchorRuleID != contextKey {
+            lastAnchorRuleID = contextKey
+            lockedRawTargetAnchor = candidate
+        } else if let locked = lockedRawTargetAnchor {
+            let lockedDistToSubj = hypot(locked.x - subjectAnchor.x, locked.y - subjectAnchor.y)
+            let candDistToSubj = hypot(candidate.x - subjectAnchor.x, candidate.y - subjectAnchor.y)
+            let moveBetweenTargets = hypot(candidate.x - locked.x, candidate.y - locked.y)
+            // 若目标点只是小幅随框移动 (< 0.08) 或新目标显著更近 (> 0.085)，才更新锁定目标
+            if moveBetweenTargets < 0.08 || (candDistToSubj + 0.085 < lockedDistToSubj) {
+                lockedRawTargetAnchor = candidate
+            }
+        } else {
+            lockedRawTargetAnchor = candidate
+        }
+
+        let goal = lockedRawTargetAnchor ?? candidate
+        guard let prev = smoothedTargetAnchor else {
+            smoothedTargetAnchor = goal
+            return goal
+        }
+        let d = hypot(goal.x - prev.x, goal.y - prev.y)
+        if d < 0.004 { return prev }
+        let alpha: CGFloat = 0.16
+        let next = CGPoint(
+            x: prev.x + (goal.x - prev.x) * alpha,
+            y: prev.y + (goal.y - prev.y) * alpha
+        )
+        smoothedTargetAnchor = next
         return next
     }
 
@@ -700,7 +832,7 @@ final class CompositionEngine {
             smoothedFrameBox = current
             return current
         }
-        let a: CGFloat = 0.22
+        let a: CGFloat = 0.14
         let next = CGRect(
             x: prev.origin.x + (current.origin.x - prev.origin.x) * a,
             y: prev.origin.y + (current.origin.y - prev.origin.y) * a,
@@ -708,20 +840,6 @@ final class CompositionEngine {
             height: prev.size.height + (current.size.height - prev.size.height) * a
         )
         smoothedFrameBox = next
-        return next
-    }
-
-    private func smoothPoint(current: CGPoint) -> CGPoint {
-        guard let prev = smoothedSubjectAnchor else {
-            smoothedSubjectAnchor = current
-            return current
-        }
-        let a = rectAlpha
-        let next = CGPoint(
-            x: prev.x + (current.x - prev.x) * a,
-            y: prev.y + (current.y - prev.y) * a
-        )
-        smoothedSubjectAnchor = next
         return next
     }
 }

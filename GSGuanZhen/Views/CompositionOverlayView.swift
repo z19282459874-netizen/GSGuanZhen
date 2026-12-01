@@ -9,9 +9,10 @@ struct CompositionOverlayView: View {
     let isAIEnabled: Bool
     let focusIndicatorPoint: CGPoint?
 
-    private let optimalColor = Color(red: 0.22, green: 0.88, blue: 0.56)
-    private let guideAccent = Color(red: 0.98, green: 0.84, blue: 0.35)
-    private let clutterWarningColor = Color(red: 0.98, green: 0.32, blue: 0.30)
+    private let optimalColor = Color(red: 0.44, green: 0.93, blue: 0.98)
+    private let guideAccent = Color(red: 0.58, green: 0.84, blue: 1.00)
+    private let clutterWarningColor = Color(red: 0.98, green: 0.45, blue: 0.46)
+    private let smoothSpring = Animation.interactiveSpring(response: 0.28, dampingFraction: 0.92)
 
     var body: some View {
         GeometryReader { geo in
@@ -53,12 +54,12 @@ struct CompositionOverlayView: View {
                         )
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(
-                                activeColor.opacity(0.85),
-                                style: StrokeStyle(lineWidth: 2, dash: [8, 5])
+                                activeColor.opacity(0.72),
+                                style: StrokeStyle(lineWidth: 1.3, dash: [7, 5])
                             )
                             .frame(width: max(60, boxRect.width), height: max(60, boxRect.height))
                             .position(x: boxRect.midX, y: boxRect.midY)
-                            .animation(.easeOut(duration: 0.16), value: boxRect)
+                            .animation(smoothSpring, value: boxRect)
                     }
 
                     // 水平仪（常规水平线 / 俯拍双十字）
@@ -69,7 +70,7 @@ struct CompositionOverlayView: View {
                     )
                     .allowsHitTesting(false)
 
-                    // 主体追踪四角框
+                    // 主体追踪极细光学四角框
                     if let rect = feedback.subjectRect {
                         let frameRect = CGRect(
                             x: rect.minX * size.width,
@@ -80,10 +81,10 @@ struct CompositionOverlayView: View {
                         SubjectCornerBox(color: activeColor, isOptimal: feedback.isOptimal)
                             .frame(width: max(36, frameRect.width), height: max(36, frameRect.height))
                             .position(x: frameRect.midX, y: frameRect.midY)
-                            .animation(.easeOut(duration: 0.14), value: frameRect)
+                            .animation(smoothSpring, value: frameRect)
                     }
 
-                    // 目标锚点 + 动态指引箭头
+                    // 目标锚点 + 丝滑动态指引箭头
                     if let subjectPt = feedback.subjectAnchor,
                        let targetPt = feedback.targetAnchor {
                         let start = CGPoint(x: subjectPt.x * size.width, y: subjectPt.y * size.height)
@@ -92,23 +93,28 @@ struct CompositionOverlayView: View {
 
                         TargetAnchorRing(color: activeColor, isOptimal: feedback.isOptimal)
                             .position(end)
-                            .animation(.easeOut(duration: 0.18), value: end)
+                            .animation(smoothSpring, value: end)
 
                         Circle()
                             .fill(activeColor)
-                            .frame(width: 8, height: 8)
-                            .shadow(color: activeColor.opacity(0.6), radius: 4)
+                            .frame(width: 6.5, height: 6.5)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.white.opacity(0.85), lineWidth: 1)
+                            )
+                            .shadow(color: activeColor.opacity(0.65), radius: 5)
                             .position(start)
-                            .animation(.easeOut(duration: 0.14), value: start)
+                            .animation(smoothSpring, value: start)
 
-                        if !feedback.isOptimal && pixelDistance > 26 {
+                        if !feedback.isOptimal && pixelDistance > 28 {
                             AlignmentArrowShape(start: start, end: end)
                                 .stroke(
-                                    activeColor,
-                                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
+                                    activeColor.opacity(0.88),
+                                    style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round)
                                 )
-                                .shadow(color: .black.opacity(0.45), radius: 3, x: 0, y: 1)
-                                .animation(.easeOut(duration: 0.14), value: start)
+                                .shadow(color: activeColor.opacity(0.35), radius: 4, x: 0, y: 0)
+                                .animation(smoothSpring, value: start)
+                                .animation(smoothSpring, value: end)
                         }
                     }
                 }
@@ -674,15 +680,15 @@ private struct SubjectCornerBox: View {
                 path.addLine(to: CGPoint(x: 0, y: h - len))
             }
             .stroke(
-                color.opacity(isOptimal ? 0.95 : 0.78),
-                style: StrokeStyle(lineWidth: isOptimal ? 2.4 : 1.8, lineCap: .round, lineJoin: .round)
+                color.opacity(isOptimal ? 0.92 : 0.72),
+                style: StrokeStyle(lineWidth: isOptimal ? 1.8 : 1.35, lineCap: .round, lineJoin: .round)
             )
-            .shadow(color: .black.opacity(0.45), radius: 2)
+            .shadow(color: color.opacity(0.35), radius: 3)
         }
     }
 }
 
-// MARK: - 目标构图锚点圆环
+// MARK: - 极简光学目标锚点圆环
 
 private struct TargetAnchorRing: View {
     let color: Color
@@ -691,18 +697,18 @@ private struct TargetAnchorRing: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(color.opacity(isOptimal ? 0.95 : 0.75), lineWidth: isOptimal ? 2.5 : 1.6)
-                .frame(width: isOptimal ? 26 : 30, height: isOptimal ? 26 : 30)
+                .stroke(color.opacity(isOptimal ? 0.95 : 0.72), lineWidth: isOptimal ? 1.8 : 1.25)
+                .frame(width: isOptimal ? 24 : 28, height: isOptimal ? 24 : 28)
 
             Circle()
-                .fill(color.opacity(isOptimal ? 0.28 : 0.12))
-                .frame(width: isOptimal ? 26 : 30, height: isOptimal ? 26 : 30)
+                .fill(color.opacity(isOptimal ? 0.20 : 0.08))
+                .frame(width: isOptimal ? 24 : 28, height: isOptimal ? 24 : 28)
 
             Circle()
-                .fill(color)
-                .frame(width: 5, height: 5)
+                .fill(Color.white.opacity(0.95))
+                .frame(width: 4, height: 4)
         }
-        .shadow(color: color.opacity(0.45), radius: isOptimal ? 6 : 2)
+        .shadow(color: color.opacity(isOptimal ? 0.65 : 0.32), radius: isOptimal ? 8 : 3)
     }
 }
 
