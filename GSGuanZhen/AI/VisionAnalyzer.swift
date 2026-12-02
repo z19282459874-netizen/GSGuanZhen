@@ -101,7 +101,43 @@ final class VisionAnalyzer {
         let safeVis = Self.sanitizedVisibleRect(visibleSensorRect)
         let visionROI = Self.uiKitToVisionRect(safeVis)
 
-        // 0. 若刚点击屏幕新建了手动锁框，首帧立即补采像素色彩指纹
+        // 0. 若刚双击屏幕新建了手动锁框：优先用 iOS 17+ 像素级前景抠图精修真实轮廓与质心，再补采核心色彩指纹
+        if let lockCenter = subjectTracker.pendingManualLockCenter {
+            let fallbackName = Self.bestSemanticSubjectLabel(from: cachedClassifications)
+            let fgSubjects = foregroundDetector.detect(
+                pixelBuffer: pixelBuffer,
+                orientation: orientation,
+                visibleSensorRect: safeVis,
+                semanticFallbackLabel: fallbackName
+            )
+            let matchedFG = fgSubjects
+                .filter { subj in
+                    let area = subj.boundingBox.width * subj.boundingBox.height
+                    guard area >= 0.015 && area <= 0.65 else { return false }
+                    if subj.boundingBox.insetBy(dx: -0.02, dy: -0.02).contains(lockCenter) {
+                        return true
+                    }
+                    return hypot(subj.maskCentroid.x - lockCenter.x, subj.maskCentroid.y - lockCenter.y) < 0.12
+                }
+                .sorted { ($0.boundingBox.width * $0.boundingBox.height) < ($1.boundingBox.width * $1.boundingBox.height) }
+                .first
+
+            if let refinedBox = subjectTracker.applyMaskRefinementIfNeeded(
+                subject: matchedFG,
+                signatureExtractor: { screenBox in
+                    ColorSignature.extract(
+                        from: pixelBuffer,
+                        orientation: orientation,
+                        screenBox: screenBox,
+                        visibleSensorRect: safeVis
+                    )
+                },
+                timestamp: now
+            ) {
+                reseedOpticalFlow(screenBox: refinedBox, visibleSensorRect: safeVis)
+            }
+        }
+
         subjectTracker.capturePendingSignatureIfNeeded { screenBox in
             ColorSignature.extract(
                 from: pixelBuffer,
@@ -111,26 +147,28 @@ final class VisionAnalyzer {
             )
         }
 
-        // 1. 高频层（20–30fps）：硬件光流追踪当前主目标 + 色彩指纹防劫持采样
+        // 1. 高频层（20–30fps）：硬件光流追踪当前主目标（手动死锁启用 .accurate 最高精度）
         var opticalFlowScreenBox: CGRect? = nil
         var opticalFlowSignature: ColorSignature? = nil
         if let obs = activeTrackingObservation {
             let trackReq = VNTrackObjectRequest(detectedObjectObservation: obs)
-            trackReq.trackingLevel = .fast
+            trackReq.trackingLevel = subjectTracker.hasUserLock ? .accurate : .fast
             do {
                 try sequenceHandler.perform([trackReq], on: pixelBuffer, orientation: orientation)
                 if let updated = trackReq.results?.first as? VNDetectedObjectObservation,
-                   updated.confidence >= 0.36 {
+                   updated.confidence >= 0.34 {
                     activeTrackingObservation = updated
                     let sensorUIKit = Self.visionToUIKitRect(updated.boundingBox)
                     let mappedBox = Self.sensorToScreenRect(sensorUIKit, visibleSensorRect: safeVis)
                     opticalFlowScreenBox = mappedBox
-                    opticalFlowSignature = ColorSignature.extract(
-                        from: pixelBuffer,
-                        orientation: orientation,
-                        screenBox: mappedBox,
-                        visibleSensorRect: safeVis
-                    )
+                    if subjectTracker.hasUserLock {
+                        opticalFlowSignature = ColorSignature.extract(
+                            from: pixelBuffer,
+                            orientation: orientation,
+                            screenBox: mappedBox,
+                            visibleSensorRect: safeVis
+                        )
+                    }
                 } else {
                     activeTrackingObservation = nil
                 }
@@ -306,12 +344,12 @@ final class VisionAnalyzer {
                 .sorted { Self.area($0) > Self.area($1) }
         }
 
-        // 2c. iOS 17+ 任意前景主体像素抠图引擎（仅在画面无人脸且无中心非家具 YOLO 物体时按需降频运行，显著降功耗防发热）
+        // 2c. iOS 17+ 任意前景主体像素抠图引擎（只要画面中央 28% 半径内无人脸且无高置信度非家具 YOLO 物体，即启用前景抠图）
         let hasCenterNonFurnitureYOLO = cachedYoloObjects.contains {
-            !$0.isBackgroundFurniture && hypot($0.center.x - 0.5, $0.center.y - 0.5) < 0.38
+            !$0.isBackgroundFurniture && hypot($0.center.x - 0.5, $0.center.y - 0.5) < 0.28
         }
         if mappedFaces.isEmpty && !hasCenterNonFurnitureYOLO {
-            if now - lastForegroundTime >= 0.62 {
+            if now - lastForegroundTime >= 0.50 {
                 lastForegroundTime = now
                 let fallbackName = Self.bestSemanticSubjectLabel(from: cachedClassifications)
                 cachedForegroundSubjects = foregroundDetector.detect(

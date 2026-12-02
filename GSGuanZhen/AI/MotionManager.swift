@@ -6,7 +6,9 @@ import QuartzCore
 /// 60Hz 机身姿态与陀螺仪角速度快照（用于水平仪校正、俯拍检测与运镜视觉位移预测补偿）
 struct MotionSnapshot: Equatable {
     let horizon: HorizonStatus
-    /// 竖屏握持时的角速度（rad/s）：pitchRate > 0 表示镜头上抬，yawRate > 0 表示镜头左转
+    /// 竖屏握持时的角速度（rad/s，右手定则）：
+    /// - pitchRate (rot.x) > 0 表示手机顶部朝用户低头（镜头下压，画面静止物体向上移 dy < 0）
+    /// - yawRate (rot.y) > 0 表示镜头向左转（画面静止物体向右移 dx > 0）
     let pitchRate: Double
     let yawRate: Double
     let timestamp: CFTimeInterval

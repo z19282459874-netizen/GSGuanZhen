@@ -23,9 +23,9 @@ final class CompositionEngine {
     private var smoothedScore: Double = 60
     private var wasOptimal: Bool = false
 
-    // 真时间戳丢帧滑行保持（0.55 秒，不受 30/45/60fps 帧率变化影响）
+    // 真时间戳丢帧滑行保持（0.28 秒：自动轻提示干脆消失不飘空气，手锁目标由 Tracker 持续输出）
     private var missedSubjectStartTime: CFTimeInterval? = nil
-    private let maxHoldMissedDuration: CFTimeInterval = 0.55
+    private let maxHoldMissedDuration: CFTimeInterval = 0.28
 
     // 真时间戳自动大师防抖（连续保持 0.85 秒才切换，彻底杜绝闪烁）
     private var stableAutoMaster: MasterStyle = MasterPhotographyLibrary.defaultMaster

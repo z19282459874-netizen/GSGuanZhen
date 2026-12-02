@@ -79,12 +79,13 @@ struct CompositionOverlayView: View {
                     )
                     .allowsHitTesting(false)
 
-                    // 主体追踪极细光学四角框 + 极简半透明识别微标 / 湖蓝实心锁标
+                    // 主体追踪极细光学四角框（双击死锁高亮实线 vs 自动轻提示柔和半透明）
                     if let rect = store.subjectRect {
                         let frameRect = screenRect(rect, in: size)
                         let displayTag = store.isTargetLocked ? store.lockedTargetLabel : store.subjectLabel
+                        let boxOpacity: Double = store.isTargetLocked ? 1.0 : 0.62
                         ZStack(alignment: .topLeading) {
-                            SubjectCornerBox(color: activeColor, isOptimal: store.isOptimal)
+                            SubjectCornerBox(color: activeColor.opacity(boxOpacity), isOptimal: store.isOptimal && store.isTargetLocked)
 
                             if let tagText = displayTag, !tagText.isEmpty {
                                 if store.isTargetLocked {
@@ -106,33 +107,33 @@ struct CompositionOverlayView: View {
                                 } else {
                                     HStack(spacing: 4) {
                                         Circle()
-                                            .fill(activeColor)
-                                            .frame(width: 4.5, height: 4.5)
-                                            .shadow(color: activeColor.opacity(0.8), radius: 2.5)
+                                            .fill(activeColor.opacity(0.85))
+                                            .frame(width: 4, height: 4)
                                         Text(tagText)
-                                            .font(.system(size: 9.5, weight: .semibold))
-                                            .foregroundColor(.white.opacity(0.92))
+                                            .font(.system(size: 9, weight: .medium))
+                                            .foregroundColor(.white.opacity(0.82))
                                             .lineLimit(1)
                                     }
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2.5)
-                                    .gsLiquidGlassCapsule(highlighted: store.isOptimal, tintOpacity: 0.44, shadowRadius: 5)
-                                    .offset(y: -21)
+                                    .padding(.horizontal, 6.5)
+                                    .padding(.vertical, 2)
+                                    .gsLiquidGlassCapsule(highlighted: false, tintOpacity: 0.34, shadowRadius: 3)
+                                    .offset(y: -20)
                                 }
                             }
                         }
-                        .frame(width: max(38, frameRect.width), height: max(38, frameRect.height))
+                        .frame(width: max(36, frameRect.width), height: max(36, frameRect.height))
                         .position(x: frameRect.midX, y: frameRect.midY)
                         .animation(.easeOut(duration: 0.18), value: store.isTargetLocked)
                         .animation(.easeOut(duration: 0.22), value: store.isOptimal)
                     }
 
-                    // 目标锚点 + 磁吸对齐反馈 + 动态指引箭头 + 自动快门 0.6s 环形充能进度
+                    // 目标锚点 + 磁吸对齐反馈 + 动态指引箭头（自动模式柔和轻提示，双击锁定后高亮实线精导）
                     if let subjectPt = store.subjectAnchor,
                        let targetPt = store.targetAnchor {
                         let rawStart = screenPoint(subjectPt, in: size)
                         let end = screenPoint(targetPt, in: size)
                         let pixelDistance = hypot(end.x - rawStart.x, end.y - rawStart.y)
+                        let guideOpacity: Double = store.isTargetLocked ? 1.0 : 0.68
 
                         // 进入 22pt 捕获半径时产生细腻的视觉磁吸吸附感
                         let isNearSnap = pixelDistance < 22
@@ -144,8 +145,8 @@ struct CompositionOverlayView: View {
                         let visuallyAligned = store.isOptimal || pixelDistance < 16
 
                         ZStack {
-                            TargetAnchorRing(color: activeColor, isOptimal: visuallyAligned)
-                                .scaleEffect(visuallyAligned ? 0.92 : 1.0)
+                            TargetAnchorRing(color: activeColor.opacity(guideOpacity), isOptimal: visuallyAligned)
+                                .scaleEffect(visuallyAligned ? 0.92 : (store.isTargetLocked ? 1.0 : 0.92))
                                 .animation(.spring(response: 0.24, dampingFraction: 0.78), value: visuallyAligned)
 
                             if store.autoShutterProgress > 0.02 {
@@ -159,23 +160,28 @@ struct CompositionOverlayView: View {
                         .position(end)
 
                         Circle()
-                            .fill(visuallyAligned ? optimalColor : activeColor)
-                            .frame(width: visuallyAligned ? 8 : 6.5, height: visuallyAligned ? 8 : 6.5)
+                            .fill((visuallyAligned ? optimalColor : activeColor).opacity(guideOpacity))
+                            .frame(width: visuallyAligned ? 8 : (store.isTargetLocked ? 7 : 5.5), height: visuallyAligned ? 8 : (store.isTargetLocked ? 7 : 5.5))
                             .overlay(
                                 Circle()
-                                    .stroke(Color.white.opacity(0.92), lineWidth: 1.1)
+                                    .stroke(Color.white.opacity(store.isTargetLocked ? 0.94 : 0.72), lineWidth: 1.1)
                             )
-                            .shadow(color: (visuallyAligned ? optimalColor : activeColor).opacity(0.75), radius: visuallyAligned ? 7 : 4.5)
+                            .shadow(color: (visuallyAligned ? optimalColor : activeColor).opacity(store.isTargetLocked ? 0.75 : 0.45), radius: visuallyAligned ? 7 : 4)
                             .position(start)
                             .animation(.easeOut(duration: 0.16), value: visuallyAligned)
 
                         if !visuallyAligned && pixelDistance > 26 {
                             AlignmentArrowShape(start: start, end: end)
                                 .stroke(
-                                    activeColor.opacity(0.86),
-                                    style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
+                                    activeColor.opacity(store.isTargetLocked ? 0.88 : 0.56),
+                                    style: StrokeStyle(
+                                        lineWidth: store.isTargetLocked ? 1.8 : 1.35,
+                                        lineCap: .round,
+                                        lineJoin: .round,
+                                        dash: store.isTargetLocked ? [] : [5, 4]
+                                    )
                                 )
-                                .shadow(color: activeColor.opacity(0.35), radius: 4, x: 0, y: 0)
+                                .shadow(color: activeColor.opacity(store.isTargetLocked ? 0.35 : 0.16), radius: 3.5, x: 0, y: 0)
                         }
                     }
                 }

@@ -103,17 +103,21 @@ struct ContentView: View {
 
     private var cameraInterfaceView: some View {
         ZStack {
-            // 1. 底层硬件预览层（负责坐标系校准、点击对焦、长按 AE/AF 锁、iPhone 16 侧边快门）
+            // 1. 底层硬件预览层（单击仅对焦 · 双击精准死锁 AI 指引点 · 长按 AE/AF 锁 · 侧边快门）
             CameraPreviewView(
                 session: camera.session,
                 cameraPosition: camera.cameraPosition,
                 overlayStore: camera.overlayStore,
-                onTapToFocusAndLock: { viewPoint, devicePoint, normalizedPortrait in
-                    camera.focusAndLock(at: devicePoint, normalizedPortraitPoint: normalizedPortrait)
+                onTapToFocus: { viewPoint, devicePoint in
+                    camera.focusOnly(at: devicePoint)
                     triggerFocusIndicator(at: viewPoint, keepPersistent: false)
                 },
-                onLongPressAEAFLock: { viewPoint, devicePoint, normalizedPortrait in
-                    camera.lockAEAF(at: devicePoint, normalizedPortraitPoint: normalizedPortrait)
+                onDoubleTapToLockAI: { viewPoint, devicePoint, normalizedPortrait in
+                    camera.lockAITarget(at: devicePoint, normalizedPortraitPoint: normalizedPortrait)
+                    triggerFocusIndicator(at: viewPoint, keepPersistent: false)
+                },
+                onLongPressAEAFLock: { viewPoint, devicePoint in
+                    camera.lockAEAF(at: devicePoint)
                     triggerFocusIndicator(at: viewPoint, keepPersistent: true)
                 },
                 onHardwareShutter: {

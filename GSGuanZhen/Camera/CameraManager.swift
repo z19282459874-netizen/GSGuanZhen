@@ -723,8 +723,8 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    /// 轻点取景画面：对焦测光 + 若开启 AI 自动将 60fps 硬件光流锁定至点中的物体
-    func focusAndLock(at devicePoint: CGPoint, normalizedPortraitPoint: CGPoint) {
+    /// 单击取景画面：纯粹硬件对焦与测光（不破坏现有 AI 锁定状态，也不会误锁空气）
+    func focusOnly(at devicePoint: CGPoint) {
         AcousticHapticEngine.shared.playFocusLock()
         DispatchQueue.main.async {
             self.isAEAFLocked = false
@@ -745,24 +745,27 @@ final class CameraManager: NSObject, ObservableObject {
                 device.unlockForConfiguration()
             } catch {}
         }
+    }
 
-        if isAIEnabled {
-            let visibleRect = overlayStore.visibleSensorRect
-            visionQueue.async { [weak self] in
-                guard let self else { return }
-                let lockedName = self.visionAnalyzer.lockObject(
-                    atScreenPoint: normalizedPortraitPoint,
-                    visibleSensorRect: visibleRect
-                )
-                DispatchQueue.main.async {
-                    self.overlayStore.updateLockState(isLocked: lockedName != nil, label: lockedName)
-                }
+    /// 双击取景画面任意物体：精准死锁 AI 构图指引点（首帧自动调用 iOS 17+ 前景抠图贴合真实轮廓）
+    func lockAITarget(at devicePoint: CGPoint, normalizedPortraitPoint: CGPoint) {
+        AcousticHapticEngine.shared.playOptimalCue()
+        guard isAIEnabled else { return }
+        let visibleRect = overlayStore.visibleSensorRect
+        visionQueue.async { [weak self] in
+            guard let self else { return }
+            let lockedName = self.visionAnalyzer.lockObject(
+                atScreenPoint: normalizedPortraitPoint,
+                visibleSensorRect: visibleRect
+            )
+            DispatchQueue.main.async {
+                self.overlayStore.updateLockState(isLocked: lockedName != nil, label: lockedName)
             }
         }
     }
 
-    /// 长按取景画面 0.45s：硬件级 AE/AF 双锁定（对焦与曝光同时锁定，防逆光/走位测光漂移）
-    func lockAEAF(at devicePoint: CGPoint, normalizedPortraitPoint: CGPoint) {
+    /// 长按取景画面 0.45s：纯硬件级 AE/AF 双锁定（对焦与曝光同时锁定，不干扰 AI 锁点）
+    func lockAEAF(at devicePoint: CGPoint) {
         AcousticHapticEngine.shared.playFocusLock()
         DispatchQueue.main.async {
             self.isAEAFLocked = true
@@ -788,20 +791,6 @@ final class CameraManager: NSObject, ObservableObject {
                 }
                 device.unlockForConfiguration()
             } catch {}
-        }
-
-        if isAIEnabled {
-            let visibleRect = overlayStore.visibleSensorRect
-            visionQueue.async { [weak self] in
-                guard let self else { return }
-                let lockedName = self.visionAnalyzer.lockObject(
-                    atScreenPoint: normalizedPortraitPoint,
-                    visibleSensorRect: visibleRect
-                )
-                DispatchQueue.main.async {
-                    self.overlayStore.updateLockState(isLocked: lockedName != nil, label: lockedName)
-                }
-            }
         }
     }
 

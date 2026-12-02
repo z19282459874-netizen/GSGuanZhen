@@ -256,6 +256,7 @@ final class SubjectTracker {
         var lockedKind: TrackedSubjectKind?
         var isOccluded: Bool
         var needsSignatureCapture: Bool
+        var needsMaskRefinement: Bool
 
         var anchor: CGPoint {
             CGPoint(
@@ -277,30 +278,33 @@ final class SubjectTracker {
 
     private var lastPredictTime: CFTimeInterval = 0
 
-    // 主追踪目标专属高频 One-Euro 滤波器
-    private let fx = OneEuroFilter1D(minCutoff: 1.15, beta: 0.095, dCutoff: 1.0)
-    private let fy = OneEuroFilter1D(minCutoff: 1.15, beta: 0.095, dCutoff: 1.0)
-    private let fBoxX = OneEuroFilter1D(minCutoff: 0.95, beta: 0.075, dCutoff: 1.0)
-    private let fBoxY = OneEuroFilter1D(minCutoff: 0.95, beta: 0.075, dCutoff: 1.0)
-    private let fBoxW = OneEuroFilter1D(minCutoff: 0.85, beta: 0.06, dCutoff: 1.0)
-    private let fBoxH = OneEuroFilter1D(minCutoff: 0.85, beta: 0.06, dCutoff: 1.0)
+    // 主追踪目标专属高频 One-Euro 滤波器（静止极稳零微抖，运镜高 beta 零滞后跟手）
+    private let fx = OneEuroFilter1D(minCutoff: 1.45, beta: 0.26, dCutoff: 1.0)
+    private let fy = OneEuroFilter1D(minCutoff: 1.45, beta: 0.26, dCutoff: 1.0)
+    private let fBoxX = OneEuroFilter1D(minCutoff: 1.25, beta: 0.22, dCutoff: 1.0)
+    private let fBoxY = OneEuroFilter1D(minCutoff: 1.25, beta: 0.22, dCutoff: 1.0)
+    private let fBoxW = OneEuroFilter1D(minCutoff: 0.95, beta: 0.14, dCutoff: 1.0)
+    private let fBoxH = OneEuroFilter1D(minCutoff: 0.95, beta: 0.14, dCutoff: 1.0)
 
     private var lastFilteredAnchor: CGPoint? = nil
     private var lastFilteredBox: CGRect? = nil
     private var filteredTrackID: Int? = nil
-    private var anchorDeadzone: CGFloat = 0.0028
+    private var anchorDeadzone: CGFloat = 0.0022
+    private var consecutiveColorMismatchCount: Int = 0
 
     /// 供 VisionAnalyzer 检查当前是否需要刷新底层 VNTrackObjectRequest
     private(set) var activeTrackingSeedID: Int? = nil
 
     func applySensitivity(_ sensitivity: AITrackingSensitivity) {
-        fx.updateTuning(minCutoff: sensitivity.minCutoff, beta: sensitivity.beta)
-        fy.updateTuning(minCutoff: sensitivity.minCutoff, beta: sensitivity.beta)
-        fBoxX.updateTuning(minCutoff: sensitivity.minCutoff * 0.82, beta: sensitivity.beta * 0.8)
-        fBoxY.updateTuning(minCutoff: sensitivity.minCutoff * 0.82, beta: sensitivity.beta * 0.8)
-        fBoxW.updateTuning(minCutoff: sensitivity.minCutoff * 0.74, beta: sensitivity.beta * 0.65)
-        fBoxH.updateTuning(minCutoff: sensitivity.minCutoff * 0.74, beta: sensitivity.beta * 0.65)
-        anchorDeadzone = CGFloat(sensitivity.anchorDeadzone)
+        let fastBeta = max(0.22, sensitivity.beta * 2.2)
+        let baseCutoff = max(1.25, sensitivity.minCutoff * 1.15)
+        fx.updateTuning(minCutoff: baseCutoff, beta: fastBeta)
+        fy.updateTuning(minCutoff: baseCutoff, beta: fastBeta)
+        fBoxX.updateTuning(minCutoff: baseCutoff * 0.86, beta: fastBeta * 0.84)
+        fBoxY.updateTuning(minCutoff: baseCutoff * 0.86, beta: fastBeta * 0.84)
+        fBoxW.updateTuning(minCutoff: baseCutoff * 0.72, beta: fastBeta * 0.58)
+        fBoxH.updateTuning(minCutoff: baseCutoff * 0.72, beta: fastBeta * 0.58)
+        anchorDeadzone = CGFloat(min(0.0024, sensitivity.anchorDeadzone))
     }
 
     func reset() {
@@ -309,6 +313,7 @@ final class SubjectTracker {
         userLockedTrackID = nil
         lastPredictTime = 0
         activeTrackingSeedID = nil
+        consecutiveColorMismatchCount = 0
         resetFilters()
     }
 
@@ -324,6 +329,50 @@ final class SubjectTracker {
         userLockedTrackID != nil
     }
 
+    /// 检查当前手锁目标是否等待首帧前景实例掩码精修轮廓
+    var pendingManualLockCenter: CGPoint? {
+        guard let lockedID = userLockedTrackID,
+              let track = tracks.first(where: { $0.id == lockedID }),
+              track.needsMaskRefinement else {
+            return nil
+        }
+        return CGPoint(x: track.boundingBox.midX, y: track.boundingBox.midY)
+    }
+
+    /// 用 iOS 17+ 像素级前景抠图轮廓精修刚双击创建的手动锁框，突破 YOLO 80 类限制
+    func applyMaskRefinementIfNeeded(
+        subject: ForegroundSubject?,
+        signatureExtractor: (CGRect) -> ColorSignature?,
+        timestamp: CFTimeInterval
+    ) -> CGRect? {
+        guard let lockedID = userLockedTrackID,
+              let idx = tracks.firstIndex(where: { $0.id == lockedID }),
+              tracks[idx].needsMaskRefinement else {
+            return nil
+        }
+        tracks[idx].needsMaskRefinement = false
+
+        guard let subject else { return nil }
+        let refinedBox = Self.clampRectToScreen(subject.boundingBox)
+        let relX = refinedBox.width > 0.001
+            ? max(0.15, min(0.85, (subject.maskCentroid.x - refinedBox.minX) / refinedBox.width))
+            : 0.5
+        let relY = refinedBox.height > 0.001
+            ? max(0.15, min(0.85, (subject.maskCentroid.y - refinedBox.minY) / refinedBox.height))
+            : 0.5
+
+        tracks[idx].boundingBox = refinedBox
+        tracks[idx].anchorOffset = CGPoint(x: relX, y: relY)
+        tracks[idx].lockedSize = refinedBox.size
+        tracks[idx].displayLabel = subject.label
+        tracks[idx].colorSignature = signatureExtractor(refinedBox)
+        tracks[idx].needsSignatureCapture = false
+        tracks[idx].lastSeenTime = timestamp
+        activeTrackingSeedID = nil // 强制用精修后的轮廓重新播种光流
+        seedFilters(box: refinedBox, anchor: tracks[idx].anchor, trackID: lockedID, timestamp: timestamp)
+        return refinedBox
+    }
+
     /// 供 VisionAnalyzer 在首帧自动为刚创建的手动锁定框补采像素色彩指纹
     func capturePendingSignatureIfNeeded(_ extractor: (CGRect) -> ColorSignature?) {
         guard let pid = userLockedTrackID ?? primaryTrackID,
@@ -337,17 +386,22 @@ final class SubjectTracker {
         }
     }
 
-    /// 轻点屏幕（屏幕可见归一化坐标 [0,1]×[0,1]）即时死锁对应目标或新建精密锁框
+    /// 双击屏幕（屏幕可见归一化坐标 [0,1]×[0,1]）即时死锁对应目标或新建精密前景锁框
     @discardableResult
     func lockAtScreenPoint(_ point: CGPoint, timestamp: CFTimeInterval) -> TrackedSubjectState? {
+        consecutiveColorMismatchCount = 0
         // 先清理旧的纯手动框，避免冗余堆积
         if let oldLockID = userLockedTrackID {
             tracks.removeAll { $0.id == oldLockID && $0.kind == .manualBox }
         }
 
-        // 1. 优先命中已有追踪框（面积最小/最贴合优先）
+        // 1. 优先命中已有非大面积背景家具追踪框（面积最小/最贴合优先）
         let hits = tracks
-            .filter { $0.boundingBox.insetBy(dx: -0.045, dy: -0.045).contains(point) }
+            .filter { track in
+                let area = track.boundingBox.width * track.boundingBox.height
+                if track.isBackgroundFurniture && area > 0.42 { return false }
+                return track.boundingBox.insetBy(dx: -0.035, dy: -0.035).contains(point)
+            }
             .sorted { ($0.boundingBox.width * $0.boundingBox.height) < ($1.boundingBox.width * $1.boundingBox.height) }
 
         if let hit = hits.first, let idx = tracks.firstIndex(where: { $0.id == hit.id }) {
@@ -358,6 +412,7 @@ final class SubjectTracker {
                 : tracks[idx].rawClass
             tracks[idx].isOccluded = false
             tracks[idx].needsSignatureCapture = (tracks[idx].colorSignature == nil)
+            tracks[idx].needsMaskRefinement = false
             tracks[idx].lastSeenTime = timestamp
 
             userLockedTrackID = hit.id
@@ -367,8 +422,8 @@ final class SubjectTracker {
             return makeOutput(for: tracks[idx], filteredBox: tracks[idx].boundingBox, filteredAnchor: tracks[idx].anchor)
         }
 
-        // 2. 若点击处暂无检测框，以点击点为中心创建 18%×18% 精密手动光流锁框
-        let boxSize: CGFloat = 0.18
+        // 2. 若双击处暂无检测框，以点击点为中心创建紧凑 12%×12% 精密光流锁框，并请求首帧 iOS 17+ 前景抠图自动贴合真实轮廓
+        let boxSize: CGFloat = 0.12
         let x = max(0.02, min(1.0 - boxSize - 0.02, point.x - boxSize * 0.5))
         let y = max(0.02, min(1.0 - boxSize - 0.02, point.y - boxSize * 0.5))
         let manualRect = CGRect(x: x, y: y, width: boxSize, height: boxSize)
@@ -396,7 +451,8 @@ final class SubjectTracker {
             lockedClass: nil,
             lockedKind: .manualBox,
             isOccluded: false,
-            needsSignatureCapture: true
+            needsSignatureCapture: true,
+            needsMaskRefinement: true
         )
         tracks.append(track)
         userLockedTrackID = id
@@ -407,6 +463,7 @@ final class SubjectTracker {
     }
 
     func unlock() {
+        consecutiveColorMismatchCount = 0
         if let lockedID = userLockedTrackID {
             tracks.removeAll { $0.id == lockedID && $0.kind == .manualBox }
             if let idx = tracks.firstIndex(where: { $0.id == lockedID }) {
@@ -414,6 +471,7 @@ final class SubjectTracker {
                 tracks[idx].lockedClass = nil
                 tracks[idx].lockedKind = nil
                 tracks[idx].isOccluded = false
+                tracks[idx].needsMaskRefinement = false
             }
         }
         userLockedTrackID = nil
@@ -560,11 +618,10 @@ final class SubjectTracker {
             tracks[pair.trackIdx] = track
         }
 
-        // 未匹配的锁定轨迹或主轨迹：进入遮挡原地等待状态（绝不跳走、锁定绝不自动释放！）
+        // 未匹配的锁定轨迹：仅手动锁定目标允许进入遮挡原地等待状态（自动轻提示绝不在空气上盲漂！）
         for ti in tracks.indices where !matchedTrackIndices.contains(ti) {
             let isLocked = (tracks[ti].id == userLockedTrackID)
-            let isPrimary = (tracks[ti].id == primaryTrackID)
-            if (isLocked || isPrimary) && (timestamp - tracks[ti].lastSeenTime) > 0.38 {
+            if isLocked && (timestamp - tracks[ti].lastSeenTime) > 0.55 {
                 tracks[ti].isOccluded = true
             }
         }
@@ -600,29 +657,29 @@ final class SubjectTracker {
                 lockedClass: nil,
                 lockedKind: nil,
                 isOccluded: false,
-                needsSignatureCapture: false
+                needsSignatureCapture: false,
+                needsMaskRefinement: false
             )
             tracks.append(newTrack)
         }
 
         // 清理过期轨迹：
-        // - 用户手动锁定的目标【永不因超时或遮挡而自动解锁】，原地等待直到遮挡离开或用户手动取消/点选新目标！
-        // - 自动模式的主目标滑行容忍 1.55s（熬过路人短暂穿行遮挡），彻底离开画面或超时后才释放。
-        // - 其他候选轨迹保留 0.75s。
+        // - 用户手动锁定的目标【永不因超时或遮挡而自动解锁】，原地等待直到遮挡离开或用户手动取消/双击新目标！
+        // - 自动轻提示模式：目标消失 0.48s 或离开画面即干脆释放，彻底杜绝空框在空气里漂移。
         tracks.removeAll { track in
             if track.id == userLockedTrackID {
                 return false
             }
-            let maxAge: CFTimeInterval = (track.id == primaryTrackID) ? 1.55 : 0.75
-            let offScreen = track.boundingBox.maxX < 0.02 || track.boundingBox.minX > 0.98
-                || track.boundingBox.maxY < 0.02 || track.boundingBox.minY > 0.98
+            let maxAge: CFTimeInterval = (track.id == primaryTrackID) ? 0.48 : 0.45
+            let offScreen = track.boundingBox.maxX < 0.03 || track.boundingBox.minX > 0.97
+                || track.boundingBox.maxY < 0.03 || track.boundingBox.minY > 0.97
             return (timestamp - track.lastSeenTime) > maxAge || offScreen
         }
 
         selectConservativePrimaryTrack()
     }
 
-    /// 高频帧步进：融合陀螺仪运镜补偿 + 带色彩指纹防劫持的硬件光流 + One-Euro 自适应滤波
+    /// 高频帧步进：融合修正符号后的陀螺仪运镜补偿 + 高优先级硬件光流 + 零滞后 One-Euro 自适应滤波
     func stepHighFrequency(
         timestamp: CFTimeInterval,
         opticalFlowScreenBox: CGRect?,
@@ -633,27 +690,31 @@ final class SubjectTracker {
         let dt = lastPredictTime > 0 ? max(0.0, min(0.08, timestamp - lastPredictTime)) : 0.0
         lastPredictTime = timestamp
 
-        // 1. 计算陀螺仪运镜引起的屏幕空间位移预测 (Δu, Δv)
+        // 1. 计算陀螺仪运镜引起的屏幕空间位移预测 (Δu, Δv)（右手定则精确校准：
+        //    yawRate > 0 镜头左转 -> 画面物体右移 dx > 0；
+        //    pitchRate > 0 镜头下压 -> 画面物体上移 dy < 0，必须取负号！）
         let zoom = max(0.5, Double(zoomFactor))
         let fovX = 0.64 / zoom
         let fovY = 1.18 / zoom
-        let gyroDX = CGFloat(max(-0.06, min(0.06, (motion.yawRate * dt / fovX) * 0.78)))
-        let gyroDY = CGFloat(max(-0.06, min(0.06, (motion.pitchRate * dt / fovY) * 0.78)))
+        let gyroDX = CGFloat(max(-0.07, min(0.07, (motion.yawRate * dt / fovX) * 0.72)))
+        let gyroDY = -CGFloat(max(-0.07, min(0.07, (motion.pitchRate * dt / fovY) * 0.72)))
 
         // 2. 更新当前主目标位置
         guard let pid = primaryTrackID, let idx = tracks.firstIndex(where: { $0.id == pid }) else {
             resetFilters()
             activeTrackingSeedID = nil
+            consecutiveColorMismatchCount = 0
             return (nil, nil, false)
         }
 
         var track = tracks[idx]
+        let isUserLocked = (track.id == userLockedTrackID)
         var predictedBox = track.boundingBox.offsetBy(dx: gyroDX, dy: gyroDY)
         predictedBox = Self.clampRectToScreen(predictedBox)
         var shouldInvalidateFlow = false
 
-        if track.isOccluded {
-            // 遮挡原地等待期：完全拒绝光流，仅靠陀螺仪补偿相机手持微动，绝不被遮挡物带跑！
+        if track.isOccluded && isUserLocked {
+            // 手动锁定遮挡等待期：仅靠精准方向陀螺仪补偿手持微动，绝不被遮挡物带跑
             track.boundingBox = predictedBox
             shouldInvalidateFlow = true
         } else if let flowBox = opticalFlowScreenBox, activeTrackingSeedID == pid {
@@ -662,23 +723,30 @@ final class SubjectTracker {
             let flowArea = max(0.0005, flowBox.width * flowBox.height)
             let areaRatio = flowArea / refArea
 
-            // 色彩指纹校验：若闯入物体挡在光流框内导致色彩突变，立刻拒收光流并切入遮挡等待！
+            // 仅对手动锁定目标启用色彩防劫持，且需连续 2 帧严重突变才触发遮挡等待，避免曝光微变误杀光流
             var colorOK = true
-            if let refSig = track.colorSignature, let flowSig = opticalFlowSignature {
+            if isUserLocked, let refSig = track.colorSignature, let flowSig = opticalFlowSignature {
                 let sim = refSig.similarity(to: flowSig)
-                let minFlowSim = (track.id == userLockedTrackID) ? 0.60 : 0.54
-                if sim < minFlowSim {
-                    colorOK = false
+                if sim < 0.44 {
+                    consecutiveColorMismatchCount += 1
+                    if consecutiveColorMismatchCount >= 2 {
+                        colorOK = false
+                    }
+                } else {
+                    consecutiveColorMismatchCount = 0
                 }
+            } else {
+                consecutiveColorMismatchCount = 0
             }
 
-            if flowJump < 0.055 && areaRatio >= 0.65 && areaRatio <= 1.55 && colorOK {
+            // 放宽快速运镜单帧位移容忍度（0.115），高权重信任硬件像素光流，彻底消除滞后与脱靶
+            if flowJump < 0.115 && areaRatio >= 0.55 && areaRatio <= 1.75 && colorOK {
                 let fusedCenter = CGPoint(
-                    x: flowBox.midX * 0.78 + predictedBox.midX * 0.22,
-                    y: flowBox.midY * 0.78 + predictedBox.midY * 0.22
+                    x: flowBox.midX * 0.88 + predictedBox.midX * 0.12,
+                    y: flowBox.midY * 0.88 + predictedBox.midY * 0.12
                 )
-                let fusedW = track.boundingBox.width * 0.84 + flowBox.width * 0.16
-                let fusedH = track.boundingBox.height * 0.84 + flowBox.height * 0.16
+                let fusedW = track.boundingBox.width * 0.86 + flowBox.width * 0.14
+                let fusedH = track.boundingBox.height * 0.86 + flowBox.height * 0.14
                 track.boundingBox = Self.clampRectToScreen(
                     CGRect(
                         x: fusedCenter.x - fusedW * 0.5,
@@ -688,9 +756,9 @@ final class SubjectTracker {
                     )
                 )
             } else {
-                // 光流被运动边缘或闯入物体拉偏 -> 拒绝采用，改用陀螺仪预测并重置光流
+                // 光流被运动边缘或闯入物体拉偏 -> 改用陀螺仪预测并重置光流
                 track.boundingBox = predictedBox
-                if !colorOK {
+                if !colorOK && isUserLocked {
                     track.isOccluded = true
                     shouldInvalidateFlow = true
                 }
@@ -811,54 +879,74 @@ final class SubjectTracker {
         return true
     }
 
-    // MARK: - 极度保守防闯入主目标选举
+    // MARK: - 双轨选举：手动死锁绝对优先 + 自动轻提示中央聚焦
 
     private func selectConservativePrimaryTrack() {
-        // 1. 用户手锁拥有绝对最高优先级（永不被抢）
+        // 1. 用户双击手锁拥有绝对最高优先级（死跟不放，永不被抢）
         if let lockedID = userLockedTrackID, tracks.contains(where: { $0.id == lockedID }) {
             primaryTrackID = lockedID
             return
         }
 
-        // 2. 极度保守死守策略：只要当前自动选中的主目标仍在画幅内（含短暂遮挡等待），绝不切换给任何新闯入的物体！
-        if let currentID = primaryTrackID, tracks.contains(where: { $0.id == currentID }) {
-            return
+        // 2. 自动轻提示模式：严格过滤背景大件家具，只在画面中央区域选择高置信度真实主体
+        let confirmed = tracks.filter { t in
+            guard t.hitStreak >= 2, !t.isBackgroundFurniture else { return false }
+            let area = t.boundingBox.width * t.boundingBox.height
+            if area > 0.68 { return false }
+            return true
         }
-
-        // 3. 仅当当前无主目标（或原主目标已彻底离开画面/消失）时，才选举新的主目标
-        let confirmed = tracks.filter { $0.hitStreak >= 2 }
         guard !confirmed.isEmpty else {
             primaryTrackID = nil
             return
         }
 
-        let nonFurniture = confirmed.filter { !$0.isBackgroundFurniture }
-        let pool = nonFurniture.isEmpty ? confirmed : nonFurniture
-
-        func initialScore(_ t: Track) -> Double {
+        func centerFocusScore(_ t: Track) -> Double {
             let a = t.anchor
             let dist = hypot(Double(a.x - 0.5), Double(a.y - 0.5))
-            let centerW = max(0.18, 1.0 - dist * 1.35)
+            // 画面中央强聚焦：越靠近画面中心权重越高，边缘杂物大幅压低
+            let centerW = max(0.08, 1.0 - dist * 1.95)
             let area = Double(t.boundingBox.width * t.boundingBox.height)
-            let areaW = (area <= 0.50) ? (0.45 + area * 1.1) : max(0.28, 1.0 - (area - 0.50) * 1.1)
+            let areaW = (area <= 0.45) ? (0.45 + area * 1.15) : max(0.25, 1.0 - (area - 0.45) * 1.2)
             let kindW: Double
             switch t.kind {
             case .face: kindW = 1.75
-            case .human: kindW = 1.35
-            case .animal: kindW = 1.45
-            case .yoloObject: kindW = t.isBackgroundFurniture ? 0.35 : 1.15
-            case .foregroundSubject: kindW = 1.10
+            case .human: kindW = 1.32
+            case .animal: kindW = 1.48
+            case .yoloObject: kindW = 1.15
+            case .foregroundSubject: kindW = 1.18
             case .manualBox: kindW = 2.0
             }
-            // 对高速掠过的移动物体大幅降权，避免初始选点就抓到路过的行人/车辆
-            let motionPenalty: Double = (t.speed > 0.35) ? 0.38 : ((t.speed > 0.18) ? 0.72 : 1.0)
-            // 边缘刚闯入的物体降权
-            let nearEdge = a.x < 0.12 || a.x > 0.88 || a.y < 0.12 || a.y > 0.88
-            let edgePenalty: Double = nearEdge ? 0.55 : 1.0
+            // 对高速掠过的移动物体降权，避免自动轻提示被路过行人带偏
+            let motionPenalty: Double = (t.speed > 0.35) ? 0.35 : ((t.speed > 0.18) ? 0.72 : 1.0)
+            let nearEdge = a.x < 0.14 || a.x > 0.86 || a.y < 0.14 || a.y > 0.86
+            let edgePenalty: Double = nearEdge ? 0.35 : 1.0
             return Double(t.confidence) * centerW * areaW * kindW * motionPenalty * edgePenalty
         }
 
-        primaryTrackID = pool.max(by: { initialScore($0) < initialScore($1) })?.id
+        guard let best = confirmed.max(by: { centerFocusScore($0) < centerFocusScore($1) }) else {
+            primaryTrackID = nil
+            return
+        }
+
+        // 若当前已有自动提示目标：
+        // - 若它仍靠近画面中心且未被明显更居中的新主体超越，则稳住不抖；
+        // - 若用户已把镜头移开（旧目标距中心 > 0.34），或新目标明显更居中（得分 > 旧目标 1.25×），立刻干脆切换！
+        if let currentID = primaryTrackID,
+           let current = confirmed.first(where: { $0.id == currentID }) {
+            let currDist = hypot(Double(current.anchor.x - 0.5), Double(current.anchor.y - 0.5))
+            let bestDist = hypot(Double(best.anchor.x - 0.5), Double(best.anchor.y - 0.5))
+            if currDist <= 0.34 {
+                let currScore = centerFocusScore(current)
+                let bestScore = centerFocusScore(best)
+                if best.id == current.id || !(bestDist < 0.24 && bestScore > currScore * 1.25) {
+                    return
+                }
+            }
+        }
+
+        // 自动轻提示只提示有效中心区内的主体，避免角落杂物冒出框
+        let bestDist = hypot(Double(best.anchor.x - 0.5), Double(best.anchor.y - 0.5))
+        primaryTrackID = (bestDist <= 0.40) ? best.id : nil
     }
 
     private func seedFilters(box: CGRect, anchor: CGPoint, trackID: Int, timestamp: CFTimeInterval) {

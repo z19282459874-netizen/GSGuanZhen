@@ -11,8 +11,9 @@ struct CameraPreviewView: UIViewRepresentable {
     let session: AVCaptureSession
     let cameraPosition: AVCaptureDevice.Position
     let overlayStore: TrackingOverlayStore
-    var onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint, screenNormalizedPoint)
-    var onLongPressAEAFLock: ((CGPoint, CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint, screenNormalizedPoint)
+    var onTapToFocus: ((CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint) 单击仅对焦
+    var onDoubleTapToLockAI: ((CGPoint, CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint, screenNormalizedPoint) 双击死锁 AI 指引点
+    var onLongPressAEAFLock: ((CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint) 长按仅 AE/AF 锁
     var onHardwareShutter: (() -> Void)?
 
     func makeUIView(context: Context) -> PreviewUIView {
@@ -25,7 +26,15 @@ struct CameraPreviewView: UIViewRepresentable {
             target: context.coordinator,
             action: #selector(Coordinator.handleTap(_:))
         )
+        tap.numberOfTapsRequired = 1
         view.addGestureRecognizer(tap)
+
+        let doubleTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleDoubleTap(_:))
+        )
+        doubleTap.numberOfTapsRequired = 2
+        view.addGestureRecognizer(doubleTap)
 
         let longPress = UILongPressGestureRecognizer(
             target: context.coordinator,
@@ -61,7 +70,8 @@ struct CameraPreviewView: UIViewRepresentable {
         }
         context.coordinator.cameraPosition = cameraPosition
         context.coordinator.overlayStore = overlayStore
-        context.coordinator.onTapToFocusAndLock = onTapToFocusAndLock
+        context.coordinator.onTapToFocus = onTapToFocus
+        context.coordinator.onDoubleTapToLockAI = onDoubleTapToLockAI
         context.coordinator.onLongPressAEAFLock = onLongPressAEAFLock
         context.coordinator.onHardwareShutter = onHardwareShutter
         context.coordinator.syncVisibleViewport(for: uiView)
@@ -71,7 +81,8 @@ struct CameraPreviewView: UIViewRepresentable {
         Coordinator(
             cameraPosition: cameraPosition,
             overlayStore: overlayStore,
-            onTapToFocusAndLock: onTapToFocusAndLock,
+            onTapToFocus: onTapToFocus,
+            onDoubleTapToLockAI: onDoubleTapToLockAI,
             onLongPressAEAFLock: onLongPressAEAFLock,
             onHardwareShutter: onHardwareShutter
         )
@@ -80,21 +91,24 @@ struct CameraPreviewView: UIViewRepresentable {
     final class Coordinator: NSObject {
         var cameraPosition: AVCaptureDevice.Position
         var overlayStore: TrackingOverlayStore
-        var onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)?
-        var onLongPressAEAFLock: ((CGPoint, CGPoint, CGPoint) -> Void)?
+        var onTapToFocus: ((CGPoint, CGPoint) -> Void)?
+        var onDoubleTapToLockAI: ((CGPoint, CGPoint, CGPoint) -> Void)?
+        var onLongPressAEAFLock: ((CGPoint, CGPoint) -> Void)?
         var onHardwareShutter: (() -> Void)?
         private var startObserver: NSObjectProtocol?
 
         init(
             cameraPosition: AVCaptureDevice.Position,
             overlayStore: TrackingOverlayStore,
-            onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)?,
-            onLongPressAEAFLock: ((CGPoint, CGPoint, CGPoint) -> Void)?,
+            onTapToFocus: ((CGPoint, CGPoint) -> Void)?,
+            onDoubleTapToLockAI: ((CGPoint, CGPoint, CGPoint) -> Void)?,
+            onLongPressAEAFLock: ((CGPoint, CGPoint) -> Void)?,
             onHardwareShutter: (() -> Void)?
         ) {
             self.cameraPosition = cameraPosition
             self.overlayStore = overlayStore
-            self.onTapToFocusAndLock = onTapToFocusAndLock
+            self.onTapToFocus = onTapToFocus
+            self.onDoubleTapToLockAI = onDoubleTapToLockAI
             self.onLongPressAEAFLock = onLongPressAEAFLock
             self.onHardwareShutter = onHardwareShutter
         }
@@ -171,14 +185,22 @@ struct CameraPreviewView: UIViewRepresentable {
             syncVisibleViewport(for: view)
             let viewPoint = gesture.location(in: view)
             let devicePoint = view.previewLayer.captureDevicePointConverted(fromLayerPoint: viewPoint)
+            onTapToFocus?(viewPoint, devicePoint)
+        }
 
-            // 1:1 屏幕可见归一化坐标（与 ByteTrack / YOLO / 构图引擎坐标系严格同一空间）
+        @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view as? PreviewUIView,
+                  view.bounds.width > 10, view.bounds.height > 10 else { return }
+            syncVisibleViewport(for: view)
+            let viewPoint = gesture.location(in: view)
+            let devicePoint = view.previewLayer.captureDevicePointConverted(fromLayerPoint: viewPoint)
+
+            // 1:1 屏幕可见归一化坐标（与 ByteTrack / YOLO / 前景抠图坐标系严格同一空间）
             let normalizedScreen = CGPoint(
                 x: max(0, min(1, viewPoint.x / view.bounds.width)),
                 y: max(0, min(1, viewPoint.y / view.bounds.height))
             )
-
-            onTapToFocusAndLock?(viewPoint, devicePoint, normalizedScreen)
+            onDoubleTapToLockAI?(viewPoint, devicePoint, normalizedScreen)
         }
 
         @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -188,11 +210,7 @@ struct CameraPreviewView: UIViewRepresentable {
             syncVisibleViewport(for: view)
             let viewPoint = gesture.location(in: view)
             let devicePoint = view.previewLayer.captureDevicePointConverted(fromLayerPoint: viewPoint)
-            let normalizedScreen = CGPoint(
-                x: max(0, min(1, viewPoint.x / view.bounds.width)),
-                y: max(0, min(1, viewPoint.y / view.bounds.height))
-            )
-            onLongPressAEAFLock?(viewPoint, devicePoint, normalizedScreen)
+            onLongPressAEAFLock?(viewPoint, devicePoint)
         }
     }
 }
