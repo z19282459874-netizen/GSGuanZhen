@@ -8,8 +8,8 @@ struct MasterLibrarySheet: View {
     @State private var selectedDomain: MasterSubjectDomain? = nil
     @State private var searchText: String = ""
 
-    private let guideAccent = Color(red: 0.58, green: 0.84, blue: 1.00)
-    private let optimalColor = Color(red: 0.44, green: 0.93, blue: 0.98)
+    private let guideAccent = GSTheme.lakePrimary
+    private let optimalColor = GSTheme.lakeMist
 
     private var filteredMasters: [MasterStyle] {
         MasterPhotographyLibrary.allMasters.filter { master in
@@ -29,15 +29,7 @@ struct MasterLibrarySheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.04, green: 0.07, blue: 0.12),
-                        Color(red: 0.06, green: 0.09, blue: 0.15)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .ignoresSafeArea()
+                GSTheme.sheetBackdrop
 
                 VStack(spacing: 12) {
                     // AI 自动大师总开关卡片
@@ -120,12 +112,7 @@ struct MasterLibrarySheet: View {
                     .foregroundColor(isAuto ? optimalColor : .white.opacity(0.4))
             }
             .padding(14)
-            .background(Color.white.opacity(0.07))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(isAuto ? optimalColor.opacity(0.7) : Color.white.opacity(0.12), lineWidth: 1.2)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .gsLiquidGlassCard(cornerRadius: 18, highlighted: isAuto, tintOpacity: 0.50, shadowRadius: 12)
         }
     }
 
@@ -157,12 +144,19 @@ struct MasterLibrarySheet: View {
                 Image(systemName: symbol)
                     .font(.system(size: 11, weight: .semibold))
                 Text(title)
-                    .font(.system(size: 12.5, weight: isSelected ? .bold : .medium))
+                    .font(.system(size: 12, weight: isSelected ? .bold : .medium))
             }
-            .foregroundColor(isSelected ? .black : .white.opacity(0.85))
+            .foregroundColor(isSelected ? GSTheme.deepInk : .white.opacity(0.84))
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
-            .background(isSelected ? guideAccent : Color.white.opacity(0.10))
+            .background {
+                if isSelected {
+                    Capsule().fill(GSTheme.lakeGradient)
+                } else {
+                    Capsule().fill(Color.white.opacity(0.08))
+                }
+            }
+            .overlay(Capsule().stroke(isSelected ? GSTheme.lakeMist.opacity(0.85) : Color.white.opacity(0.12), lineWidth: 0.7))
             .clipShape(Capsule())
         }
     }
@@ -272,12 +266,7 @@ struct MasterLibrarySheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             .padding(14)
-            .background(Color.white.opacity(isLocked ? 0.11 : 0.06))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(isLocked ? guideAccent.opacity(0.85) : Color.white.opacity(0.10), lineWidth: isLocked ? 1.5 : 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .gsLiquidGlassCard(cornerRadius: 18, highlighted: isLocked || isAutoActive, tintOpacity: isLocked ? 0.54 : 0.44, shadowRadius: 10)
         }
     }
 }

@@ -16,13 +16,13 @@ struct RecipeSheetView: View {
     @State private var previewCardRecipe: PhotographyRecipe? = nil
     @State private var statusBanner: String? = nil
 
-    private let iceBlue = Color(red: 0.44, green: 0.82, blue: 1.00)
-    private let deepInk = Color(red: 0.04, green: 0.10, blue: 0.18)
+    private let iceBlue = GSTheme.lakePrimary
+    private let deepInk = GSTheme.deepInk
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.04, green: 0.06, blue: 0.10).ignoresSafeArea()
+                GSTheme.sheetBackdrop
 
                 ScrollView {
                     VStack(spacing: 16) {
@@ -133,19 +133,17 @@ struct RecipeSheetView: View {
                         .foregroundColor(deepInk)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 9)
-                        .background(iceBlue)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .background(GSTheme.lakeGradient)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
             }
 
             Text("\(camera.activeLUTDisplayName) · \(camera.aspectRatioMode.rawValue) · \(loc.t("颗粒", en: "Grain", ja: "粒子")) \(Int(camera.filmOptics.grainAmount * 100))% · \(camera.watermarkStyle.localizedName)")
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(.white.opacity(0.58))
+                .foregroundColor(.white.opacity(0.60))
         }
-        .padding(14)
-        .background(Color.white.opacity(0.06))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(iceBlue.opacity(0.28), lineWidth: 0.8))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .padding(15)
+        .gsLiquidGlassCard(cornerRadius: 18, highlighted: true, tintOpacity: 0.50, shadowRadius: 12)
     }
 
     private var importSection: some View {
@@ -157,12 +155,10 @@ struct RecipeSheetView: View {
                     Text(loc.t("相册扫配方卡", en: "Scan QR Photo", ja: "QR画像から読込"))
                         .font(.system(size: 12.5, weight: .semibold))
                 }
-                .foregroundColor(iceBlue)
+                .foregroundColor(GSTheme.lakeMist)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(iceBlue.opacity(0.12))
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(iceBlue.opacity(0.45), lineWidth: 0.8))
-                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .padding(.vertical, 11)
+                .gsLiquidGlassCard(cornerRadius: 14, highlighted: true, tintOpacity: 0.44, shadowRadius: 8)
             }
 
             Button {
@@ -179,12 +175,10 @@ struct RecipeSheetView: View {
                     Text(loc.t("粘贴短码导入", en: "Paste Code", ja: "コード貼付"))
                         .font(.system(size: 12.5, weight: .semibold))
                 }
-                .foregroundColor(.white.opacity(0.9))
+                .foregroundColor(.white.opacity(0.92))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.08))
-                .overlay(RoundedRectangle(cornerRadius: 11).stroke(Color.white.opacity(0.16), lineWidth: 0.8))
-                .clipShape(RoundedRectangle(cornerRadius: 11))
+                .padding(.vertical, 11)
+                .gsLiquidGlassCard(cornerRadius: 14, highlighted: false, tintOpacity: 0.44, shadowRadius: 8)
             }
         }
         .alert(loc.t("粘贴 GSFRAME:// 配方短码", en: "Paste GSFRAME:// Code", ja: "GSFRAME:// コード入力"), isPresented: $showImportAlert) {
@@ -269,9 +263,7 @@ struct RecipeSheetView: View {
             }
         }
         .padding(12)
-        .background(Color.white.opacity(0.06))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10), lineWidth: 0.8))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .gsLiquidGlassCard(cornerRadius: 16, highlighted: false, tintOpacity: 0.46, shadowRadius: 8)
     }
 
     private func showBanner(_ msg: String) {
@@ -290,18 +282,22 @@ private struct RecipeCardShareSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var copied = false
 
-    private let iceBlue = Color(red: 0.44, green: 0.82, blue: 1.00)
+    private let iceBlue = GSTheme.lakePrimary
 
     var body: some View {
         let cardImage = RecipeManager.shared.renderRecipeCard(for: recipe)
         NavigationStack {
             ZStack {
-                Color(red: 0.05, green: 0.07, blue: 0.11).ignoresSafeArea()
+                GSTheme.sheetBackdrop
                 VStack(spacing: 16) {
                     Image(uiImage: cardImage)
                         .resizable()
                         .scaledToFit()
-                        .clipShape(RoundedRectangle(cornerRadius: 16))
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(GSTheme.specularRim(highlighted: true), lineWidth: 0.9)
+                        )
                         .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
                         .padding(.horizontal, 24)
 
@@ -315,8 +311,7 @@ private struct RecipeCardShareSheet: View {
                                 .foregroundColor(.white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(Color.white.opacity(0.12))
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .gsLiquidGlassCard(cornerRadius: 13, highlighted: false, tintOpacity: 0.48, shadowRadius: 8)
                         }
 
                         ShareLink(
@@ -325,11 +320,12 @@ private struct RecipeCardShareSheet: View {
                         ) {
                             Label("分享配方卡片", systemImage: "square.and.arrow.up")
                                 .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(.black)
+                                .foregroundColor(GSTheme.deepInk)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
-                                .background(iceBlue)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .background(GSTheme.lakeGradient)
+                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .shadow(color: GSTheme.lakePrimary.opacity(0.35), radius: 10)
                         }
                     }
                     .padding(.horizontal, 24)

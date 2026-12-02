@@ -1,143 +1,146 @@
 import AVFoundation
 import SwiftUI
 
-/// GS 观帧 / GS Frame v4.0 冰川浅蓝极简顶栏 + 双层 PRO 切换 + 通透大师导演胶囊 + 解锁目标快捷标
+/// GS 观帧 / GS Frame v4.1 清透浅湖蓝液态玻璃顶栏
+/// 极简去重架构：左浮岛（闪光灯｜画幅）· 中央品牌大师库入口 · 右浮岛（PRO｜AI）· 单层灵动 AI 导演胶囊
 struct GuidanceHUDView: View {
     @ObservedObject var camera: CameraManager
     @ObservedObject private var loc = LocalizationManager.shared
     var onOpenMasterLibrary: () -> Void
     var onOpenRecipes: () -> Void
 
-    private let iceBlue = Color(red: 0.58, green: 0.84, blue: 1.00)
-    private let optimalIce = Color(red: 0.44, green: 0.93, blue: 0.98)
-    private let deepInk = Color(red: 0.04, green: 0.12, blue: 0.22)
-    private let alertColor = Color(red: 0.98, green: 0.48, blue: 0.48)
-
     var body: some View {
         VStack(spacing: 10) {
-            // 1. 纯净极简顶栏
-            HStack(spacing: 6) {
-                // 闪光灯
-                Button(action: { camera.cycleFlashMode() }) {
-                    Image(systemName: flashSymbolName)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(camera.flashMode == .on ? iceBlue : .white.opacity(0.85))
-                        .frame(width: 32, height: 32)
-                        .background(.ultraThinMaterial)
-                        .overlay(Circle().stroke(Color.white.opacity(0.12), lineWidth: 0.6))
-                        .clipShape(Circle())
-                }
-
-                // 6 大经典画幅切换（4:3 / 3:2 / 16:9 / 1:1 / 65:24 XPan / 2.39:1）
-                Button(action: {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        camera.aspectRatioMode = camera.aspectRatioMode.next
+            // 1. 分组液态玻璃极简顶栏（高留白、零冗余）
+            HStack(spacing: 8) {
+                // 左液态玻璃浮岛：闪光灯 | 画幅比例
+                HStack(spacing: 0) {
+                    Button {
+                        camera.cycleFlashMode()
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Image(systemName: flashSymbolName)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(camera.flashMode == .on ? GSTheme.lakeMist : .white.opacity(0.86))
+                            .frame(width: 34, height: 32)
                     }
-                    AcousticHapticEngine.shared.playDialTick()
-                }) {
-                    Text(camera.aspectRatioMode.rawValue)
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundColor(camera.aspectRatioMode == .full ? .white.opacity(0.88) : iceBlue)
-                        .padding(.horizontal, 8)
-                        .frame(height: 32)
-                        .background(.ultraThinMaterial)
-                        .overlay(
-                            Capsule()
-                                .stroke(
-                                    camera.aspectRatioMode == .full ? Color.white.opacity(0.12) : iceBlue.opacity(0.60),
-                                    lineWidth: 0.8
-                                )
-                        )
-                        .clipShape(Capsule())
+
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 0.7, height: 14)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            camera.aspectRatioMode = camera.aspectRatioMode.next
+                        }
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Text(camera.aspectRatioMode.rawValue)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundColor(camera.aspectRatioMode == .full ? .white.opacity(0.88) : GSTheme.lakeMist)
+                            .padding(.horizontal, 10)
+                            .frame(height: 32)
+                    }
                 }
+                .gsLiquidGlassCapsule(highlighted: camera.aspectRatioMode != .full || camera.flashMode == .on)
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                // 极简品牌标识 & 大师库入口
+                // 中央品牌与大师灵感库直达浮岛
                 Button(action: onOpenMasterLibrary) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 5.5) {
                         Circle()
-                            .fill(iceBlue)
-                            .frame(width: 5, height: 5)
-                            .shadow(color: iceBlue.opacity(0.8), radius: 3)
+                            .fill(GSTheme.lakeGradient)
+                            .frame(width: 5.5, height: 5.5)
+                            .shadow(color: GSTheme.lakeMist.opacity(0.9), radius: 4)
+
                         Text(loc.brandName)
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .tracking(0.6)
+                            .tracking(0.8)
                             .foregroundColor(.white.opacity(0.95))
                             .lineLimit(1)
+
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
-                            .foregroundColor(iceBlue.opacity(0.9))
+                            .foregroundColor(GSTheme.lakeMist.opacity(0.85))
                     }
-                    .padding(.horizontal, 11)
+                    .padding(.horizontal, 12)
                     .frame(height: 32)
-                    .background(.ultraThinMaterial)
-                    .overlay(Capsule().stroke(iceBlue.opacity(0.32), lineWidth: 0.75))
-                    .clipShape(Capsule())
                 }
+                .gsLiquidGlassCapsule(highlighted: !camera.masterSelection.isAuto)
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                // 摄影配方 Recipe 入口
-                Button(action: onOpenRecipes) {
-                    Image(systemName: "camera.filters")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundColor(camera.isMasterToneEnabled ? iceBlue : .white.opacity(0.5))
-                        .frame(width: 32, height: 32)
-                        .background(.ultraThinMaterial)
-                        .overlay(Circle().stroke(iceBlue.opacity(0.38), lineWidth: 0.7))
-                        .clipShape(Circle())
-                }
-
-                // 双层核心切换键：PRO 专业手动抽屉开关
-                Button {
-                    withAnimation(.spring(response: 0.30, dampingFraction: 0.85)) {
-                        camera.isProDrawerOpen.toggle()
+                // 右液态玻璃浮岛：PRO 专业抽屉 | AI 构图总开关
+                HStack(spacing: 3) {
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                            camera.isProDrawerOpen.toggle()
+                        }
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Text("PRO")
+                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .foregroundColor(camera.isProDrawerOpen ? GSTheme.deepInk : GSTheme.lakeMist)
+                            .padding(.horizontal, 9)
+                            .frame(height: 26)
+                            .background {
+                                if camera.isProDrawerOpen {
+                                    Capsule().fill(GSTheme.lakeGradient)
+                                }
+                            }
+                            .clipShape(Capsule())
                     }
-                    AcousticHapticEngine.shared.playDialTick()
-                } label: {
-                    Text("PRO")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundColor(camera.isProDrawerOpen ? deepInk : iceBlue)
-                        .padding(.horizontal, 9)
-                        .frame(height: 32)
-                        .background(camera.isProDrawerOpen ? iceBlue : Color.black.opacity(0.42))
-                        .overlay(Capsule().stroke(iceBlue.opacity(0.55), lineWidth: 0.8))
-                        .clipShape(Capsule())
-                }
 
-                // AI 导演总开关
-                Button(action: { camera.isAIEnabled.toggle() }) {
-                    Text("AI")
-                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
-                        .foregroundColor(camera.isAIEnabled ? deepInk : .white.opacity(0.55))
-                        .frame(width: 32, height: 32)
-                        .background(camera.isAIEnabled ? iceBlue : Color.black.opacity(0.35))
-                        .clipShape(Circle())
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 0.7, height: 13)
+
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            camera.isAIEnabled.toggle()
+                        }
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Text("AI")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundColor(camera.isAIEnabled ? GSTheme.deepInk : .white.opacity(0.58))
+                            .frame(width: 28, height: 26)
+                            .background {
+                                if camera.isAIEnabled {
+                                    Capsule().fill(GSTheme.lakeGradient)
+                                }
+                            }
+                            .clipShape(Capsule())
+                    }
                 }
+                .padding(.horizontal, 4)
+                .frame(height: 32)
+                .gsLiquidGlassCapsule(highlighted: camera.isProDrawerOpen)
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 16)
 
-            // 2. 极简两层悬浮大师导演状态（把画面空间留给摄影本身）
+            // 2. 单层灵动液态玻璃 AI 导演胶囊（大幅压缩纵向占用，把取景留给画面）
             if camera.isAIEnabled {
                 let fb = camera.feedback
                 let master = fb.activeMaster
-                let accent = fb.isOptimal ? optimalIce : iceBlue
+                let accent = fb.isOptimal ? GSTheme.lakeMist : GSTheme.lakePrimary
 
                 VStack(spacing: 6) {
                     HStack(spacing: 8) {
                         Button(action: onOpenMasterLibrary) {
                             HStack(spacing: 4) {
                                 Image(systemName: fb.isMasterAutoMatched ? "sparkles" : master.domain.symbolName)
-                                    .font(.system(size: 10, weight: .semibold))
+                                    .font(.system(size: 9.5, weight: .semibold))
                                 Text(master.name)
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .lineLimit(1)
                             }
                             .foregroundColor(accent)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(accent.opacity(0.14))
+                            .padding(.horizontal, 8.5)
+                            .padding(.vertical, 3.5)
+                            .background(accent.opacity(0.16))
+                            .overlay(Capsule().stroke(accent.opacity(0.32), lineWidth: 0.6))
                             .clipShape(Capsule())
                         }
 
@@ -147,74 +150,108 @@ struct GuidanceHUDView: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.82)
 
-                        ScoreBadgeView(score: fb.score, color: accent)
+                        ScoreBadgeView(score: fb.score, isOptimal: fb.isOptimal)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.ultraThinMaterial)
-                    .overlay(
-                        Capsule()
-                            .stroke(accent.opacity(fb.isOptimal ? 0.72 : 0.24), lineWidth: 0.85)
-                    )
-                    .clipShape(Capsule())
-                    .shadow(color: Color.black.opacity(0.28), radius: 10, x: 0, y: 4)
+                    .padding(.leading, 8)
+                    .padding(.trailing, 7)
+                    .padding(.vertical, 5.5)
+                    .gsLiquidGlassCapsule(highlighted: fb.isOptimal, tintOpacity: 0.50, shadowRadius: 14)
 
-                    // 副信息行：轻点解锁按钮 / 人像导演 / 穿帮警告 / 识别元素
-                    HStack(spacing: 6) {
-                        if fb.isTargetLocked, let lockedName = fb.lockedTargetLabel {
-                            Button {
-                                camera.unlockTrackedTarget()
-                            } label: {
-                                HStack(spacing: 3) {
-                                    Image(systemName: "lock.fill")
-                                        .font(.system(size: 9))
-                                    Text(loc.t("已锁 \(lockedName) · 点此解锁", en: "Locked: \(lockedName) ×", ja: "ロック: \(lockedName) ×"))
-                                        .font(.system(size: 10, weight: .bold))
-                                }
-                                .foregroundColor(deepInk)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(iceBlue)
-                                .clipShape(Capsule())
-                            }
-                        } else if !fb.lighting.clutterEdges.isEmpty {
-                            Label(loc.t("边缘穿帮", en: "Edge Clutter", ja: "端の映り込み"), systemImage: "exclamationmark.triangle.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(alertColor)
-                        } else if fb.lighting.overexposedRatio > 0.14 {
-                            Label(loc.t("高光偏亮", en: "Highlight Clip", ja: "白飛び注意"), systemImage: "sun.max.fill")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(alertColor)
-                        } else if fb.portraitPose.isActive {
-                            Label(loc.t("人像导演", en: "Pose Director", ja: "人物ガイド"), systemImage: "figure.stand")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundColor(optimalIce)
-                        } else if !fb.detectedElements.isEmpty {
-                            Text(fb.detectedElements.prefix(3).map(\.title).joined(separator: " · "))
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundColor(iceBlue.opacity(0.95))
-                        }
-
-                        if let secondary = fb.secondaryHint {
-                            Text("|")
-                                .font(.system(size: 10))
-                                .foregroundColor(.white.opacity(0.25))
-                            Text(secondary)
-                                .font(.system(size: 10.5, weight: .regular))
-                                .foregroundColor(.white.opacity(0.84))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.82)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .background(Color.black.opacity(0.40))
-                    .clipShape(Capsule())
+                    // 仅在关键状态（锁定解锁 / 穿帮或高光告警 / 人像导演）时按需显现精炼微标签
+                    statusMicroPill(for: fb)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 .animation(.easeOut(duration: 0.2), value: fb.primaryHint)
             }
         }
+    }
+
+    @ViewBuilder
+    private func statusMicroPill(for fb: CompositionFeedback) -> some View {
+        if fb.isTargetLocked, let lockedName = fb.lockedTargetLabel {
+            Button {
+                camera.unlockTrackedTarget()
+                AcousticHapticEngine.shared.playDialTick()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text(loc.t("已锁 \(lockedName) · 轻点解锁", en: "Locked: \(lockedName) ×", ja: "ロック: \(lockedName) ×"))
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundColor(GSTheme.deepInk)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(GSTheme.lakeGradient)
+                .clipShape(Capsule())
+                .shadow(color: GSTheme.lakePrimary.opacity(0.38), radius: 6)
+            }
+        } else if !fb.lighting.clutterEdges.isEmpty {
+            microInfoCapsule(
+                icon: "exclamationmark.triangle.fill",
+                text: loc.t("边缘穿帮", en: "Edge Clutter", ja: "端の映り込み"),
+                detail: fb.secondaryHint,
+                color: GSTheme.alertCoral
+            )
+        } else if fb.lighting.overexposedRatio > 0.14 {
+            microInfoCapsule(
+                icon: "sun.max.fill",
+                text: loc.t("高光过曝", en: "Highlight Clip", ja: "白飛び注意"),
+                detail: fb.secondaryHint,
+                color: GSTheme.alertCoral
+            )
+        } else if fb.portraitPose.isActive, let secondary = fb.secondaryHint {
+            microInfoCapsule(
+                icon: "figure.stand",
+                text: loc.t("人像导演", en: "Pose Director", ja: "人物ガイド"),
+                detail: secondary,
+                color: GSTheme.lakeMist
+            )
+        } else if !fb.detectedElements.isEmpty {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(GSTheme.lakePrimary)
+                    .frame(width: 4, height: 4)
+                Text(fb.detectedElements.prefix(3).map(\.title).joined(separator: " · "))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(GSTheme.lakeMist.opacity(0.92))
+                if let secondary = fb.secondaryHint {
+                    Text("·")
+                        .foregroundColor(.white.opacity(0.28))
+                    Text(secondary)
+                        .font(.system(size: 10, weight: .regular))
+                        .foregroundColor(.white.opacity(0.76))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3.5)
+            .gsLiquidGlassCapsule(tintOpacity: 0.40, shadowRadius: 6)
+        }
+    }
+
+    private func microInfoCapsule(icon: String, text: String, detail: String?, color: Color) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundColor(color)
+            Text(text)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(color)
+            if let detail {
+                Text("·")
+                    .foregroundColor(.white.opacity(0.28))
+                Text(detail)
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundColor(.white.opacity(0.82))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.84)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3.5)
+        .gsLiquidGlassCapsule(tintOpacity: 0.44, shadowRadius: 6)
     }
 
     private var flashSymbolName: String {
@@ -229,7 +266,7 @@ struct GuidanceHUDView: View {
 
 private struct ScoreBadgeView: View {
     let score: Int
-    let color: Color
+    let isOptimal: Bool
 
     var body: some View {
         ZStack {
@@ -237,11 +274,16 @@ private struct ScoreBadgeView: View {
                 .stroke(Color.white.opacity(0.14), lineWidth: 1.8)
             Circle()
                 .trim(from: 0, to: CGFloat(max(0, min(100, score))) / 100.0)
-                .stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                .stroke(
+                    isOptimal ? GSTheme.lakeGradient : LinearGradient(colors: [GSTheme.lakePrimary, GSTheme.lakeMist], startPoint: .top, endPoint: .bottom),
+                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                )
                 .rotationEffect(.degrees(-90))
+                .shadow(color: isOptimal ? GSTheme.lakeMist.opacity(0.7) : .clear, radius: 3)
+
             Text("\(score)")
                 .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundColor(.white.opacity(0.95))
+                .foregroundColor(isOptimal ? GSTheme.lakeMist : .white.opacity(0.95))
         }
         .frame(width: 26, height: 26)
     }

@@ -9,9 +9,9 @@ struct CompositionOverlayView: View {
     let isAIEnabled: Bool
     let focusIndicatorPoint: CGPoint?
 
-    private let optimalColor = Color(red: 0.44, green: 0.93, blue: 0.98)
-    private let guideAccent = Color(red: 0.58, green: 0.84, blue: 1.00)
-    private let clutterWarningColor = Color(red: 0.98, green: 0.45, blue: 0.46)
+    private let optimalColor = GSTheme.lakeMist
+    private let guideAccent = GSTheme.lakePrimary
+    private let clutterWarningColor = GSTheme.alertCoral
     private let smoothSpring = Animation.interactiveSpring(response: 0.22, dampingFraction: 0.92)
 
     private func mappedRect(_ normalized: CGRect, fallbackSize: CGSize) -> CGRect {
@@ -95,18 +95,20 @@ struct CompositionOverlayView: View {
                         ZStack(alignment: .topLeading) {
                             SubjectCornerBox(color: activeColor, isOptimal: store.isOptimal)
                             if store.isTargetLocked, let label = store.lockedTargetLabel {
-                                HStack(spacing: 3) {
+                                HStack(spacing: 3.5) {
                                     Image(systemName: "lock.fill")
                                         .font(.system(size: 8, weight: .bold))
                                     Text(label)
                                         .font(.system(size: 9.5, weight: .bold))
                                 }
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(activeColor)
+                                .foregroundColor(GSTheme.deepInk)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2.5)
+                                .background(GSTheme.lakeGradient)
+                                .overlay(Capsule().stroke(Color.white.opacity(0.45), lineWidth: 0.6))
                                 .clipShape(Capsule())
-                                .offset(y: -18)
+                                .shadow(color: GSTheme.lakePrimary.opacity(0.45), radius: 5)
+                                .offset(y: -20)
                             }
                         }
                         .frame(width: max(38, frameRect.width), height: max(38, frameRect.height))
@@ -164,13 +166,18 @@ struct CompositionOverlayView: View {
                         .allowsHitTesting(false)
                 }
 
-                // 4. 点击对焦反馈框
+                // 4. 点击对焦反馈框（精密湖蓝四角光圈）
                 if let focusPt = focusIndicatorPoint {
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(guideAccent, lineWidth: 1.5)
-                        .frame(width: 68, height: 68)
-                        .position(focusPt)
-                        .transition(.scale(scale: 1.25).combined(with: .opacity))
+                    ZStack {
+                        SubjectCornerBox(color: GSTheme.lakeMist, isOptimal: true)
+                            .frame(width: 64, height: 64)
+                        Circle()
+                            .fill(GSTheme.lakeMist)
+                            .frame(width: 4.5, height: 4.5)
+                            .shadow(color: GSTheme.lakeMist.opacity(0.9), radius: 4)
+                    }
+                    .position(focusPt)
+                    .transition(.scale(scale: 1.28).combined(with: .opacity))
                 }
             }
         }
@@ -655,34 +662,33 @@ private struct CinemaLetterboxOverlay: View {
             let barHeight = max(0, (h - frameHeight) / 2.0)
 
             VStack(spacing: 0) {
-                Color.black.opacity(0.84)
+                GSTheme.obsidianCanvas.opacity(0.84)
                     .frame(height: barHeight)
                     .overlay(alignment: .bottom) {
                         Rectangle()
-                            .fill(Color.white.opacity(0.32))
-                            .frame(height: 0.7)
+                            .fill(GSTheme.lakeMist.opacity(0.36))
+                            .frame(height: 0.65)
                     }
 
                 Spacer()
                     .frame(height: frameHeight)
                     .overlay(alignment: .bottomTrailing) {
                         Text(label)
-                            .font(.system(size: 9, weight: .bold, design: .monospaced))
-                            .tracking(1.0)
-                            .foregroundColor(.white.opacity(0.65))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.45))
-                            .clipShape(Capsule())
-                            .padding(8)
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .tracking(1.1)
+                            .foregroundColor(GSTheme.lakeMist.opacity(0.88))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .gsLiquidGlassCapsule(tintOpacity: 0.45, shadowRadius: 6)
+                            .padding(10)
                     }
 
-                Color.black.opacity(0.84)
+                GSTheme.obsidianCanvas.opacity(0.84)
                     .frame(height: barHeight)
                     .overlay(alignment: .top) {
                         Rectangle()
-                            .fill(Color.white.opacity(0.32))
-                            .frame(height: 0.7)
+                            .fill(GSTheme.lakeMist.opacity(0.36))
+                            .frame(height: 0.65)
                     }
             }
         }
@@ -735,19 +741,31 @@ private struct TargetAnchorRing: View {
 
     var body: some View {
         ZStack {
+            // 外侧液态湖光呼吸细环
             Circle()
-                .stroke(color.opacity(isOptimal ? 0.95 : 0.72), lineWidth: isOptimal ? 1.8 : 1.25)
-                .frame(width: isOptimal ? 24 : 28, height: isOptimal ? 24 : 28)
+                .stroke(
+                    color.opacity(isOptimal ? 0.96 : 0.72),
+                    style: StrokeStyle(lineWidth: isOptimal ? 1.8 : 1.15)
+                )
+                .frame(width: isOptimal ? 24 : 29, height: isOptimal ? 24 : 29)
+
+            // 极细十字准星刻度
+            Circle()
+                .stroke(
+                    Color.white.opacity(isOptimal ? 0.42 : 0.22),
+                    style: StrokeStyle(lineWidth: 0.7, dash: [2, 4])
+                )
+                .frame(width: isOptimal ? 32 : 36, height: isOptimal ? 32 : 36)
 
             Circle()
-                .fill(color.opacity(isOptimal ? 0.20 : 0.08))
-                .frame(width: isOptimal ? 24 : 28, height: isOptimal ? 24 : 28)
+                .fill(color.opacity(isOptimal ? 0.22 : 0.08))
+                .frame(width: isOptimal ? 24 : 29, height: isOptimal ? 24 : 29)
 
             Circle()
-                .fill(Color.white.opacity(0.95))
+                .fill(Color.white.opacity(0.96))
                 .frame(width: 4, height: 4)
         }
-        .shadow(color: color.opacity(isOptimal ? 0.65 : 0.32), radius: isOptimal ? 8 : 3)
+        .shadow(color: color.opacity(isOptimal ? 0.72 : 0.35), radius: isOptimal ? 9 : 4)
     }
 }
 

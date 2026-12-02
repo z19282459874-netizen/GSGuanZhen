@@ -30,13 +30,13 @@ struct AIDarkroomView: View {
     @State private var isProcessing: Bool = false
     @State private var toastMsg: String? = nil
 
-    private let iceBlue = Color(red: 0.44, green: 0.82, blue: 1.00)
-    private let deepInk = Color(red: 0.04, green: 0.10, blue: 0.18)
+    private let iceBlue = GSTheme.lakePrimary
+    private let deepInk = GSTheme.deepInk
 
     var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.04, green: 0.05, blue: 0.08).ignoresSafeArea()
+                GSTheme.sheetBackdrop
 
                 VStack(spacing: 0) {
                     // 1. 顶部暗房主画布（支持原图/成片滑动分割对比）
@@ -134,21 +134,26 @@ struct AIDarkroomView: View {
                                     }
                                 )
 
-                            // 冰川蓝分割线手柄
+                            // 清透浅湖蓝液态分割线手柄
                             let xPos = geo.size.width * splitRatio
                             Rectangle()
-                                .fill(iceBlue)
+                                .fill(GSTheme.lakeGradient)
                                 .frame(width: 2, height: geo.size.height * 0.88)
+                                .shadow(color: GSTheme.lakeMist.opacity(0.8), radius: 5)
                                 .position(x: xPos, y: geo.size.height / 2)
 
                             Circle()
-                                .fill(iceBlue)
-                                .frame(width: 28, height: 28)
+                                .fill(GSTheme.lakeGradient)
+                                .frame(width: 30, height: 30)
+                                .overlay(
+                                    Circle().stroke(Color.white.opacity(0.65), lineWidth: 1)
+                                )
                                 .overlay(
                                     Image(systemName: "chevron.left.and.right")
                                         .font(.system(size: 11, weight: .bold))
                                         .foregroundColor(deepInk)
                                 )
+                                .shadow(color: GSTheme.lakePrimary.opacity(0.5), radius: 8)
                                 .position(x: xPos, y: geo.size.height / 2)
                                 .gesture(
                                     DragGesture()
@@ -329,22 +334,30 @@ struct AIDarkroomView: View {
             }
         }
         .padding(.vertical, 14)
-        .background(Color.white.opacity(0.05))
+        .gsLiquidGlassCard(cornerRadius: 22, highlighted: false, tintOpacity: 0.56, shadowRadius: 16)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
     }
 
     private func miniSlider(title: String, value: Binding<Double>) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text(title).font(.system(size: 10.5, weight: .semibold)).foregroundColor(.white.opacity(0.75))
+                Text(title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.76))
                 Spacer()
                 Text("\(Int(value.wrappedValue * 100))%")
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundColor(iceBlue)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundColor(GSTheme.lakeMist)
             }
-            Slider(value: value, in: 0...1, onEditingChanged: { editing in
-                if !editing { reprocess() }
-            })
-            .tint(iceBlue)
+            GSOpticalSlider(
+                value: value,
+                range: 0...1,
+                tickCount: 9,
+                onEditingChanged: { editing in
+                    if !editing { reprocess() }
+                }
+            )
         }
     }
 

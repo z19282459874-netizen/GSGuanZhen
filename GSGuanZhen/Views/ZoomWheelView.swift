@@ -16,9 +16,9 @@ struct ZoomWheelView: View {
     @State private var lastTickIndex: Int = -1
     @State private var collapseWorkItem: DispatchWorkItem?
 
-    private let iceBlue = Color(red: 0.58, green: 0.84, blue: 1.00)
-    private let optimalIce = Color(red: 0.44, green: 0.93, blue: 0.98)
-    private let deepInk = Color(red: 0.04, green: 0.12, blue: 0.22)
+    private let iceBlue = GSTheme.lakePrimary
+    private let optimalIce = GSTheme.lakeMist
+    private let deepInk = GSTheme.deepInk
 
     // 每倍对数（log2）对应的水平滑动像素距离，保证 0.5x→1x→2x→4x→8x→16x 手感完全均匀
     private let pixelsPerDoubling: CGFloat = 115.0
@@ -53,35 +53,33 @@ struct ZoomWheelView: View {
                         onSelectPreset(preset)
                     }
                 } label: {
-                    Text(isActive ? formatZoom(currentZoom, includeX: true) : formatZoom(preset, includeX: false))
-                        .font(.system(size: isActive ? 11.5 : 11, weight: isActive ? .bold : .medium, design: .rounded))
-                        .foregroundColor(isActive ? iceBlue : .white.opacity(0.84))
-                        .frame(minWidth: isActive ? 40 : 32, minHeight: 32)
-                        .padding(.horizontal, isActive ? 4 : 0)
-                        .background(isActive ? iceBlue.opacity(0.18) : Color.black.opacity(0.24))
-                        .overlay(
-                            Capsule()
-                                .stroke(isActive ? iceBlue.opacity(0.75) : Color.clear, lineWidth: 0.85)
-                        )
-                        .clipShape(Capsule())
+                        Text(isActive ? formatZoom(currentZoom, includeX: true) : formatZoom(preset, includeX: false))
+                            .font(.system(size: isActive ? 11.5 : 10.5, weight: isActive ? .bold : .medium, design: .rounded))
+                            .foregroundColor(isActive ? GSTheme.lakeMist : .white.opacity(0.80))
+                            .frame(minWidth: isActive ? 40 : 31, minHeight: 30)
+                            .padding(.horizontal, isActive ? 4 : 0)
+                            .background(isActive ? GSTheme.lakePrimary.opacity(0.22) : Color.white.opacity(0.06))
+                            .overlay(
+                                Capsule()
+                                    .stroke(isActive ? GSTheme.lakeMist.opacity(0.72) : Color.clear, lineWidth: 0.85)
+                            )
+                            .clipShape(Capsule())
+                    }
+                }
+
+                // 极简轮盘展开触发点
+                Button {
+                    openDial()
+                } label: {
+                    Image(systemName: "dial.medium")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(GSTheme.lakeMist.opacity(0.85))
+                        .frame(width: 28, height: 30)
                 }
             }
-
-            // 极简轮盘展开触发点
-            Button {
-                openDial()
-            } label: {
-                Image(systemName: "dial.medium")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(iceBlue.opacity(0.85))
-                    .frame(width: 28, height: 32)
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(.ultraThinMaterial)
-        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.65))
-        .clipShape(Capsule())
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .gsLiquidGlassCapsule(tintOpacity: 0.48, shadowRadius: 12)
         .simultaneousGesture(
             DragGesture(minimumDistance: 12)
                 .onChanged { value in
@@ -120,9 +118,7 @@ struct ZoomWheelView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4.5)
-                .background(.ultraThinMaterial)
-                .overlay(Capsule().stroke(iceBlue.opacity(0.45), lineWidth: 0.8))
-                .clipShape(Capsule())
+                .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.52, shadowRadius: 10)
             }
 
             // 精密刻度轮盘主体
@@ -196,12 +192,7 @@ struct ZoomWheelView: View {
                 .allowsHitTesting(false)
             }
             .frame(height: 54)
-            .background(.ultraThinMaterial)
-            .overlay(
-                RoundedRectangle(cornerRadius: 24)
-                    .stroke(iceBlue.opacity(0.28), lineWidth: 0.8)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 24))
+            .gsLiquidGlassCard(cornerRadius: 24, highlighted: true, tintOpacity: 0.52, shadowRadius: 14)
             .padding(.horizontal, 18)
             .contentShape(Rectangle())
             .gesture(
@@ -230,10 +221,19 @@ struct ZoomWheelView: View {
                     } label: {
                         Text(formatZoom(preset, includeX: true))
                             .font(.system(size: 10.5, weight: isNear ? .bold : .medium, design: .rounded))
-                            .foregroundColor(isNear ? deepInk : .white.opacity(0.82))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 3.5)
-                            .background(isNear ? iceBlue : Color.black.opacity(0.35))
+                            .foregroundColor(isNear ? deepInk : .white.opacity(0.84))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background {
+                                if isNear {
+                                    Capsule().fill(GSTheme.lakeGradient)
+                                } else {
+                                    Capsule().fill(GSTheme.smokedGlassBase.opacity(0.48))
+                                }
+                            }
+                            .overlay(
+                                Capsule().stroke(isNear ? GSTheme.lakeMist.opacity(0.8) : Color.white.opacity(0.14), lineWidth: 0.7)
+                            )
                             .clipShape(Capsule())
                     }
                 }
