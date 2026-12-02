@@ -135,9 +135,22 @@ def export_depth_anything_v2():
     wrapper = DepthAnythingV2Wrapper(hf_model).eval()
 
     # 392 = 28 * 14 (exact ViT-14 patch multiple, crisp depth map + fast ANE inference)
+    # coremltools does not implement PyTorch 'upsample_bicubic2d'; safely map bicubic -> bilinear during trace
     example_input = torch.rand(1, 3, 392, 392)
-    with torch.no_grad():
-        traced = torch.jit.trace(wrapper, example_input)
+    orig_interpolate = F.interpolate
+
+    def _coreml_safe_interpolate(*args, **kwargs):
+        if kwargs.get("mode") == "bicubic":
+            kwargs["mode"] = "bilinear"
+            kwargs.pop("antialias", None)
+        return orig_interpolate(*args, **kwargs)
+
+    F.interpolate = _coreml_safe_interpolate
+    try:
+        with torch.no_grad():
+            traced = torch.jit.trace(wrapper, example_input)
+    finally:
+        F.interpolate = orig_interpolate
 
     mlmodel = ct.convert(
         traced,
