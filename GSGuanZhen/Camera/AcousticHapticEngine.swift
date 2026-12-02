@@ -40,15 +40,22 @@ enum ShutterSoundProfile: String, CaseIterable, Identifiable, Codable {
 final class AcousticHapticEngine {
     static let shared = AcousticHapticEngine()
 
+    private let audioQueue = DispatchQueue(label: "com.gs.guanzhen.acoustic", qos: .utility)
+    private let stateLock = NSLock()
     private var hapticEngine: CHHapticEngine?
     private var players: [ShutterSoundProfile: AVAudioPlayer] = [:]
     private let lightImpact = UIImpactFeedbackGenerator(style: .light)
     private let rigidImpact = UIImpactFeedbackGenerator(style: .rigid)
     private let selectionGen = UISelectionFeedbackGenerator()
 
+    var isHapticsEnabled: Bool = true
+
     private init() {
-        setupHaptics()
-        prepareMechanicalShutterSounds()
+        // 全部移至后台异步预热，零阻塞主线程启动
+        audioQueue.async { [weak self] in
+            self?.setupHaptics()
+            self?.prepareMechanicalShutterSounds()
+        }
     }
 
     private func setupHaptics() {
@@ -58,7 +65,9 @@ final class AcousticHapticEngine {
             engine.playsHapticsOnly = true
             engine.isAutoShutdownEnabled = true
             try engine.start()
+            stateLock.lock()
             self.hapticEngine = engine
+            stateLock.unlock()
         } catch {}
     }
 
@@ -69,40 +78,55 @@ final class AcousticHapticEngine {
             try AVAudioSession.sharedInstance().setActive(true)
         } catch {}
 
+        var built: [ShutterSoundProfile: AVAudioPlayer] = [:]
         for profile in [ShutterSoundProfile.leicaM, .hasselblad, .contax] {
             let wavData = synthesizeMechanicalShutterWAV(profile: profile)
             if let player = try? AVAudioPlayer(data: wavData) {
                 player.prepareToPlay()
                 player.volume = 0.82
-                players[profile] = player
+                built[profile] = player
             }
         }
+        stateLock.lock()
+        self.players = built
+        stateLock.unlock()
     }
 
     func playShutter(profile: ShutterSoundProfile) {
-        // 物理快门两段式精密触觉（按下微阻尼 + 帘幕回弹）
-        playMechanicalShutterHaptic()
+        if isHapticsEnabled {
+            playMechanicalShutterHaptic()
+        }
 
-        guard profile != .silent, let player = players[profile] else { return }
+        guard profile != .silent else { return }
+        stateLock.lock()
+        let player = players[profile]
+        stateLock.unlock()
+        guard let player else { return }
         player.currentTime = 0
         player.play()
     }
 
     func playDialTick() {
+        guard isHapticsEnabled else { return }
         selectionGen.selectionChanged()
     }
 
     func playFocusLock() {
+        guard isHapticsEnabled else { return }
         rigidImpact.impactOccurred(intensity: 0.65)
     }
 
     func playOptimalCue() {
+        guard isHapticsEnabled else { return }
         lightImpact.impactOccurred(intensity: 0.72)
     }
 
     private func playMechanicalShutterHaptic() {
+        stateLock.lock()
+        let engine = hapticEngine
+        stateLock.unlock()
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics,
-              let engine = hapticEngine else {
+              let engine else {
             rigidImpact.impactOccurred(intensity: 0.9)
             return
         }

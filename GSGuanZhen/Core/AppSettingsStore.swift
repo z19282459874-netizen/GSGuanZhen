@@ -1,0 +1,361 @@
+import Foundation
+import SwiftUI
+
+/// 四大旗舰拍摄模式（快门上方极简滑动模式条）
+enum ShootingMode: String, CaseIterable, Identifiable, Codable {
+    case photo = "photo"
+    case aperture = "aperture"
+    case longExposure = "long_exposure"
+    case burst = "burst"
+
+    var id: String { rawValue }
+
+    var localizedTitle: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .photo: return loc.t("照片", en: "PHOTO", ja: "写真")
+        case .aperture: return loc.t("大光圈", en: "APERTURE", ja: "大口径")
+        case .longExposure: return loc.t("慢门", en: "SLOW", ja: "スロー")
+        case .burst: return loc.t("AI 连拍", en: "BURST", ja: "AI 連写")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .photo: return "camera"
+        case .aperture: return "camera.aperture"
+        case .longExposure: return "sparkles.rectangle.stack"
+        case .burst: return "square.stack.3d.forward.dottedline"
+        }
+    }
+}
+
+/// 大光圈光学散景档位（模拟经典徕卡/蔡司镜头盘状虚化）
+enum AperturePreset: String, CaseIterable, Identifiable, Codable {
+    case f10 = "f/1.0"
+    case f14 = "f/1.4"
+    case f20 = "f/2.0"
+    case f28 = "f/2.8"
+    case f40 = "f/4.0"
+    case f56 = "f/5.6"
+
+    var id: String { rawValue }
+
+    var fNumber: Double {
+        switch self {
+        case .f10: return 1.0
+        case .f14: return 1.4
+        case .f20: return 2.0
+        case .f28: return 2.8
+        case .f40: return 4.0
+        case .f56: return 5.6
+        }
+    }
+
+    /// 对应 4032px 参考边长下的物理散景盘半径（点像素归一化强度）
+    var normalizedBlurStrength: Double {
+        switch self {
+        case .f10: return 1.00
+        case .f14: return 0.78
+        case .f20: return 0.56
+        case .f28: return 0.38
+        case .f40: return 0.24
+        case .f56: return 0.14
+        }
+    }
+
+    var lensSignature: String {
+        switch self {
+        case .f10: return "Noctilux 50"
+        case .f14: return "Summilux 35"
+        case .f20: return "Summicron 50"
+        case .f28: return "Elmarit 28"
+        case .f40: return "Macro 90"
+        case .f56: return "Street 35"
+        }
+    }
+}
+
+/// 手持流光慢门计算模式
+enum LongExposureStyle: String, CaseIterable, Identifiable, Codable {
+    case silkyWater = "silky"
+    case lightTrails = "trails"
+    case nightStack = "night"
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .silkyWater: return loc.t("丝绸流水", en: "Silky", ja: "シルク水流")
+        case .lightTrails: return loc.t("城市车轨", en: "Trails", ja: "光跡")
+        case .nightStack: return loc.t("夜景降噪", en: "Night", ja: "夜景スタック")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .silkyWater: return "water.waves"
+        case .lightTrails: return "car.rear.waves.up"
+        case .nightStack: return "moon.stars.fill"
+        }
+    }
+}
+
+/// 手持慢门曝光时长
+enum LongExposureDuration: Double, CaseIterable, Identifiable, Codable {
+    case halfSec = 0.5
+    case oneSec = 1.0
+    case twoSec = 2.0
+    case fourSec = 4.0
+
+    var id: Double { rawValue }
+
+    var label: String {
+        rawValue < 1.0 ? "0.5s" : "\(Int(rawValue))s"
+    }
+}
+
+/// AI 优选连拍张数
+enum BurstShotCount: Int, CaseIterable, Identifiable, Codable {
+    case five = 5
+    case eight = 8
+
+    var id: Int { rawValue }
+
+    var label: String {
+        let loc = LocalizationManager.shared
+        return loc.t("\(rawValue) 张优选", en: "\(rawValue) Shots", ja: "\(rawValue) 枚厳選")
+    }
+}
+
+/// 照片编码格式偏好
+enum PhotoCaptureFormat: String, CaseIterable, Identifiable, Codable {
+    case heif = "heif"
+    case jpeg = "jpeg"
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        switch self {
+        case .heif: return "HEIF (高效)"
+        case .jpeg: return "JPEG (通用)"
+        }
+    }
+}
+
+/// AI 追踪防抖灵敏度档位
+enum AITrackingSensitivity: String, CaseIterable, Identifiable, Codable {
+    case steady = "steady"
+    case balanced = "balanced"
+    case responsive = "responsive"
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .steady: return loc.t("稳重防抖", en: "Steady", ja: "安定重視")
+        case .balanced: return loc.t("均衡精准", en: "Balanced", ja: "バランス")
+        case .responsive: return loc.t("敏捷跟焦", en: "Fast", ja: "高速追従")
+        }
+    }
+
+    var minCutoff: Double {
+        switch self {
+        case .steady: return 0.78
+        case .balanced: return 1.15
+        case .responsive: return 1.65
+        }
+    }
+
+    var beta: Double {
+        switch self {
+        case .steady: return 0.065
+        case .balanced: return 0.095
+        case .responsive: return 0.145
+        }
+    }
+
+    var anchorDeadzone: Double {
+        switch self {
+        case .steady: return 0.0042
+        case .balanced: return 0.0028
+        case .responsive: return 0.0016
+        }
+    }
+}
+
+/// 全局持久化设置仓库（UserDefaults）：记住所有拍摄与偏好设置，重启 App 零丢失
+final class AppSettingsStore: ObservableObject {
+    static let shared = AppSettingsStore()
+
+    private let defaults = UserDefaults.standard
+
+    private enum Keys {
+        static let isMetalLUTPreviewEnabled = "gs_v42_metal_lut_preview"
+        static let saveOriginalCopy = "gs_v42_save_original_copy"
+        static let mirrorFrontCamera = "gs_v42_mirror_front"
+        static let captureFormat = "gs_v42_capture_format"
+        static let hapticsEnabled = "gs_v42_haptics_enabled"
+        static let aiSensitivity = "gs_v42_ai_sensitivity"
+        static let aspectRatio = "gs_v42_aspect_ratio"
+        static let selectedLUTID = "gs_v42_selected_lut"
+        static let isMasterToneEnabled = "gs_v42_master_tone_enabled"
+        static let watermarkStyle = "gs_v42_watermark_style"
+        static let shutterSound = "gs_v42_shutter_sound"
+        static let isGridVisible = "gs_v42_grid_visible"
+        static let isAIEnabled = "gs_v42_ai_enabled"
+        static let isHistogramVisible = "gs_v42_histogram_visible"
+        static let isAutoShutterEnabled = "gs_v42_auto_shutter_enabled"
+        static let filmOptics = "gs_v42_film_optics"
+        static let shootingMode = "gs_v42_shooting_mode"
+        static let aperturePreset = "gs_v42_aperture_preset"
+        static let longExposureStyle = "gs_v42_long_exp_style"
+        static let longExposureDuration = "gs_v42_long_exp_duration"
+        static let burstCount = "gs_v42_burst_count"
+    }
+
+    @Published var isMetalLUTPreviewEnabled: Bool {
+        didSet { defaults.set(isMetalLUTPreviewEnabled, forKey: Keys.isMetalLUTPreviewEnabled) }
+    }
+
+    @Published var saveOriginalCopy: Bool {
+        didSet { defaults.set(saveOriginalCopy, forKey: Keys.saveOriginalCopy) }
+    }
+
+    @Published var mirrorFrontCamera: Bool {
+        didSet { defaults.set(mirrorFrontCamera, forKey: Keys.mirrorFrontCamera) }
+    }
+
+    @Published var captureFormat: PhotoCaptureFormat {
+        didSet { defaults.set(captureFormat.rawValue, forKey: Keys.captureFormat) }
+    }
+
+    @Published var hapticsEnabled: Bool {
+        didSet {
+            defaults.set(hapticsEnabled, forKey: Keys.hapticsEnabled)
+            AcousticHapticEngine.shared.isHapticsEnabled = hapticsEnabled
+        }
+    }
+
+    @Published var aiSensitivity: AITrackingSensitivity {
+        didSet { defaults.set(aiSensitivity.rawValue, forKey: Keys.aiSensitivity) }
+    }
+
+    // 拍摄记忆属性
+    var savedAspectRatio: AspectRatioMode {
+        get { AspectRatioMode(rawValue: defaults.string(forKey: Keys.aspectRatio) ?? "") ?? .full }
+        set { defaults.set(newValue.rawValue, forKey: Keys.aspectRatio) }
+    }
+
+    var savedLUTID: String? {
+        get { defaults.string(forKey: Keys.selectedLUTID) }
+        set {
+            if let v = newValue {
+                defaults.set(v, forKey: Keys.selectedLUTID)
+            } else {
+                defaults.removeObject(forKey: Keys.selectedLUTID)
+            }
+        }
+    }
+
+    var savedMasterToneEnabled: Bool {
+        get { defaults.object(forKey: Keys.isMasterToneEnabled) == nil ? true : defaults.bool(forKey: Keys.isMasterToneEnabled) }
+        set { defaults.set(newValue, forKey: Keys.isMasterToneEnabled) }
+    }
+
+    var savedWatermarkStyle: WatermarkFrameStyle {
+        get { WatermarkFrameStyle(rawValue: defaults.string(forKey: Keys.watermarkStyle) ?? "") ?? .none }
+        set { defaults.set(newValue.rawValue, forKey: Keys.watermarkStyle) }
+    }
+
+    var savedShutterSound: ShutterSoundProfile {
+        get { ShutterSoundProfile(rawValue: defaults.string(forKey: Keys.shutterSound) ?? "") ?? .leicaM }
+        set { defaults.set(newValue.rawValue, forKey: Keys.shutterSound) }
+    }
+
+    var savedGridVisible: Bool {
+        get { defaults.object(forKey: Keys.isGridVisible) == nil ? true : defaults.bool(forKey: Keys.isGridVisible) }
+        set { defaults.set(newValue, forKey: Keys.isGridVisible) }
+    }
+
+    var savedAIEnabled: Bool {
+        get { defaults.object(forKey: Keys.isAIEnabled) == nil ? true : defaults.bool(forKey: Keys.isAIEnabled) }
+        set { defaults.set(newValue, forKey: Keys.isAIEnabled) }
+    }
+
+    var savedHistogramVisible: Bool {
+        get { defaults.bool(forKey: Keys.isHistogramVisible) }
+        set { defaults.set(newValue, forKey: Keys.isHistogramVisible) }
+    }
+
+    var savedAutoShutterEnabled: Bool {
+        get { defaults.bool(forKey: Keys.isAutoShutterEnabled) }
+        set { defaults.set(newValue, forKey: Keys.isAutoShutterEnabled) }
+    }
+
+    var savedFilmOptics: FilmOpticsSettings {
+        get {
+            guard let data = defaults.data(forKey: Keys.filmOptics),
+                  let decoded = try? JSONDecoder().decode(FilmOpticsSettings.self, from: data) else {
+                return .subtle
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: Keys.filmOptics)
+            }
+        }
+    }
+
+    var savedShootingMode: ShootingMode {
+        get { ShootingMode(rawValue: defaults.string(forKey: Keys.shootingMode) ?? "") ?? .photo }
+        set { defaults.set(newValue.rawValue, forKey: Keys.shootingMode) }
+    }
+
+    var savedAperturePreset: AperturePreset {
+        get { AperturePreset(rawValue: defaults.string(forKey: Keys.aperturePreset) ?? "") ?? .f14 }
+        set { defaults.set(newValue.rawValue, forKey: Keys.aperturePreset) }
+    }
+
+    var savedLongExposureStyle: LongExposureStyle {
+        get { LongExposureStyle(rawValue: defaults.string(forKey: Keys.longExposureStyle) ?? "") ?? .silkyWater }
+        set { defaults.set(newValue.rawValue, forKey: Keys.longExposureStyle) }
+    }
+
+    var savedLongExposureDuration: LongExposureDuration {
+        get {
+            let v = defaults.double(forKey: Keys.longExposureDuration)
+            return LongExposureDuration(rawValue: v) ?? .twoSec
+        }
+        set { defaults.set(newValue.rawValue, forKey: Keys.longExposureDuration) }
+    }
+
+    var savedBurstCount: BurstShotCount {
+        get { BurstShotCount(rawValue: defaults.integer(forKey: Keys.burstCount)) ?? .five }
+        set { defaults.set(newValue.rawValue, forKey: Keys.burstCount) }
+    }
+
+    private init() {
+        let metalDefault = defaults.object(forKey: Keys.isMetalLUTPreviewEnabled) == nil
+            ? true
+            : defaults.bool(forKey: Keys.isMetalLUTPreviewEnabled)
+        let mirrorDefault = defaults.object(forKey: Keys.mirrorFrontCamera) == nil
+            ? true
+            : defaults.bool(forKey: Keys.mirrorFrontCamera)
+        let hapticDefault = defaults.object(forKey: Keys.hapticsEnabled) == nil
+            ? true
+            : defaults.bool(forKey: Keys.hapticsEnabled)
+
+        self.isMetalLUTPreviewEnabled = metalDefault
+        self.saveOriginalCopy = defaults.bool(forKey: Keys.saveOriginalCopy)
+        self.mirrorFrontCamera = mirrorDefault
+        self.captureFormat = PhotoCaptureFormat(rawValue: defaults.string(forKey: Keys.captureFormat) ?? "") ?? .heif
+        self.hapticsEnabled = hapticDefault
+        self.aiSensitivity = AITrackingSensitivity(rawValue: defaults.string(forKey: Keys.aiSensitivity) ?? "") ?? .balanced
+
+        AcousticHapticEngine.shared.isHapticsEnabled = hapticDefault
+    }
+}

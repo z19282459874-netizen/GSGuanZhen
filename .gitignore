@@ -1,16 +1,16 @@
-# Xcode & macOS
+# macOS / Xcode
 .DS_Store
-build/
-DerivedData/
-Payload/
-*.ipa
-*.xcarchive
 *.xcodeproj/
-!project.yml
-*.xcuserdata
-xcuserdata/
-.swiftpm/
+*.xcworkspace/
+DerivedData/
+build/
 
-~$*
+# Python cache
+scripts/__pycache__/
+*.pyc
+__pycache__/
 
+# Local build outputs & generated large binary resources (rebuilt in CI)
 dist/
+GSGuanZhen/Resources/Models/
+GSGuanZhen/Resources/LUTs/

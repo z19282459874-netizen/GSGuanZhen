@@ -4,8 +4,8 @@ import QuartzCore
 
 /// 标准 Casiez One-Euro 自适应低通滤波器（静止极稳零微抖，运镜跟手零拖尾）
 final class OneEuroFilter1D {
-    private let minCutoff: Double
-    private let beta: Double
+    private var minCutoff: Double
+    private var beta: Double
     private let dCutoff: Double
 
     private var prevValue: Double?
@@ -16,6 +16,11 @@ final class OneEuroFilter1D {
         self.minCutoff = minCutoff
         self.beta = beta
         self.dCutoff = dCutoff
+    }
+
+    func updateTuning(minCutoff: Double, beta: Double) {
+        self.minCutoff = minCutoff
+        self.beta = beta
     }
 
     func reset() {
@@ -115,9 +120,20 @@ final class SubjectTracker {
     private var lastFilteredAnchor: CGPoint? = nil
     private var lastFilteredBox: CGRect? = nil
     private var filteredTrackID: Int? = nil
+    private var anchorDeadzone: CGFloat = 0.0028
 
     /// 供 VisionAnalyzer 检查当前是否需要刷新底层 VNTrackObjectRequest
     private(set) var activeTrackingSeedID: Int? = nil
+
+    func applySensitivity(_ sensitivity: AITrackingSensitivity) {
+        fx.updateTuning(minCutoff: sensitivity.minCutoff, beta: sensitivity.beta)
+        fy.updateTuning(minCutoff: sensitivity.minCutoff, beta: sensitivity.beta)
+        fBoxX.updateTuning(minCutoff: sensitivity.minCutoff * 0.82, beta: sensitivity.beta * 0.8)
+        fBoxY.updateTuning(minCutoff: sensitivity.minCutoff * 0.82, beta: sensitivity.beta * 0.8)
+        fBoxW.updateTuning(minCutoff: sensitivity.minCutoff * 0.74, beta: sensitivity.beta * 0.65)
+        fBoxH.updateTuning(minCutoff: sensitivity.minCutoff * 0.74, beta: sensitivity.beta * 0.65)
+        anchorDeadzone = CGFloat(sensitivity.anchorDeadzone)
+    }
 
     func reset() {
         tracks.removeAll()
@@ -416,7 +432,7 @@ final class SubjectTracker {
             return (state, reseedBox)
         }
 
-        let deadzone: CGFloat = 0.0028
+        let deadzone: CGFloat = anchorDeadzone
         let targetAnchor: CGPoint
         if let prevA = lastFilteredAnchor,
            hypot(rawAnchor.x - prevA.x, rawAnchor.y - prevA.y) < deadzone {

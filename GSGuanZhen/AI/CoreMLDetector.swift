@@ -13,10 +13,17 @@ import Vision
 /// 3. 输出精确反算回「屏幕可见归一化坐标系 [0, 1]×[0, 1]」
 /// 4. 全 80 类 COCO 中英日多语言标签 + 背景大件家具降权策略，避免桌椅抢走前景主体焦点
 final class CoreMLDetector {
+    private let modelLock = NSLock()
     private var visionModel: VNCoreMLModel?
-    private(set) var isLoaded: Bool = false
+    private var _isLoaded: Bool = false
 
-    private let ciContext = CIContext(options: [
+    var isLoaded: Bool {
+        modelLock.lock()
+        defer { modelLock.unlock() }
+        return _isLoaded
+    }
+
+    private lazy var ciContext = CIContext(options: [
         .useSoftwareRenderer: false,
         .cacheIntermediates: false
     ])
@@ -25,22 +32,30 @@ final class CoreMLDetector {
     private let padColor = CIColor(red: 114.0 / 255.0, green: 114.0 / 255.0, blue: 114.0 / 255.0, alpha: 1.0)
 
     init() {
-        loadModelIfAvailable()
+        loadModelAsync()
     }
 
-    private func loadModelIfAvailable() {
-        let modelURL = Bundle.main.url(forResource: "YOLO11m", withExtension: "mlmodelc", subdirectory: "Models")
-            ?? Bundle.main.url(forResource: "YOLO11m", withExtension: "mlmodelc")
-        guard let modelURL else { return }
+    private func loadModelAsync() {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            let modelURL = Bundle.main.url(forResource: "YOLO11m", withExtension: "mlmodelc", subdirectory: "Models")
+                ?? Bundle.main.url(forResource: "YOLO11m", withExtension: "mlmodelc")
+            guard let modelURL else { return }
 
-        do {
-            let config = MLModelConfiguration()
-            config.computeUnits = .all
-            let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
-            self.visionModel = try VNCoreMLModel(for: mlModel)
-            self.isLoaded = true
-        } catch {
-            self.isLoaded = false
+            do {
+                let config = MLModelConfiguration()
+                config.computeUnits = .all
+                let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
+                let vnModel = try VNCoreMLModel(for: mlModel)
+                self.modelLock.lock()
+                self.visionModel = vnModel
+                self._isLoaded = true
+                self.modelLock.unlock()
+            } catch {
+                self.modelLock.lock()
+                self._isLoaded = false
+                self.modelLock.unlock()
+            }
         }
     }
 
@@ -50,7 +65,10 @@ final class CoreMLDetector {
         orientation: CGImagePropertyOrientation,
         visibleSensorRect: CGRect
     ) -> [DetectedObject] {
-        guard let visionModel else { return [] }
+        modelLock.lock()
+        let activeModel = visionModel
+        modelLock.unlock()
+        guard let activeModel else { return [] }
 
         guard let prepared = prepareLetterboxBuffer(
             from: pixelBuffer,
@@ -60,7 +78,7 @@ final class CoreMLDetector {
             return []
         }
 
-        let request = VNCoreMLRequest(model: visionModel)
+        let request = VNCoreMLRequest(model: activeModel)
         // prepared.buffer 已是 640×640 正方形，.scaleFill 为 1:1 零形变恒等映射
         request.imageCropAndScaleOption = .scaleFill
 

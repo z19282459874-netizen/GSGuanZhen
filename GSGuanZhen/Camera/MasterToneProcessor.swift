@@ -76,6 +76,46 @@ enum MasterToneProcessor {
         return cropImageIfNeeded(croppedImage, mode: aspectRatio)
     }
 
+    /// 60fps Metal 实时真 3D LUT 管线（与成片共用同一套 33³ .gslut 缓存，实现 100% 所见即所得）
+    static func applyRealtimeLUT(
+        to image: CIImage,
+        lutID: String?,
+        fallbackPreset: MasterTonePreset,
+        optics: FilmOpticsSettings,
+        isEnabled: Bool
+    ) -> CIImage {
+        guard isEnabled else { return image }
+        let extent = image.extent
+        var ciImage = image
+
+        let resolvedLUTID = lutID ?? FilmLUTLibrary.lutID(for: fallbackPreset)
+        var graded = ciImage
+
+        if let id = resolvedLUTID, id != FilmLUTLibrary.naturalID, let lutData = loadLUTData(named: id) {
+            graded = apply3DLUT(to: ciImage, cubeData: lutData)
+        } else if fallbackPreset != .natural {
+            graded = applyFallbackCIFilterChain(to: ciImage, preset: fallbackPreset)
+        }
+
+        let strength = max(0.0, min(1.0, optics.lutIntensity))
+        if strength < 0.99 {
+            ciImage = blend(original: ciImage, overlay: graded, alpha: CGFloat(strength))
+        } else {
+            ciImage = graded
+        }
+
+        if abs(optics.warmthShift) > 0.02 {
+            let kelvin = 6500.0 - optics.warmthShift * 1400.0
+            ciImage = applyTemperature(ciImage, neutral: CIVector(x: kelvin, y: 0))
+        }
+
+        if optics.vignetteAmount > 0.02 {
+            ciImage = applyVignette(ciImage, intensity: Float(optics.vignetteAmount * 1.35), radius: 1.75)
+        }
+
+        return ciImage.cropped(to: extent)
+    }
+
     /// 兼容旧调用接口
     static func applyTone(to image: UIImage, preset: MasterTonePreset) -> UIImage {
         processCapturedImage(

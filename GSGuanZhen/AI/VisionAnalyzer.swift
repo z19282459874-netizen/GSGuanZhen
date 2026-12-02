@@ -43,6 +43,10 @@ final class VisionAnalyzer {
     var isYOLOActive: Bool { yoloDetector.isLoaded }
     var isDeepLabActive: Bool { deepLabSegmenter.isLoaded }
 
+    func updateSensitivity(_ sensitivity: AITrackingSensitivity) {
+        subjectTracker.applySensitivity(sensitivity)
+    }
+
     func reset() {
         sequenceHandler = VNSequenceRequestHandler()
         activeTrackingObservation = nil

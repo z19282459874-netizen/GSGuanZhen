@@ -1,0 +1,278 @@
+import SwiftUI
+
+/// GS 观帧 / GS Frame v4.2 完整相机设置中心（清透浅湖蓝 × 液态玻璃分组面板）
+struct SettingsSheetView: View {
+    @ObservedObject var camera: CameraManager
+    @ObservedObject private var settings = AppSettingsStore.shared
+    @ObservedObject private var loc = LocalizationManager.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                GSTheme.sheetBackdrop
+
+                ScrollView {
+                    VStack(spacing: 14) {
+                        // 1. 取景器与实时光学
+                        settingsSection(title: loc.t("取景与实时光学", en: "Viewfinder & Optics", ja: "ファインダー・光学")) {
+                            toggleRow(
+                                icon: "cube.transparent",
+                                title: loc.t("Metal 真 3D LUT 所见即所得取景", en: "Real-Time Metal 3D LUT Preview", ja: "Metal リアルタイム 3D LUT"),
+                                subtitle: loc.t("GPU 60fps 实时套用 33³ 胶片 LUT，取景即成片", en: "Live 60fps GPU 33³ film LUT rendering", ja: "GPU 60fps で撮影と同じ色味を表示"),
+                                isOn: $settings.isMetalLUTPreviewEnabled
+                            )
+                            dividerLine
+                            toggleRow(
+                                icon: "arrow.left.and.right.righttriangle.left.righttriangle.right",
+                                title: loc.t("前置镜头自拍镜像", en: "Mirror Front Camera", ja: "フロントカメラ反転"),
+                                subtitle: loc.t("成片保持与取景器一致的左右方向", en: "Save selfies exactly as previewed", ja: "プレビューと同じ向きで保存"),
+                                isOn: $settings.mirrorFrontCamera
+                            )
+                            dividerLine
+                            toggleRow(
+                                icon: "grid",
+                                title: loc.t("取景构图参考网格", en: "Composition Grid Overlay", ja: "構図ガイドグリッド"),
+                                subtitle: nil,
+                                isOn: $camera.isGridVisible
+                            )
+                            dividerLine
+                            toggleRow(
+                                icon: "chart.bar.xaxis",
+                                title: loc.t("实时 32 通道亮度直方图", en: "Live 32-Bin Luminance Histogram", ja: "リアルタイム輝度ヒストグラム"),
+                                subtitle: nil,
+                                isOn: $camera.isHistogramVisible
+                            )
+                        }
+
+                        // 2. 成片编码与相册存储
+                        settingsSection(title: loc.t("成片与相册存储", en: "Capture & Storage", ja: "保存とフォーマット")) {
+                            toggleRow(
+                                icon: "photo.on.rectangle.angled",
+                                title: loc.t("系统相册同时保留无滤镜原图", en: "Keep Unfiltered Original in Photos", ja: "フィルターなしの元画像も保存"),
+                                subtitle: loc.t("默认仅存 1 张调色成片，开启后每次多存 1 张原片", en: "Off by default; saves both graded and raw copy when on", ja: "オンにすると元画像も同時に保存"),
+                                isOn: $settings.saveOriginalCopy
+                            )
+                            dividerLine
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Image(systemName: "doc.badge.gearshape")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(GSTheme.lakeMist)
+                                    Text(loc.t("照片编码格式", en: "Capture Format", ja: "画像フォーマット"))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.94))
+                                }
+                                Picker("", selection: $settings.captureFormat) {
+                                    ForEach(PhotoCaptureFormat.allCases) { fmt in
+                                        Text(fmt.localizedName).tag(fmt)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                            dividerLine
+                            HStack {
+                                Image(systemName: "rectangle.inset.filled")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(GSTheme.lakeMist)
+                                Text(loc.t("默认高定水印相框", en: "Default Watermark Frame", ja: "デフォルト透かし枠"))
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.94))
+                                Spacer()
+                                Menu {
+                                    ForEach(WatermarkFrameStyle.allCases) { style in
+                                        Button(style.localizedName) {
+                                            camera.watermarkStyle = style
+                                            AcousticHapticEngine.shared.playDialTick()
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(camera.watermarkStyle.localizedName)
+                                            .font(.system(size: 12, weight: .semibold))
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 9))
+                                    }
+                                    .foregroundColor(GSTheme.lakeMist)
+                                }
+                            }
+                        }
+
+                        // 3. AI 视觉与防抖引擎
+                        settingsSection(title: loc.t("AI 感知与追踪引擎", en: "AI Perception & Tracking", ja: "AI 認識・トラッキング")) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Image(systemName: "scope")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(GSTheme.lakeMist)
+                                    Text(loc.t("AI 指示点追踪灵敏度", en: "AI Tracker Sensitivity", ja: "AI トラッキング感度"))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.94))
+                                }
+                                Picker("", selection: $settings.aiSensitivity) {
+                                    ForEach(AITrackingSensitivity.allCases) { sens in
+                                        Text(sens.localizedName).tag(sens)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                            dividerLine
+                            HStack(spacing: 10) {
+                                modelStatusPill(name: "YOLO11m", ready: camera.isYOLOLoaded)
+                                modelStatusPill(name: "DeepLabV3", ready: camera.isDeepLabLoaded)
+                                Spacer()
+                                Text(DeviceCapabilityManager.shared.marketingName)
+                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(.white.opacity(0.62))
+                            }
+                        }
+
+                        // 4. 声学、触觉与全球语言
+                        settingsSection(title: loc.t("声学、触觉与语言", en: "Acoustics, Haptics & Language", ja: "サウンド・触覚・言語")) {
+                            HStack {
+                                Image(systemName: "speaker.wave.2")
+                                    .font(.system(size: 13))
+                                    .foregroundColor(GSTheme.lakeMist)
+                                Text(loc.t("机械快门声学预设", en: "Mechanical Shutter Sound", ja: "シャッター音"))
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.94))
+                                Spacer()
+                                Menu {
+                                    ForEach(ShutterSoundProfile.allCases) { profile in
+                                        Button(profile.localizedName) {
+                                            camera.shutterSound = profile
+                                            AcousticHapticEngine.shared.playShutter(profile: profile)
+                                        }
+                                    }
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text(camera.shutterSound.localizedName)
+                                            .font(.system(size: 12, weight: .semibold))
+                                        Image(systemName: "chevron.up.chevron.down")
+                                            .font(.system(size: 9))
+                                    }
+                                    .foregroundColor(GSTheme.lakeMist)
+                                }
+                            }
+                            dividerLine
+                            toggleRow(
+                                icon: "iphone.radiowaves.left.and.right",
+                                title: loc.t("CoreHaptics 精密触觉反馈", en: "Precision Haptic Feedback", ja: "精密触覚フィードバック"),
+                                subtitle: nil,
+                                isOn: $settings.hapticsEnabled
+                            )
+                            dividerLine
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Image(systemName: "globe")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(GSTheme.lakeMist)
+                                    Text(loc.t("界面语言", en: "Interface Language", ja: "表示言語"))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.94))
+                                }
+                                Picker("", selection: $loc.selectedLanguage) {
+                                    ForEach(AppLanguage.allCases) { lang in
+                                        Text(lang.displayLabel).tag(lang)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                        }
+
+                        // 5. 关于与开源信息
+                        VStack(spacing: 6) {
+                            Text("\(loc.brandName) · v4.2.0 (Build 8)")
+                                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                .foregroundColor(GSTheme.lakeMist.opacity(0.9))
+                            Text(loc.t("100% 端侧离线计算摄影 · 零隐私上传", en: "100% On-Device Computational Photography · Zero Cloud Uploads", ja: "100% オンデバイス計算写真 · プライバシー保護"))
+                                .font(.system(size: 10.5))
+                                .foregroundColor(.white.opacity(0.54))
+                            if let url = URL(string: "https://github.com/z19282459874-netizen/GSGuanZhen") {
+                                Link("github.com/z19282459874-netizen/GSGuanZhen", destination: url)
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundColor(GSTheme.lakePrimary)
+                                    .padding(.top, 2)
+                            }
+                        }
+                        .padding(.vertical, 10)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 26)
+                }
+            }
+            .navigationTitle(loc.t("相机设置中心", en: "Camera Settings", ja: "カメラ設定"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(loc.t("完成", en: "Done", ja: "完了")) {
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                    .foregroundColor(GSTheme.lakeMist)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func settingsSection<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundColor(GSTheme.lakeMist.opacity(0.88))
+                .padding(.leading, 4)
+
+            VStack(spacing: 11) {
+                content()
+            }
+            .padding(14)
+            .gsLiquidGlassCard(cornerRadius: 18, highlighted: false, tintOpacity: 0.48, shadowRadius: 12)
+        }
+    }
+
+    private func toggleRow(icon: String, title: String, subtitle: String?, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: icon)
+                    .font(.system(size: 13.5))
+                    .foregroundColor(GSTheme.lakeMist)
+                    .frame(width: 18)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.94))
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.system(size: 10.5))
+                            .foregroundColor(.white.opacity(0.56))
+                    }
+                }
+            }
+        }
+        .tint(GSTheme.lakePrimary)
+    }
+
+    private var dividerLine: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(height: 0.6)
+    }
+
+    private func modelStatusPill(name: String, ready: Bool) -> some View {
+        HStack(spacing: 5) {
+            Circle()
+                .fill(ready ? GSTheme.lakeMist : Color.orange)
+                .frame(width: 6, height: 6)
+            Text(name)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundColor(.white.opacity(0.88))
+        }
+        .padding(.horizontal, 8.5)
+        .padding(.vertical, 4)
+        .background(Color.white.opacity(0.07))
+        .clipShape(Capsule())
+    }
+}

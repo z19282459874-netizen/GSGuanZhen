@@ -14,7 +14,11 @@
     <img src="https://img.shields.io/badge/CoreML-YOLO11m%20%2B%20DeepLabV3%20(FP16)-111111?style=flat-square" alt="CoreML" />
     <img src="https://img.shields.io/badge/Color%20Engine-32%20%C3%97%2033%C2%B3%203D%20LUTs-38BDF8?style=flat-square" alt="3D LUTs" />
     <img src="https://img.shields.io/badge/Runtime-100%25%20%E7%A6%BB%E7%BA%BF%20(~118%20MB)-10B981?style=flat-square" alt="Offline" />
-    <img src="https://img.shields.io/badge/Version-v4.0.0%20(Build%206)-64748B?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/Version-v4.2.0%20(Build%208)-4EC5D4?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" alt="License" />
+  </p>
+  <p>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>前往 GitHub Releases 直接下载最新未签名 IPA 安装包</strong></a>
   </p>
 </div>
 
@@ -22,20 +26,19 @@
 
 ## 摘要（Abstract）
 
-移动端实时美学构图引导面临四个强耦合的算法与系统瓶颈：**（1）多模型并行推理延迟与功耗约束**、**（2）跨帧语义锚点的视觉抖动与离群瞬移**、**（3）传感器元数据空间与 `aspectFill` 裁切视口之间的几何投影偏移**，以及 **（4）移动 GPU 上胶片光学色彩仿真的保真度与吞吐效率权衡**。
+移动端实时美学构图引导面临四个强耦合的算法与系统瓶颈：**（1）多模型并行推理与冷启动阻塞**、**（2）跨帧语义锚点的视觉抖动与离群瞬移**、**（3）传感器元数据空间与 `aspectFill` 裁切视口之间的几何投影偏移**，以及 **（4）移动 GPU 上胶片光学色彩仿真的保真度与吞吐效率权衡**。
 
-**GS 观帧（GS Frame / `GSGuanZhen`）** 是一套 100% 离线运行的原生 iOS 计算摄影系统（全离线打包体积约 `117.90 MB`），针对 Apple Silicon 端侧架构端到端解决了上述四大问题。系统构建了**三速分层异构感知管线**——融合最高 60 Hz 硬件加速光流追踪（`VNTrackObjectRequest`）、中频 `YOLO11m` FP16 目标检测与人体骨骼姿态导演（`VNDetectHumanBodyPoseRequest`），以及低频 `DeepLabV3` ResNet-50 语义场景分割；推理结果送入**云台级速度自适应阻尼与滞回状态机**（`CompositionEngine`），并通过与主视图树解耦的高频渲染通道（`TrackingOverlayStore`）结合 `AVCaptureVideoPreviewLayer` 精确投影变换实现零偏移实时引导。在影像渲染端，系统内置 **32 × 33³ 二进制浮点 3D LUT 光学胶片管线**（含高光红橙晕影 Halation、银盐颗粒与 6 种电影/中画幅裁切）、原生 **iPhone 16/17 系列 Camera Control 硬件控制面**、离线 **AI 暗房** 以及无服务器 **二维码摄影配方协议（`GSFRAME://R1/`）**。
+**GS 观帧（GS Frame / `GSGuanZhen`）** 是一套 100% 离线运行的原生 iOS 计算摄影系统（全离线打包体积约 `118 MB`），针对 Apple Silicon 端侧架构端到端解决了上述瓶颈。**v4.2.0 旗舰版** 实现了 **双 CoreML 模型与声学引擎后台零阻塞异步加载**（搭配 0.5s 极简瑞士光圈启幕帘与后台切回防黑屏）、**60fps Metal GPU 真 3D LUT 所见即所得取景器**（`MetalLUTPreviewView`）、**全链路统一屏幕可见视野坐标系的零畸变 Letterbox YOLO11m + iOS 17+ 任意前景实例抠图 + 人脸眼部精准定位 + ByteTrack/60Hz 陀螺仪/One-Euro 云台防抖引擎**，以及四大旗舰拍摄模式（**经典照片 / 大光圈光学散景 `f/1.0–f/5.6` / 手持流光慢门 / AI 优选连拍**）。整体界面采用**清透浅湖蓝 × 液态玻璃（Liquid Glass）**视觉体系，内置**观帧胶卷相册**、**完整相机设置中心**、**离线 AI 暗房**、**iPhone 16+ Camera Control 侧边按钮原生联动**及无服务器 **二维码配方协议（`GSFRAME://R1/`）**。
 
 ---
 
 ## 核心技术贡献（Key Contributions）
 
-- **芯片分级三速异构感知管线（`VisionAnalyzer` + `DeviceCapabilityManager`）**：基于 `utsname` 硬件标识自动分级 Apple Silicon 算力，按不同节拍异步调度光流追踪（30–60 fps）、`YOLO11m` + 人脸偏航角 + 人体骨骼姿态（3.0–5.5 fps）及 `DeepLabV3` 语义分割 + 32 通道亮度分析（1.1–2.0 fps），杜绝主线程卡顿。
-- **零偏移传感器—视口双射投影（`CameraPreviewView`）**：通过建立竖屏归一化空间与 AVFoundation 传感器元数据空间的双射变换，并直接调用 `AVCaptureVideoPreviewLayer.layerRectConverted(fromMetadataOutputRect:)` 及其逆变换 `captureDevicePointConverted(fromLayerPoint:)`，彻底消除 `aspectFill` 裁切下的指示框偏移并支持点击精准锁物。
-- **云台级轨迹防抖与滞回锁定（`CompositionEngine`）**：联合 6 帧丢检保持缓冲、连续 3 帧离群跳变门限（$\Delta > 0.20$）、类 One-Euro 速度自适应阻尼滤波以及黄金螺旋/目标锚点滞回锁，彻底消除提示点跳变与中线振荡。
+- **零黑屏秒开与 60fps Metal 真 3D LUT 取景器（`MetalLUTPreviewView` + `GSLaunchCurtainView`）**：彻底将 `YOLO11m`、`DeepLabV3`、`CIContext` 与声学合成引擎移出主线程后台热加载，冷启动第一时间并行预热相机硬件；实时视频流直通 Metal GPU 执行 33³ `CIColorCubeWithColorSpace` 渲染，取景器所见与成片 100% 一致。
+- **可见视口统一坐标系与 ByteTrack/One-Euro 云台防抖（`VisionAnalyzer` + `SubjectTracker` + `ForegroundSubjectDetector`）**：在 `visibleSensorRect` 真实可见画面内采用 114/255 灰边等比 Letterbox 推理 `YOLO11m`（零压扁畸变、杜绝屏幕外误检），融合 iOS 17+ 前景实例像素质心与 `VNDetectFaceLandmarksRequest` 瞳孔眼部锚点，经 ByteTrack 持久 ID 关联、60Hz IMU 陀螺仪运镜补偿与 Casiez One-Euro 自适应滤波，实现静止零微抖、运镜丝滑跟手。
+- **四大端侧计算摄影拍摄模式（`ApertureBokehEngine` + `LongExposureEngine` + `BurstSelectorEngine`）**：覆盖经典 AI 照片（48MP/ProRAW/HEIF/JPEG）、大光圈光学盘状散景（`f/1.0–f/5.6`，支持人像及静物/花卉/宠物）、手持防抖流光慢门（丝绸流水 / 城市车轨 / 夜景多帧堆栈）与 AI 优选连拍（清晰度 + 睁眼检测 + 构图综合评片）。
 - **计算摄影大师美学知识图谱（`MasterPhotographyLibrary`）**：结构化建模 24 位世界摄影大师流派与 7 大当代构图范式（三分法、黄金螺旋、负空间、框中框、对角线、对称、引导线），结合人脸视线留白（Lead Room）、防关节误裁（`PortraitPoseDirector`）与视觉—IMU 融合地平线校正。
-- **预编译二进制 33³ 3D LUT 光学胶片引擎（`MasterToneProcessor`）**：绕过端侧 `.cube` 文本解析开销，内置 32 套 33×33×33 `Float32` RGBA 二进制 `.gslut` 色彩立方体（加载耗时 $< 0.5\text{ ms}$），直连 `CIColorCubeWithColorSpace`，并串联高光 Halation 扩散、银盐颗粒、光学暗角与 4 套画廊级水印画框。
-- **旗舰硬件深度联动与全离线生态**：原生支持 iOS 18 `AVCaptureSystemZoomSlider`、`AVCaptureSystemExposureBiasSlider`、`AVCaptureIndexPicker`（大师与 LUT 切换）与 `AVCaptureEventInteraction` 实体快门；内置 4 套程序化 PCM WAV 机械快门声学引擎与 `CoreHaptics` 双帘幕触觉反馈、离线 AI 暗房及中/英/日三语瞬时切换。
+- **专业拍摄手势、观帧胶卷相册与全局持久化（`FilmRollStore` + `AppSettingsStore` + `SettingsSheetView`）**：支持轻点对焦 + 右侧太阳滑杆上下拖动直调 EV + 长按 0.45s 硬件 `AE/AF 锁定`；内置胶卷相册支持按住对比无滤镜原图、EXIF 详情与一键进入 AI 暗房；全部相机偏好与中/英/日语言设置永久记忆。
 
 ---
 

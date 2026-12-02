@@ -4,23 +4,50 @@ import UIKit
 struct ContentView: View {
     @StateObject private var camera = CameraManager()
     @ObservedObject private var loc = LocalizationManager.shared
+    @ObservedObject private var settings = AppSettingsStore.shared
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var focusPoint: CGPoint?
+    @State private var focusHideWorkItem: DispatchWorkItem?
+    @State private var isDraggingFocusEV = false
+    @State private var dragStartEV: Float = 0.0
+
     @State private var showShutterFlash = false
-    @State private var showPreviewSheet = false
+    @State private var showFilmRollSheet = false
     @State private var showDarkroomSheet = false
+    @State private var darkroomInitialImage: UIImage? = nil
     @State private var showMasterLibrary = false
     @State private var showRecipeSheet = false
+    @State private var showSettingsSheet = false
     @State private var pinchStartZoom: CGFloat = 1.0
+
+    @State private var showLaunchCurtain = true
+    @State private var isResumingFromBackground = false
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            // 与 LaunchBackground (#071018) 完全一致，杜绝任何黑屏跳变
+            Color(red: 0.027, green: 0.063, blue: 0.094)
+                .ignoresSafeArea()
 
             if camera.authorizationDenied {
                 permissionDeniedView
             } else {
                 cameraInterfaceView
+            }
+
+            // 后台切回前台柔光液态玻璃衔接（首帧就绪立即淡出，永不闪黑）
+            if isResumingFromBackground && !camera.isFirstFrameReady && !showLaunchCurtain {
+                ResumeGlassCurtainView()
+                    .transition(.opacity)
+            }
+
+            // 极简瑞士 GS 观帧 0.5s 光学光圈品牌启幕帘（首帧已在后台并行就绪）
+            if showLaunchCurtain {
+                GSLaunchCurtainView(isFirstFrameReady: camera.isFirstFrameReady) {
+                    showLaunchCurtain = false
+                }
+                .zIndex(99)
             }
         }
         .onAppear {
@@ -32,19 +59,34 @@ struct ContentView: View {
         .onDisappear {
             camera.stop()
         }
-        .sheet(isPresented: $showPreviewSheet) {
-            if let img = camera.lastCapturedImage {
-                PhotoPreviewSheet(
-                    image: img,
-                    metadata: camera.lastCapturedMetadata,
-                    onOpenDarkroom: {
-                        showDarkroomSheet = true
-                    }
-                )
+        .onChange(of: scenePhase) { newPhase in
+            switch newPhase {
+            case .background:
+                isResumingFromBackground = true
+                camera.stop()
+            case .active:
+                if isResumingFromBackground {
+                    camera.start()
+                }
+            default:
+                break
+            }
+        }
+        .onChange(of: camera.isFirstFrameReady) { ready in
+            if ready && isResumingFromBackground {
+                withAnimation(.easeOut(duration: 0.24)) {
+                    isResumingFromBackground = false
+                }
+            }
+        }
+        .sheet(isPresented: $showFilmRollSheet) {
+            FilmRollGalleryView { selectedImage in
+                darkroomInitialImage = selectedImage ?? camera.lastCapturedImage
+                showDarkroomSheet = true
             }
         }
         .sheet(isPresented: $showDarkroomSheet) {
-            AIDarkroomView(initialImage: camera.lastCapturedImage)
+            AIDarkroomView(initialImage: darkroomInitialImage ?? camera.lastCapturedImage)
         }
         .sheet(isPresented: $showMasterLibrary) {
             MasterLibrarySheet(camera: camera)
@@ -52,20 +94,27 @@ struct ContentView: View {
         .sheet(isPresented: $showRecipeSheet) {
             RecipeSheetView(camera: camera)
         }
+        .sheet(isPresented: $showSettingsSheet) {
+            SettingsSheetView(camera: camera)
+        }
     }
 
     // MARK: - 主相机取景与清透浅湖蓝液态玻璃控制台
 
     private var cameraInterfaceView: some View {
         ZStack {
-            // 1. 全屏实时相机取景层（60fps 硬件加速预览 + 轻点对焦锁物 + iPhone 16 侧边快门）
+            // 1. 底层硬件预览层（负责坐标系校准、点击对焦、长按 AE/AF 锁、iPhone 16 侧边快门）
             CameraPreviewView(
                 session: camera.session,
                 cameraPosition: camera.cameraPosition,
                 overlayStore: camera.overlayStore,
                 onTapToFocusAndLock: { viewPoint, devicePoint, normalizedPortrait in
                     camera.focusAndLock(at: devicePoint, normalizedPortraitPoint: normalizedPortrait)
-                    triggerFocusIndicator(at: viewPoint)
+                    triggerFocusIndicator(at: viewPoint, keepPersistent: false)
+                },
+                onLongPressAEAFLock: { viewPoint, devicePoint, normalizedPortrait in
+                    camera.lockAEAF(at: devicePoint, normalizedPortraitPoint: normalizedPortrait)
+                    triggerFocusIndicator(at: viewPoint, keepPersistent: true)
                 },
                 onHardwareShutter: {
                     camera.requestCapturePhoto()
@@ -75,7 +124,7 @@ struct ContentView: View {
                 lutID: camera.selectedLUTID,
                 preset: camera.feedback.activeMaster.tonePreset,
                 optics: camera.filmOptics,
-                isEnabled: camera.isMasterToneEnabled
+                isEnabled: camera.isMasterToneEnabled && !camera.shouldUseMetalLUTOverlay
             )
             .ignoresSafeArea()
             .gesture(
@@ -92,7 +141,24 @@ struct ContentView: View {
                 pinchStartZoom = newVal
             }
 
-            // 1b. PRO 模式实时对焦峰值与过曝斑马纹叠加层
+            // 1a. 60fps Metal GPU 真 3D LUT 所见即所得叠加层（触控完全穿透给底层）
+            if settings.isMetalLUTPreviewEnabled && camera.shouldUseMetalLUTOverlay && camera.isFirstFrameReady {
+                MetalLUTPreviewView(renderer: camera.metalRenderer)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            }
+
+            // 1b. 手持慢门实时流光渐进预览层
+            if let slowPreview = camera.longExposurePreviewImage {
+                Image(uiImage: slowPreview)
+                    .resizable()
+                    .scaledToFill()
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+
+            // 1c. PRO 模式实时对焦峰值与过曝斑马纹叠加层
             if let assistImage = camera.proAssistOverlayImage,
                (camera.isFocusPeakingEnabled || camera.isZebraEnabled) {
                 Image(uiImage: assistImage)
@@ -108,17 +174,49 @@ struct ContentView: View {
                 aspectRatioMode: camera.aspectRatioMode,
                 isGridVisible: camera.isGridVisible,
                 isAIEnabled: camera.isAIEnabled,
-                focusIndicatorPoint: focusPoint
+                focusIndicatorPoint: nil
             )
             .ignoresSafeArea()
 
-            // 3. 倒计时自拍超大清透浅湖蓝数字
+            // 2b. 专业交互式对焦框 + 右侧垂直滑动 EV 曝光太阳滑杆 + 长按 AE/AF 锁定标识
+            if let fp = focusPoint {
+                interactiveFocusExposureReticle(at: fp)
+                    .ignoresSafeArea()
+            }
+
+            // 3. 倒计时自拍 / AI 连拍实时进度提示
             if camera.timerCountdownRemaining > 0 {
                 Text("\(camera.timerCountdownRemaining)")
                     .font(.system(size: 118, weight: .ultraLight, design: .rounded))
                     .foregroundStyle(GSTheme.lakeGradient)
                     .shadow(color: GSTheme.lakePrimary.opacity(0.55), radius: 22)
                     .allowsHitTesting(false)
+            } else if let burstText = camera.burstProgressText {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.stack.3d.forward.dottedline")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(GSTheme.lakeMist)
+                    Text("AI BURST · \(burstText)")
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.56, shadowRadius: 14)
+                .allowsHitTesting(false)
+            } else if camera.longExposureProgress > 0.01 {
+                HStack(spacing: 7) {
+                    Circle()
+                        .fill(GSTheme.lakeMist)
+                        .frame(width: 6.5, height: 6.5)
+                    Text("\(camera.longExposureStyle.localizedName) · \(Int(camera.longExposureProgress * 100))%")
+                        .font(.system(size: 12.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 15)
+                .padding(.vertical, 8)
+                .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.58, shadowRadius: 14)
+                .allowsHitTesting(false)
             }
 
             // 4. 拍照瞬间快门微暗闪效果
@@ -129,12 +227,16 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
 
-            // 5. 上下液态玻璃浮岛与 PRO 抽屉
+            // 5. 上下液态玻璃浮岛、模式参数胶囊与 PRO 抽屉
             VStack(spacing: 8) {
                 GuidanceHUDView(
                     camera: camera,
                     onOpenMasterLibrary: { showMasterLibrary = true },
-                    onOpenRecipes: { showRecipeSheet = true }
+                    onOpenRecipes: { showRecipeSheet = true },
+                    onOpenSettings: {
+                        showSettingsSheet = true
+                        AcousticHapticEngine.shared.playDialTick()
+                    }
                 )
                 .padding(.top, 8)
 
@@ -168,8 +270,19 @@ struct ContentView: View {
 
                 // PRO 专业液态玻璃抽屉（手动 M 档 / 32 套 3D LUT 与胶片光学 / 专业辅助）
                 if camera.isProDrawerOpen {
-                    ProControlsDrawerView(camera: camera)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    ProControlsDrawerView(
+                        camera: camera,
+                        onOpenSettings: {
+                            showSettingsSheet = true
+                            AcousticHapticEngine.shared.playDialTick()
+                        }
+                    )
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
+                // 专属模式情境微调胶囊（仅在 大光圈 / 慢门 / AI 连拍 时按需优雅浮出）
+                if !camera.isProDrawerOpen {
+                    modeContextualBar
                 }
 
                 // 清透浅湖蓝液态玻璃变焦轮盘
@@ -189,16 +302,230 @@ struct ContentView: View {
                             pinchStartZoom = zoom
                         }
                     )
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 1)
                 }
 
-                // 底部无冗余大师流 + 严格对称快门控制台
+                // 底部：四大模式切换条 + 大师流 + 严格对称快门控制台
                 bottomControlPanel
             }
         }
     }
 
-    // MARK: - 底部控制栏（零重复入口、严格左右对称）
+    // MARK: - 交互式对焦框 + 垂直拖动 EV 曝光太阳滑杆 + AE/AF 锁定
+
+    private func interactiveFocusExposureReticle(at point: CGPoint) -> some View {
+        let evNorm = CGFloat((camera.exposureBias + 2.0) / 4.0) // 0.0 ~ 1.0
+        let trackH: CGFloat = 86
+        let sunYOffset = (0.5 - evNorm) * trackH
+        let accent = camera.isAEAFLocked ? GSTheme.lakeMist : GSTheme.lakePrimary
+
+        return HStack(spacing: 12) {
+            VStack(spacing: 4) {
+                if camera.isAEAFLocked {
+                    Text("AE/AF LOCK")
+                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(GSTheme.deepInk)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(GSTheme.lakeGradient)
+                        .clipShape(Capsule())
+                }
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(accent, lineWidth: camera.isAEAFLocked ? 1.8 : 1.35)
+                        .frame(width: 66, height: 66)
+                        .shadow(color: accent.opacity(0.65), radius: 6)
+
+                    Circle()
+                        .fill(accent)
+                        .frame(width: 4.5, height: 4.5)
+                }
+            }
+
+            // 垂直 EV 曝光太阳拖动条（手指上下滑直调 -2.0 ~ +2.0 EV）
+            ZStack {
+                Capsule()
+                    .fill(Color.white.opacity(0.24))
+                    .frame(width: 2.2, height: trackH)
+
+                VStack(spacing: 2) {
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(GSTheme.lakeGradient)
+                        .shadow(color: GSTheme.lakeMist.opacity(0.8), radius: 5)
+                    if isDraggingFocusEV || abs(camera.exposureBias) > 0.05 {
+                        Text(String(format: "%+.1f", camera.exposureBias))
+                            .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Color.black.opacity(0.55))
+                            .clipShape(Capsule())
+                    }
+                }
+                .offset(y: sunYOffset)
+            }
+            .frame(width: 44, height: trackH + 34)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 2)
+                    .onChanged { value in
+                        if !isDraggingFocusEV {
+                            isDraggingFocusEV = true
+                            dragStartEV = camera.exposureBias
+                            focusHideWorkItem?.cancel()
+                        }
+                        let deltaEV = Float(-value.translation.height / 78.0) * 2.0
+                        let nextEV = max(-2.0, min(2.0, dragStartEV + deltaEV))
+                        let quantized = (nextEV * 10.0).rounded() / 10.0
+                        if abs(quantized - camera.exposureBias) >= 0.1 {
+                            camera.setExposureBias(quantized)
+                            AcousticHapticEngine.shared.playDialTick()
+                        }
+                    }
+                    .onEnded { _ in
+                        isDraggingFocusEV = false
+                        if !camera.isAEAFLocked {
+                            scheduleFocusAutoHide(delay: 2.2)
+                        }
+                    }
+            )
+        }
+        .position(x: min(max(point.x + 22, 68), UIScreen.main.bounds.width - 72),
+                  y: min(max(point.y, 130), UIScreen.main.bounds.height - 230))
+        .transition(.scale(scale: 1.12).combined(with: .opacity))
+    }
+
+    // MARK: - 专属拍摄模式情境微调胶囊（大光圈 / 慢门 / AI 连拍）
+
+    @ViewBuilder
+    private var modeContextualBar: some View {
+        switch camera.shootingMode {
+        case .photo:
+            EmptyView()
+
+        case .aperture:
+            HStack(spacing: 6) {
+                HStack(spacing: 4) {
+                    Image(systemName: "camera.aperture")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(GSTheme.lakeMist)
+                    Text(camera.aperturePreset.lensSignature)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.76))
+                }
+                .padding(.leading, 10)
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(AperturePreset.allCases) { ap in
+                            let sel = camera.aperturePreset == ap
+                            Button {
+                                camera.aperturePreset = ap
+                                AcousticHapticEngine.shared.playDialTick()
+                            } label: {
+                                Text(ap.rawValue)
+                                    .font(.system(size: 10.5, weight: sel ? .bold : .medium, design: .monospaced))
+                                    .foregroundColor(sel ? GSTheme.deepInk : .white.opacity(0.84))
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4.5)
+                                    .background(sel ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.white.opacity(0.08)))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                    .padding(.trailing, 8)
+                }
+            }
+            .padding(.vertical, 5)
+            .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.46, shadowRadius: 10)
+            .padding(.horizontal, 16)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+
+        case .longExposure:
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
+                    ForEach(LongExposureStyle.allCases) { st in
+                        let sel = camera.longExposureStyle == st
+                        Button {
+                            camera.longExposureStyle = st
+                            AcousticHapticEngine.shared.playDialTick()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: st.symbolName)
+                                    .font(.system(size: 9.5))
+                                Text(st.localizedName)
+                                    .font(.system(size: 10.5, weight: sel ? .bold : .medium))
+                            }
+                            .foregroundColor(sel ? GSTheme.deepInk : .white.opacity(0.84))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4.5)
+                            .background(sel ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.white.opacity(0.08)))
+                            .clipShape(Capsule())
+                        }
+                    }
+
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 0.7, height: 14)
+
+                    ForEach(LongExposureDuration.allCases) { dur in
+                        let sel = camera.longExposureDuration == dur
+                        Button {
+                            camera.longExposureDuration = dur
+                            AcousticHapticEngine.shared.playDialTick()
+                        } label: {
+                            Text(dur.label)
+                                .font(.system(size: 10, weight: sel ? .bold : .medium, design: .monospaced))
+                                .foregroundColor(sel ? GSTheme.lakeMist : .white.opacity(0.72))
+                                .padding(.horizontal, 6.5)
+                                .padding(.vertical, 4)
+                                .background(sel ? GSTheme.lakePrimary.opacity(0.22) : Color.clear)
+                                .clipShape(Capsule())
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.48, shadowRadius: 10)
+            }
+            .padding(.horizontal, 12)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+
+        case .burst:
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(GSTheme.lakeMist)
+                Text(loc.t("AI 清晰度 + 睁眼 + 构图优选", en: "AI Sharpness · Eyes · Score", ja: "AI ベストショット選出"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundColor(.white.opacity(0.84))
+
+                ForEach(BurstShotCount.allCases) { c in
+                    let sel = camera.burstCount == c
+                    Button {
+                        camera.burstCount = c
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Text(c.label)
+                            .font(.system(size: 10, weight: sel ? .bold : .medium))
+                            .foregroundColor(sel ? GSTheme.deepInk : .white.opacity(0.82))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(sel ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.white.opacity(0.08)))
+                            .clipShape(Capsule())
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5.5)
+            .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.46, shadowRadius: 10)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
+
+    // MARK: - 底部控制栏（大师流 + 极简水平模式条 + 严格对称快门控制台）
 
     private var orderedQuickMasters: [MasterStyle] {
         let activeDomain = camera.feedback.activeMaster.domain
@@ -208,8 +535,8 @@ struct ContentView: View {
     }
 
     private var bottomControlPanel: some View {
-        VStack(spacing: 14) {
-            // 极简透明大师快捷流（已去除与顶栏重复的“大师库 / 配方”胶囊）
+        VStack(spacing: 10) {
+            // 1. 极简透明大师快捷流
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
                     let isAuto = camera.masterSelection.isAuto
@@ -227,7 +554,7 @@ struct ContentView: View {
                         }
                         .foregroundColor(isAuto ? GSTheme.deepInk : .white.opacity(0.86))
                         .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 5.5)
                         .background {
                             if isAuto {
                                 Capsule().fill(GSTheme.lakeGradient)
@@ -263,7 +590,7 @@ struct ContentView: View {
                             }
                             .foregroundColor(isSelected ? GSTheme.deepInk : (isAutoHighlighted ? GSTheme.lakeMist : .white.opacity(0.84)))
                             .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
+                            .padding(.vertical, 5.5)
                             .background {
                                 if isSelected {
                                     Capsule().fill(GSTheme.lakeGradient)
@@ -291,16 +618,41 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
             }
 
-            // 严格对称三件套：左（成片复盘 / AI 暗房） · 中（液态玻璃浅湖蓝快门） · 右（配方 + 翻转镜头）
+            // 2. 快门上方极简水平四大拍摄模式条（照片 · 大光圈 · 慢门 · AI 连拍）
+            HStack(spacing: 20) {
+                ForEach(ShootingMode.allCases) { mode in
+                    let isSelected = camera.shootingMode == mode
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                            camera.shootingMode = mode
+                        }
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        VStack(spacing: 4) {
+                            Text(mode.localizedTitle)
+                                .font(.system(size: 12, weight: isSelected ? .bold : .medium, design: .rounded))
+                                .tracking(0.6)
+                                .foregroundColor(isSelected ? GSTheme.lakeMist : .white.opacity(0.58))
+                                .shadow(color: isSelected ? GSTheme.lakePrimary.opacity(0.65) : .clear, radius: 6)
+
+                            Circle()
+                                .fill(isSelected ? GSTheme.lakeMist : Color.clear)
+                                .frame(width: 4, height: 4)
+                                .shadow(color: GSTheme.lakeMist.opacity(0.85), radius: 3)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 2)
+
+            // 3. 严格对称三件套：左（观帧胶卷相册 + AI 暗房） · 中（液态玻璃浅湖蓝快门） · 右（配方 + 翻转镜头）
             HStack(alignment: .center) {
-                // 左侧 94pt 固定宽度容器，保证快门绝对视觉居中
+                // 左侧 96pt 固定宽度容器，保证快门绝对视觉居中
                 HStack(spacing: 10) {
                     Button {
-                        if camera.lastCapturedImage != nil {
-                            showPreviewSheet = true
-                        } else {
-                            showDarkroomSheet = true
-                        }
+                        showFilmRollSheet = true
+                        AcousticHapticEngine.shared.playDialTick()
                     } label: {
                         Group {
                             if let img = camera.lastCapturedImage {
@@ -309,10 +661,10 @@ struct ContentView: View {
                                     .scaledToFill()
                             } else {
                                 VStack(spacing: 2) {
-                                    Image(systemName: "wand.and.stars")
+                                    Image(systemName: "film.stack")
                                         .font(.system(size: 16, weight: .medium))
                                         .foregroundColor(GSTheme.lakeMist)
-                                    Text(loc.t("暗房", en: "Lab", ja: "暗室"))
+                                    Text(loc.t("胶卷", en: "Roll", ja: "ロール"))
                                         .font(.system(size: 8.5, weight: .semibold))
                                         .foregroundColor(.white.opacity(0.82))
                                 }
@@ -321,36 +673,30 @@ struct ContentView: View {
                         .frame(width: 48, height: 48)
                         .gsLiquidGlassCard(cornerRadius: 13, highlighted: camera.lastCapturedImage != nil, tintOpacity: 0.45, shadowRadius: 8)
                     }
-                    .simultaneousGesture(
-                        LongPressGesture(minimumDuration: 0.45)
-                            .onEnded { _ in
-                                showDarkroomSheet = true
-                                AcousticHapticEngine.shared.playDialTick()
-                            }
-                    )
 
-                    if camera.lastCapturedImage != nil {
-                        Button {
-                            showDarkroomSheet = true
-                        } label: {
-                            Image(systemName: "wand.and.stars")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundColor(GSTheme.lakeMist)
-                                .frame(width: 36, height: 36)
-                                .gsLiquidGlassCircle(tintOpacity: 0.44)
-                        }
+                    Button {
+                        darkroomInitialImage = camera.lastCapturedImage
+                        showDarkroomSheet = true
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(GSTheme.lakeMist)
+                            .frame(width: 36, height: 36)
+                            .gsLiquidGlassCircle(tintOpacity: 0.44)
                     }
                 }
                 .frame(width: 96, alignment: .leading)
 
                 Spacer()
 
-                // 中央：独立订阅自动快门进度的液态玻璃浅湖蓝快门（避免 60fps 触发 ContentView 重绘）
+                // 中央：独立订阅自动快门与慢门进度的液态玻璃浅湖蓝快门
                 LiquidShutterContainer(
                     store: camera.overlayStore,
                     isOptimal: camera.isAIEnabled && camera.feedback.isOptimal,
                     isCapturing: camera.isCapturing,
-                    countdownRemaining: camera.timerCountdownRemaining
+                    countdownRemaining: camera.timerCountdownRemaining,
+                    longExposureProgress: camera.longExposureProgress
                 ) {
                     camera.requestCapturePhoto()
                 }
@@ -385,14 +731,14 @@ struct ContentView: View {
             }
             .padding(.horizontal, 22)
         }
-        .padding(.top, 10)
-        .padding(.bottom, 22)
+        .padding(.top, 8)
+        .padding(.bottom, 20)
         .background(
             LinearGradient(
                 stops: [
                     .init(color: Color.clear, location: 0.0),
-                    .init(color: GSTheme.smokedGlassBase.opacity(0.32), location: 0.38),
-                    .init(color: GSTheme.obsidianCanvas.opacity(0.72), location: 1.0)
+                    .init(color: GSTheme.smokedGlassBase.opacity(0.32), location: 0.36),
+                    .init(color: GSTheme.obsidianCanvas.opacity(0.74), location: 1.0)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -459,26 +805,37 @@ struct ContentView: View {
         }
     }
 
-    private func triggerFocusIndicator(at point: CGPoint) {
+    private func triggerFocusIndicator(at point: CGPoint, keepPersistent: Bool) {
+        focusHideWorkItem?.cancel()
         withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) {
             focusPoint = point
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
-            if focusPoint == point {
+        if !keepPersistent {
+            scheduleFocusAutoHide(delay: 3.0)
+        }
+    }
+
+    private func scheduleFocusAutoHide(delay: Double) {
+        focusHideWorkItem?.cancel()
+        let item = DispatchWorkItem {
+            if !isDraggingFocusEV && !camera.isAEAFLocked {
                 withAnimation(.easeOut(duration: 0.25)) {
                     focusPoint = nil
                 }
             }
         }
+        focusHideWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
 }
 
-/// 独立订阅 TrackingOverlayStore 的快门容器：使 0.6s 自动快门充能光弧以 60fps 丝滑绘制，且不触发 ContentView 主树重建
+/// 独立订阅 TrackingOverlayStore 的快门容器：使 0.6s 自动快门与慢门充能光弧以 60fps 丝滑绘制，且不触发 ContentView 主树重建
 private struct LiquidShutterContainer: View {
     @ObservedObject var store: TrackingOverlayStore
     let isOptimal: Bool
     let isCapturing: Bool
     let countdownRemaining: Int
+    let longExposureProgress: Double
     let action: () -> Void
 
     var body: some View {
@@ -486,7 +843,7 @@ private struct LiquidShutterContainer: View {
             isOptimal: isOptimal,
             isCapturing: isCapturing,
             countdownRemaining: countdownRemaining,
-            autoShutterProgress: store.autoShutterProgress,
+            autoShutterProgress: max(store.autoShutterProgress, longExposureProgress),
             action: action
         )
     }

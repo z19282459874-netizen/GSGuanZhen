@@ -8,13 +8,25 @@ struct GuidanceHUDView: View {
     @ObservedObject private var loc = LocalizationManager.shared
     var onOpenMasterLibrary: () -> Void
     var onOpenRecipes: () -> Void
+    var onOpenSettings: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
             // 1. 分组液态玻璃极简顶栏（高留白、零冗余）
             HStack(spacing: 8) {
-                // 左液态玻璃浮岛：闪光灯 | 画幅比例
+                // 左液态玻璃浮岛：设置 | 闪光灯 | 画幅比例
                 HStack(spacing: 0) {
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.white.opacity(0.86))
+                            .frame(width: 31, height: 32)
+                    }
+
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 0.7, height: 14)
+
                     Button {
                         camera.cycleFlashMode()
                         AcousticHapticEngine.shared.playDialTick()
@@ -22,7 +34,7 @@ struct GuidanceHUDView: View {
                         Image(systemName: flashSymbolName)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(camera.flashMode == .on ? GSTheme.lakeMist : .white.opacity(0.86))
-                            .frame(width: 34, height: 32)
+                            .frame(width: 32, height: 32)
                     }
 
                     Rectangle()
@@ -38,7 +50,7 @@ struct GuidanceHUDView: View {
                         Text(camera.aspectRatioMode.rawValue)
                             .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                             .foregroundColor(camera.aspectRatioMode == .full ? .white.opacity(0.88) : GSTheme.lakeMist)
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 9)
                             .frame(height: 32)
                     }
                 }
@@ -168,7 +180,24 @@ struct GuidanceHUDView: View {
 
     @ViewBuilder
     private func statusMicroPill(for fb: CompositionFeedback) -> some View {
-        if fb.isTargetLocked, let lockedName = fb.lockedTargetLabel {
+        if camera.isAEAFLocked {
+            Button {
+                camera.unlockAEAF()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "lock.circle.fill")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Text(loc.t("AE/AF 已锁定 · 轻点解锁", en: "AE/AF LOCKED ×", ja: "AE/AF ロック ×"))
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundColor(GSTheme.deepInk)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(GSTheme.lakeGradient)
+                .clipShape(Capsule())
+                .shadow(color: GSTheme.lakePrimary.opacity(0.42), radius: 6)
+            }
+        } else if fb.isTargetLocked, let lockedName = fb.lockedTargetLabel {
             Button {
                 camera.unlockTrackedTarget()
                 AcousticHapticEngine.shared.playDialTick()

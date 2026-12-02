@@ -12,11 +12,12 @@ struct CameraPreviewView: UIViewRepresentable {
     let cameraPosition: AVCaptureDevice.Position
     let overlayStore: TrackingOverlayStore
     var onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint, screenNormalizedPoint)
+    var onLongPressAEAFLock: ((CGPoint, CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint, screenNormalizedPoint)
     var onHardwareShutter: (() -> Void)?
 
     func makeUIView(context: Context) -> PreviewUIView {
         let view = PreviewUIView()
-        view.backgroundColor = .black
+        view.backgroundColor = UIColor(red: 0.027, green: 0.063, blue: 0.094, alpha: 1.0)
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
 
@@ -25,6 +26,13 @@ struct CameraPreviewView: UIViewRepresentable {
             action: #selector(Coordinator.handleTap(_:))
         )
         view.addGestureRecognizer(tap)
+
+        let longPress = UILongPressGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleLongPress(_:))
+        )
+        longPress.minimumPressDuration = 0.45
+        view.addGestureRecognizer(longPress)
 
         // 绑定硬件快门事件（iPhone 16 侧边相机控制按钮重按 + 物理音量键快门）
         if #available(iOS 17.2, *) {
@@ -54,6 +62,7 @@ struct CameraPreviewView: UIViewRepresentable {
         context.coordinator.cameraPosition = cameraPosition
         context.coordinator.overlayStore = overlayStore
         context.coordinator.onTapToFocusAndLock = onTapToFocusAndLock
+        context.coordinator.onLongPressAEAFLock = onLongPressAEAFLock
         context.coordinator.onHardwareShutter = onHardwareShutter
         context.coordinator.syncVisibleViewport(for: uiView)
     }
@@ -63,6 +72,7 @@ struct CameraPreviewView: UIViewRepresentable {
             cameraPosition: cameraPosition,
             overlayStore: overlayStore,
             onTapToFocusAndLock: onTapToFocusAndLock,
+            onLongPressAEAFLock: onLongPressAEAFLock,
             onHardwareShutter: onHardwareShutter
         )
     }
@@ -71,6 +81,7 @@ struct CameraPreviewView: UIViewRepresentable {
         var cameraPosition: AVCaptureDevice.Position
         var overlayStore: TrackingOverlayStore
         var onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)?
+        var onLongPressAEAFLock: ((CGPoint, CGPoint, CGPoint) -> Void)?
         var onHardwareShutter: (() -> Void)?
         private var startObserver: NSObjectProtocol?
 
@@ -78,11 +89,13 @@ struct CameraPreviewView: UIViewRepresentable {
             cameraPosition: AVCaptureDevice.Position,
             overlayStore: TrackingOverlayStore,
             onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)?,
+            onLongPressAEAFLock: ((CGPoint, CGPoint, CGPoint) -> Void)?,
             onHardwareShutter: (() -> Void)?
         ) {
             self.cameraPosition = cameraPosition
             self.overlayStore = overlayStore
             self.onTapToFocusAndLock = onTapToFocusAndLock
+            self.onLongPressAEAFLock = onLongPressAEAFLock
             self.onHardwareShutter = onHardwareShutter
         }
 
@@ -166,6 +179,20 @@ struct CameraPreviewView: UIViewRepresentable {
             )
 
             onTapToFocusAndLock?(viewPoint, devicePoint, normalizedScreen)
+        }
+
+        @objc func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began,
+                  let view = gesture.view as? PreviewUIView,
+                  view.bounds.width > 10, view.bounds.height > 10 else { return }
+            syncVisibleViewport(for: view)
+            let viewPoint = gesture.location(in: view)
+            let devicePoint = view.previewLayer.captureDevicePointConverted(fromLayerPoint: viewPoint)
+            let normalizedScreen = CGPoint(
+                x: max(0, min(1, viewPoint.x / view.bounds.width)),
+                y: max(0, min(1, viewPoint.y / view.bounds.height))
+            )
+            onLongPressAEAFLock?(viewPoint, devicePoint, normalizedScreen)
         }
     }
 }

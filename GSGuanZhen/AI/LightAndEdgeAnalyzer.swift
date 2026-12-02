@@ -9,7 +9,7 @@ import UIKit
 final class LightAndEdgeAnalyzer {
     private let cols = 24
     private let rows = 32
-    private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    private lazy var ciContext = CIContext(options: [.useSoftwareRenderer: false])
 
     func analyze(
         pixelBuffer: CVPixelBuffer,

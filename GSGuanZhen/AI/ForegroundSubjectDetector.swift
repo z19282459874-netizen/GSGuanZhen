@@ -10,7 +10,7 @@ import Vision
 ///   直接读取 `instanceMask` 计算每个前景实例的「精确边界框 + 像素级视觉质心」，支持花卉、美食、建筑细节、手表、雕塑等万物！
 /// - iOS 16：优雅降级至可见画幅内的 `VNGenerateAttentionBasedSaliencyImageRequest`。
 final class ForegroundSubjectDetector {
-    private let ciContext = CIContext(options: [
+    private lazy var ciContext = CIContext(options: [
         .useSoftwareRenderer: false,
         .cacheIntermediates: false
     ])

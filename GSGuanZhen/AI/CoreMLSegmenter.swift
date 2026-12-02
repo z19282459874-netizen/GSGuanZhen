@@ -8,26 +8,42 @@ import Vision
 /// 端侧 CoreML DeepLabV3 像素级语义场景分割引擎：
 /// 计算天空 / 人物 / 植物 / 水陆地平线位置，为山海与留白构图提供像素级依据
 final class CoreMLSegmenter {
+    private let modelLock = NSLock()
     private var visionModel: VNCoreMLModel?
-    private(set) var isLoaded: Bool = false
+    private var _isLoaded: Bool = false
 
-    init() {
-        loadModelIfAvailable()
+    var isLoaded: Bool {
+        modelLock.lock()
+        defer { modelLock.unlock() }
+        return _isLoaded
     }
 
-    private func loadModelIfAvailable() {
-        let modelURL = Bundle.main.url(forResource: "DeepLabV3", withExtension: "mlmodelc", subdirectory: "Models")
-            ?? Bundle.main.url(forResource: "DeepLabV3", withExtension: "mlmodelc")
-        guard let modelURL else { return }
+    init() {
+        loadModelAsync()
+    }
 
-        do {
-            let config = MLModelConfiguration()
-            config.computeUnits = .all
-            let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
-            self.visionModel = try VNCoreMLModel(for: mlModel)
-            self.isLoaded = true
-        } catch {
-            self.isLoaded = false
+    private func loadModelAsync() {
+        // 稍微延后 0.35s 在后台加载 DeepLabV3，优先把 CPU/ANE 与 I/O 带宽留给相机首帧与 YOLO11m
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self else { return }
+            let modelURL = Bundle.main.url(forResource: "DeepLabV3", withExtension: "mlmodelc", subdirectory: "Models")
+                ?? Bundle.main.url(forResource: "DeepLabV3", withExtension: "mlmodelc")
+            guard let modelURL else { return }
+
+            do {
+                let config = MLModelConfiguration()
+                config.computeUnits = .all
+                let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
+                let vnModel = try VNCoreMLModel(for: mlModel)
+                self.modelLock.lock()
+                self.visionModel = vnModel
+                self._isLoaded = true
+                self.modelLock.unlock()
+            } catch {
+                self.modelLock.lock()
+                self._isLoaded = false
+                self.modelLock.unlock()
+            }
         }
     }
 
@@ -36,9 +52,12 @@ final class CoreMLSegmenter {
         orientation: CGImagePropertyOrientation,
         visibleVisionROI: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     ) -> SemanticSegmentationSummary {
-        guard let visionModel else { return .empty }
+        modelLock.lock()
+        let activeModel = visionModel
+        modelLock.unlock()
+        guard let activeModel else { return .empty }
 
-        let request = VNCoreMLRequest(model: visionModel)
+        let request = VNCoreMLRequest(model: activeModel)
         request.imageCropAndScaleOption = .scaleFill
         request.regionOfInterest = visibleVisionROI
 

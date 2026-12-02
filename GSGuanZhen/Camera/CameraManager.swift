@@ -13,9 +13,15 @@ final class CameraManager: NSObject, ObservableObject {
     let session = AVCaptureSession()
     /// 独立高频状态仓库，仅供取景覆盖层和直方图监听，避免触发 ContentView 整页重绘
     let overlayStore = TrackingOverlayStore()
+    /// 60fps Metal GPU 真 3D LUT 实时取景渲染器
+    let metalRenderer = MetalLUTRenderer()
 
-    // MARK: - 主 UI 状态（低频更新）
-    @Published var feedback: CompositionFeedback = .initial
+    // MARK: - 主 UI 状态（低频更新，自动持久化至 AppSettingsStore）
+    @Published var isFirstFrameReady: Bool = false
+    @Published var isAEAFLocked: Bool = false
+    @Published var feedback: CompositionFeedback = .initial {
+        didSet { syncMetalLook() }
+    }
     @Published var preferredRule: CompositionRule = .auto {
         didSet {
             stateLock.lock()
@@ -30,25 +36,71 @@ final class CameraManager: NSObject, ObservableObject {
             stateLock.unlock()
         }
     }
-    @Published var isMasterToneEnabled: Bool = true
+    @Published var isMasterToneEnabled: Bool = true {
+        didSet {
+            AppSettingsStore.shared.savedMasterToneEnabled = isMasterToneEnabled
+            syncMetalLook()
+        }
+    }
     /// 手动选择的 3D LUT ID（nil 表示自动跟随当前世界大师专属影调）
-    @Published var selectedLUTID: String? = nil
-    @Published var filmOptics: FilmOpticsSettings = .subtle
-    @Published var watermarkStyle: WatermarkFrameStyle = .none
-    @Published var shutterSound: ShutterSoundProfile = .leicaM
+    @Published var selectedLUTID: String? = nil {
+        didSet {
+            AppSettingsStore.shared.savedLUTID = selectedLUTID
+            syncMetalLook()
+        }
+    }
+    @Published var filmOptics: FilmOpticsSettings = .subtle {
+        didSet {
+            AppSettingsStore.shared.savedFilmOptics = filmOptics
+            syncMetalLook()
+        }
+    }
+    @Published var watermarkStyle: WatermarkFrameStyle = .none {
+        didSet { AppSettingsStore.shared.savedWatermarkStyle = watermarkStyle }
+    }
+    @Published var shutterSound: ShutterSoundProfile = .leicaM {
+        didSet { AppSettingsStore.shared.savedShutterSound = shutterSound }
+    }
+
+    // MARK: - v4.2 四大旗舰拍摄模式状态
+    @Published var shootingMode: ShootingMode = .photo {
+        didSet { AppSettingsStore.shared.savedShootingMode = shootingMode }
+    }
+    @Published var aperturePreset: AperturePreset = .f14 {
+        didSet { AppSettingsStore.shared.savedAperturePreset = aperturePreset }
+    }
+    @Published var longExposureStyle: LongExposureStyle = .silkyWater {
+        didSet { AppSettingsStore.shared.savedLongExposureStyle = longExposureStyle }
+    }
+    @Published var longExposureDuration: LongExposureDuration = .twoSec {
+        didSet { AppSettingsStore.shared.savedLongExposureDuration = longExposureDuration }
+    }
+    @Published var burstCount: BurstShotCount = .five {
+        didSet { AppSettingsStore.shared.savedBurstCount = burstCount }
+    }
+    @Published var longExposureProgress: Double = 0.0
+    @Published var longExposurePreviewImage: UIImage? = nil
+    @Published var burstProgressText: String? = nil
+    @Published var lastBurstCandidates: [UIImage] = []
 
     @Published var flashMode: AVCaptureDevice.FlashMode = .auto
     @Published var aspectRatioMode: AspectRatioMode = .full {
         didSet {
+            AppSettingsStore.shared.savedAspectRatio = aspectRatioMode
             stateLock.lock()
             lockedAspectRatioMode = aspectRatioMode
             stateLock.unlock()
         }
     }
-    @Published var cameraPosition: AVCaptureDevice.Position = .back
-    @Published var isGridVisible: Bool = true
+    @Published var cameraPosition: AVCaptureDevice.Position = .back {
+        didSet { syncMetalLook() }
+    }
+    @Published var isGridVisible: Bool = true {
+        didSet { AppSettingsStore.shared.savedGridVisible = isGridVisible }
+    }
     @Published var isAIEnabled: Bool = true {
         didSet {
+            AppSettingsStore.shared.savedAIEnabled = isAIEnabled
             stateLock.lock()
             lockedAIEnabled = isAIEnabled
             stateLock.unlock()
@@ -81,9 +133,12 @@ final class CameraManager: NSObject, ObservableObject {
     // MARK: - PRO 专业手动 M 档与拍摄控制状态
     @Published var isProDrawerOpen: Bool = false
     @Published var exposureBias: Float = 0.0
-    @Published var isHistogramVisible: Bool = false
+    @Published var isHistogramVisible: Bool = false {
+        didSet { AppSettingsStore.shared.savedHistogramVisible = isHistogramVisible }
+    }
     @Published var isAutoShutterEnabled: Bool = false {
         didSet {
+            AppSettingsStore.shared.savedAutoShutterEnabled = isAutoShutterEnabled
             if !isAutoShutterEnabled {
                 optimalHoldStartTime = nil
                 DispatchQueue.main.async { self.overlayStore.autoShutterProgress = 0 }
@@ -144,6 +199,10 @@ final class CameraManager: NSObject, ObservableObject {
     private let visionAnalyzer = VisionAnalyzer()
     private let compositionEngine = CompositionEngine()
     private let motionManager = MotionManager()
+    private let longExposureEngine = LongExposureEngine()
+    private let burstSelectorEngine = BurstSelectorEngine()
+    private var cancellables = Set<AnyCancellable>()
+    private var hasReceivedFirstFrame = false
 
     private var lastFrameProcessTime: CFTimeInterval = 0
     private var lastHUDPublishTime: CFTimeInterval = 0
@@ -167,22 +226,120 @@ final class CameraManager: NSObject, ObservableObject {
     private var lockedAIEnabled: Bool = true
     private var lockedFocusPeaking: Bool = false
     private var lockedZebra: Bool = false
+    private var lockedMetalLUTActive: Bool = true
+    private var lockedLiveScore: Int = 82
 
     /// 实时曝光读数缓存（用于 EXIF 与水印）
     private var liveISO: Int = 100
     private var liveShutterLabel: String = "1/120s"
     private var liveApertureLabel: String = "f/1.8"
 
+    var isYOLOLoaded: Bool { visionAnalyzer.isYOLOActive }
+    var isDeepLabLoaded: Bool { visionAnalyzer.isDeepLabActive }
+
+    var shouldUseMetalLUTOverlay: Bool {
+        AppSettingsStore.shared.isMetalLUTPreviewEnabled && metalRenderer.isSupported && isMasterToneEnabled
+    }
+
+    override init() {
+        super.init()
+        let settings = AppSettingsStore.shared
+        self.aspectRatioMode = settings.savedAspectRatio
+        self.selectedLUTID = settings.savedLUTID
+        self.isMasterToneEnabled = settings.savedMasterToneEnabled
+        self.watermarkStyle = settings.savedWatermarkStyle
+        self.shutterSound = settings.savedShutterSound
+        self.isGridVisible = settings.savedGridVisible
+        self.isAIEnabled = settings.savedAIEnabled
+        self.isHistogramVisible = settings.savedHistogramVisible
+        self.isAutoShutterEnabled = settings.savedAutoShutterEnabled
+        self.filmOptics = settings.savedFilmOptics
+        self.shootingMode = settings.savedShootingMode
+        self.aperturePreset = settings.savedAperturePreset
+        self.longExposureStyle = settings.savedLongExposureStyle
+        self.longExposureDuration = settings.savedLongExposureDuration
+        self.burstCount = settings.savedBurstCount
+
+        self.visionAnalyzer.updateSensitivity(settings.aiSensitivity)
+        self.syncMetalLook()
+
+        settings.$aiSensitivity
+            .dropFirst()
+            .sink { [weak self] sens in
+                self?.visionQueue.async {
+                    self?.visionAnalyzer.updateSensitivity(sens)
+                }
+            }
+            .store(in: &cancellables)
+
+        settings.$isMetalLUTPreviewEnabled
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.syncMetalLook()
+            }
+            .store(in: &cancellables)
+
+        settings.$mirrorFrontCamera
+            .dropFirst()
+            .sink { [weak self] _ in
+                self?.syncMetalLook()
+            }
+            .store(in: &cancellables)
+
+        // 异步恢复胶卷最新缩略图（零阻塞启动）
+        FilmRollStore.shared.$items
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] items in
+                guard let self, self.lastCapturedImage == nil, let first = items.first else { return }
+                DispatchQueue.global(qos: .utility).async {
+                    if let img = FilmRollStore.shared.image(for: first) {
+                        DispatchQueue.main.async {
+                            if self.lastCapturedImage == nil {
+                                self.lastCapturedImage = img
+                                self.lastCapturedMetadata = first.toCapturedMetadata
+                            }
+                        }
+                    }
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    private func syncMetalLook() {
+        let settings = AppSettingsStore.shared
+        let active = settings.isMetalLUTPreviewEnabled && metalRenderer.isSupported && isMasterToneEnabled
+        stateLock.lock()
+        lockedMetalLUTActive = active
+        stateLock.unlock()
+
+        metalRenderer.updateLook(
+            lutID: selectedLUTID,
+            fallbackPreset: feedback.activeMaster.tonePreset,
+            optics: filmOptics,
+            isEnabled: isMasterToneEnabled,
+            isMirroredFront: cameraPosition == .front && settings.mirrorFrontCamera
+        )
+    }
+
     // MARK: - 生命周期
 
     func start() {
+        hasReceivedFirstFrame = false
         checkPermissionAndConfigure()
         motionManager.start()
     }
 
     func stop() {
         cancelTimerCountdown()
+        longExposureEngine.cancel()
+        burstSelectorEngine.cancel()
         motionManager.stop()
+        DispatchQueue.main.async {
+            self.isFirstFrameReady = false
+            self.longExposureProgress = 0
+            self.longExposurePreviewImage = nil
+            self.burstProgressText = nil
+        }
         sessionQueue.async { [weak self] in
             guard let self, self.session.isRunning else { return }
             self.session.stopRunning()
@@ -563,6 +720,9 @@ final class CameraManager: NSObject, ObservableObject {
     /// 轻点取景画面：对焦测光 + 若开启 AI 自动将 60fps 硬件光流锁定至点中的物体
     func focusAndLock(at devicePoint: CGPoint, normalizedPortraitPoint: CGPoint) {
         AcousticHapticEngine.shared.playFocusLock()
+        DispatchQueue.main.async {
+            self.isAEAFLocked = false
+        }
 
         sessionQueue.async { [weak self] in
             guard let self, let device = self.videoInput?.device else { return }
@@ -595,6 +755,72 @@ final class CameraManager: NSObject, ObservableObject {
                 }
             }
         }
+    }
+
+    /// 长按取景画面 0.45s：硬件级 AE/AF 双锁定（对焦与曝光同时锁定，防逆光/走位测光漂移）
+    func lockAEAF(at devicePoint: CGPoint, normalizedPortraitPoint: CGPoint) {
+        AcousticHapticEngine.shared.playFocusLock()
+        DispatchQueue.main.async {
+            self.isAEAFLocked = true
+        }
+
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusPointOfInterestSupported {
+                    device.focusPointOfInterest = devicePoint
+                }
+                if device.isFocusModeSupported(.autoFocus) {
+                    device.focusMode = .autoFocus
+                } else if device.isFocusModeSupported(.locked) {
+                    device.focusMode = .locked
+                }
+                if device.isExposurePointOfInterestSupported {
+                    device.exposurePointOfInterest = devicePoint
+                }
+                if device.isExposureModeSupported(.locked) {
+                    device.exposureMode = .locked
+                }
+                device.unlockForConfiguration()
+            } catch {}
+        }
+
+        if isAIEnabled {
+            let visibleRect = overlayStore.visibleSensorRect
+            visionQueue.async { [weak self] in
+                guard let self else { return }
+                let lockedName = self.visionAnalyzer.lockObject(
+                    atScreenPoint: normalizedPortraitPoint,
+                    visibleSensorRect: visibleRect
+                )
+                DispatchQueue.main.async {
+                    self.overlayStore.isTargetLocked = (lockedName != nil)
+                    self.overlayStore.lockedTargetLabel = lockedName
+                    self.overlayStore.subjectLabel = lockedName
+                }
+            }
+        }
+    }
+
+    func unlockAEAF() {
+        DispatchQueue.main.async {
+            self.isAEAFLocked = false
+        }
+        sessionQueue.async { [weak self] in
+            guard let device = self?.videoInput?.device else { return }
+            do {
+                try device.lockForConfiguration()
+                if device.isFocusModeSupported(.continuousAutoFocus) {
+                    device.focusMode = .continuousAutoFocus
+                }
+                if device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposureMode = .continuousAutoExposure
+                }
+                device.unlockForConfiguration()
+            } catch {}
+        }
+        AcousticHapticEngine.shared.playDialTick()
     }
 
     func unlockTrackedTarget() {
@@ -777,6 +1003,19 @@ final class CameraManager: NSObject, ObservableObject {
 
     func capturePhotoImmediate() {
         guard !isCapturing else { return }
+
+        // 分发至四大旗舰拍摄模式：慢门 / AI 连拍 / 大光圈 / 经典照片
+        switch shootingMode {
+        case .longExposure:
+            startLongExposureCapture()
+            return
+        case .burst:
+            startAIBurstCapture()
+            return
+        case .photo, .aperture:
+            break
+        }
+
         DispatchQueue.main.async {
             self.isCapturing = true
             self.onShutterFired?()
@@ -786,6 +1025,8 @@ final class CameraManager: NSObject, ObservableObject {
         let currentFlash = flashMode
         let want48MP = isHighRes48MPEnabled && DeviceCapabilityManager.shared.supports48MP
         let wantProRAW = isProRAWEnabled && DeviceCapabilityManager.shared.supportsProRAW
+        let formatPref = AppSettingsStore.shared.captureFormat
+        let mirrorFront = AppSettingsStore.shared.mirrorFrontCamera
 
         sessionQueue.async { [weak self] in
             guard let self else { return }
@@ -811,6 +1052,8 @@ final class CameraManager: NSObject, ObservableObject {
                     rawPixelFormatType: rawFormat,
                     processedFormat: [AVVideoCodecKey: AVVideoCodecType.jpeg]
                 )
+            } else if formatPref == .heif && self.photoOutput.availablePhotoCodecTypes.contains(.hevc) {
+                settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
             } else {
                 settings = AVCapturePhotoSettings()
             }
@@ -836,12 +1079,114 @@ final class CameraManager: NSObject, ObservableObject {
                     connection.videoOrientation = .portrait
                 }
                 if self.cameraPosition == .front && connection.isVideoMirroringSupported {
-                    connection.isVideoMirrored = true
+                    connection.isVideoMirrored = mirrorFront
                 }
             }
 
             self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
+    }
+
+    // MARK: - 手持流光慢门与 AI 优选连拍控制
+
+    private func startLongExposureCapture() {
+        let style = longExposureStyle
+        let duration = longExposureDuration
+        let mirrorFront = cameraPosition == .front && AppSettingsStore.shared.mirrorFrontCamera
+
+        DispatchQueue.main.async {
+            self.isCapturing = true
+            self.longExposureProgress = 0.02
+            self.longExposurePreviewImage = nil
+            AcousticHapticEngine.shared.playShutter(profile: self.shutterSound)
+        }
+
+        longExposureEngine.start(
+            style: style,
+            duration: duration,
+            mirrorHorizontally: mirrorFront,
+            onProgress: { [weak self] progress, preview in
+                guard let self else { return }
+                self.longExposureProgress = progress
+                if let preview {
+                    self.longExposurePreviewImage = preview
+                }
+            },
+            onComplete: { [weak self] resultImage in
+                guard let self else { return }
+                self.isCapturing = false
+                self.longExposureProgress = 0
+                self.longExposurePreviewImage = nil
+                AcousticHapticEngine.shared.playFocusLock()
+
+                guard let rawImage = resultImage else {
+                    self.showToast(LocalizationManager.shared.t("慢门合成取消", en: "Long exposure canceled", ja: "スローシャッター中止"))
+                    return
+                }
+                let loc = LocalizationManager.shared
+                let toast = loc.t(
+                    "慢门 \(duration.label) · \(style.localizedName) 已保存",
+                    en: "Slow \(duration.label) · \(style.localizedName) Saved",
+                    ja: "スロー \(duration.label) 保存完了"
+                )
+                self.finalizeCapturedImage(
+                    rawImage,
+                    rawData: nil,
+                    modeOverride: .longExposure,
+                    apertureOverride: nil,
+                    shutterOverride: duration.label,
+                    customToast: toast
+                )
+            }
+        )
+    }
+
+    private func startAIBurstCapture() {
+        let count = burstCount
+        let mirrorFront = cameraPosition == .front && AppSettingsStore.shared.mirrorFrontCamera
+
+        DispatchQueue.main.async {
+            self.isCapturing = true
+            self.burstProgressText = "1 / \(count.rawValue)"
+            self.onShutterFired?()
+            AcousticHapticEngine.shared.playShutter(profile: self.shutterSound)
+        }
+
+        burstSelectorEngine.start(
+            count: count,
+            mirrorHorizontally: mirrorFront,
+            onProgress: { [weak self] current, total in
+                guard let self else { return }
+                self.burstProgressText = "\(current) / \(total)"
+                AcousticHapticEngine.shared.playDialTick()
+            },
+            onComplete: { [weak self] best, allImages in
+                guard let self else { return }
+                self.isCapturing = false
+                self.burstProgressText = nil
+                self.lastBurstCandidates = allImages
+
+                guard let best else {
+                    self.showToast(LocalizationManager.shared.t("连拍失败，请重试", en: "Burst capture failed", ja: "連写に失敗しました"))
+                    return
+                }
+                let loc = LocalizationManager.shared
+                let toast = loc.t(
+                    "AI 已从 \(count.rawValue) 张连拍中优选最佳（\(best.totalScore)分）",
+                    en: "AI picked Best Shot of \(count.rawValue) (\(best.totalScore) pts)",
+                    ja: "\(count.rawValue) 枚からベストショット選出（\(best.totalScore)点）"
+                )
+                self.finalizeCapturedImage(
+                    best.image,
+                    rawData: nil,
+                    modeOverride: .burst,
+                    apertureOverride: nil,
+                    shutterOverride: nil,
+                    scoreOverride: best.totalScore,
+                    customToast: toast
+                )
+            }
+        )
     }
 
     func savePhotoToLibrary(_ data: Data, customToast: String? = nil) {
@@ -901,13 +1246,46 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         let masterMode = lockedMasterSelection
         let ratioMode = lockedAspectRatioMode
         let currentZoom = lockedDisplayZoomFactor
+        let metalActive = lockedMetalLUTActive
+        let currentLiveScore = lockedLiveScore
         stateLock.unlock()
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        // 首帧到达即刻通知 UI 揭幕，零黑屏卡顿
+        if !hasReceivedFirstFrame {
+            hasReceivedFirstFrame = true
+            DispatchQueue.main.async { [weak self] in
+                self?.isFirstFrameReady = true
+            }
+        }
+
         let now = CACurrentMediaTime()
         let orientation: CGImagePropertyOrientation = (currentCameraPositionForVision == .front)
             ? .leftMirrored
             : .right
+
+        // 0a. Metal 60fps 实时真 3D LUT 所见即所得取景渲染
+        if metalActive && !longExposureEngine.isActive {
+            metalRenderer.enqueueFrame(
+                pixelBuffer: pixelBuffer,
+                isFrontCamera: currentCameraPositionForVision == .front
+            )
+        }
+
+        // 0b. 手持流光慢门与 AI 优选连拍帧采集（采集期间跳过常规 AI 推理以保证满帧率流畅）
+        if longExposureEngine.isActive {
+            longExposureEngine.processFrame(pixelBuffer: pixelBuffer, orientation: orientation)
+            return
+        }
+        if burstSelectorEngine.isActive {
+            burstSelectorEngine.processFrame(
+                pixelBuffer: pixelBuffer,
+                orientation: orientation,
+                liveCompositionScore: currentLiveScore
+            )
+            return
+        }
 
         // PRO 模式实时对焦峰值 & 过曝斑马纹（~12fps，独立轻量渲染）
         if (wantPeaking || wantZebra) && (now - lastProAssistTime >= 0.08) {
@@ -954,6 +1332,9 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         )
 
         isAnalyzingFrame = false
+        stateLock.lock()
+        lockedLiveScore = result.score
+        stateLock.unlock()
 
         // 1. 高频（30–60fps）仅推送几何与直方图至独立 TrackingOverlayStore（不触发 ContentView 整页重绘！）
         let shouldPublishHUD = (now - lastHUDPublishTime) >= 0.14
@@ -1046,21 +1427,50 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
             return
         }
 
+        if let rawImage = UIImage(data: data) {
+            let appliedAperture: AperturePreset? = (shootingMode == .aperture) ? aperturePreset : nil
+            finalizeCapturedImage(
+                rawImage,
+                rawData: data,
+                modeOverride: shootingMode,
+                apertureOverride: appliedAperture,
+                shutterOverride: nil,
+                scoreOverride: nil,
+                customToast: nil
+            )
+        } else {
+            savePhotoToLibrary(data)
+        }
+    }
+
+    /// 统一成片后处理与存储管线：大光圈光学散景 -> 3D LUT 与胶片光学 -> 高定水印相框 -> 系统相册（可选同时保留原图）-> 观帧胶卷相册
+    private func finalizeCapturedImage(
+        _ rawImage: UIImage,
+        rawData: Data?,
+        modeOverride: ShootingMode,
+        apertureOverride: AperturePreset?,
+        shutterOverride: String?,
+        scoreOverride: Int? = nil,
+        customToast: String? = nil
+    ) {
         let currentRatio = aspectRatioMode
         let applyTone = isMasterToneEnabled
         let activeMaster = feedback.activeMaster
         let lutID = selectedLUTID
         let optics = filmOptics
         let frameStyle = watermarkStyle
-        let score = feedback.score
+        let score = scoreOverride ?? feedback.score
         let critique = feedback.portraitPose.cueText ?? activeMaster.shootingTip
         let focalMM = Int((24.0 * displayZoomFactor).rounded())
+        let saveOriginalToPhotos = AppSettingsStore.shared.saveOriginalCopy
+        let apertureText = apertureOverride?.rawValue ?? liveApertureLabel
+        let shutterText = shutterOverride ?? liveShutterLabel
 
         let metadata = CapturedPhotoMetadata(
             deviceName: DeviceCapabilityManager.shared.watermarkDeviceName,
             focalLengthMM: focalMM,
-            aperture: liveApertureLabel,
-            shutterSpeed: liveShutterLabel,
+            aperture: apertureText,
+            shutterSpeed: shutterText,
             iso: liveISO,
             masterName: activeMaster.name,
             lutName: activeLUTDisplayName,
@@ -1070,37 +1480,63 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
             timestamp: Date()
         )
 
-        if let rawImage = UIImage(data: data) {
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                guard let self else { return }
-                let gradedImage = MasterToneProcessor.processCapturedImage(
-                    rawImage,
-                    lutID: lutID,
-                    fallbackPreset: activeMaster.tonePreset,
-                    optics: optics,
-                    aspectRatio: currentRatio,
-                    isColorEnabled: applyTone
-                )
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
 
-                let finalImage = WatermarkRenderer.render(
-                    image: gradedImage,
-                    style: frameStyle,
-                    metadata: metadata
-                )
-
-                let needsReencode = (currentRatio != .full) || applyTone || (frameStyle != .none)
-                let finalData = needsReencode
-                    ? (finalImage.jpegData(compressionQuality: 0.94) ?? data)
-                    : data
-
-                DispatchQueue.main.async {
-                    self.lastCapturedImage = finalImage
-                    self.lastCapturedMetadata = metadata
-                }
-                self.savePhotoToLibrary(finalData)
+            // 1. 若处于大光圈散景模式，先施加前景实例抠图 + 圆形光学散景
+            var workingImage = rawImage
+            if let aperture = apertureOverride {
+                workingImage = ApertureBokehEngine.applyOpticalBokeh(to: workingImage, aperture: aperture)
             }
-        } else {
-            savePhotoToLibrary(data)
+
+            // 2. 真 33³ 3D LUT + 胶片颗粒/高光光晕/暗角 + 6 大画幅裁切
+            let gradedImage = MasterToneProcessor.processCapturedImage(
+                workingImage,
+                lutID: lutID,
+                fallbackPreset: activeMaster.tonePreset,
+                optics: optics,
+                aspectRatio: currentRatio,
+                isColorEnabled: applyTone
+            )
+
+            // 3. 高定水印相框
+            let finalImage = WatermarkRenderer.render(
+                image: gradedImage,
+                style: frameStyle,
+                metadata: metadata
+            )
+
+            let needsReencode = (currentRatio != .full) || applyTone || (frameStyle != .none) || (apertureOverride != nil) || (rawData == nil)
+            let finalData = needsReencode
+                ? (finalImage.jpegData(compressionQuality: 0.94) ?? rawData)
+                : rawData
+
+            DispatchQueue.main.async {
+                self.lastCapturedImage = finalImage
+                self.lastCapturedMetadata = metadata
+            }
+
+            // 4. 存入内置观帧胶卷相册（保留原图用于按住对比）
+            FilmRollStore.shared.saveCapture(
+                rendered: finalImage,
+                original: rawImage,
+                metadata: metadata,
+                shootingMode: modeOverride
+            )
+
+            // 5. 存入系统相册（如设置中开启“同时保留原图底片”，额外保存无滤镜原图）
+            if saveOriginalToPhotos,
+               needsReencode,
+               let origData = rawData ?? rawImage.jpegData(compressionQuality: 0.92) {
+                self.savePhotoToLibrary(origData, customToast: nil)
+            }
+            if let finalData {
+                let loc = LocalizationManager.shared
+                let toast = customToast ?? (apertureOverride != nil
+                    ? loc.t("大光圈 \(apertureText) 成片已保存", en: "Aperture \(apertureText) Saved", ja: "大口径 \(apertureText) 保存完了")
+                    : nil)
+                self.savePhotoToLibrary(finalData, customToast: toast)
+            }
         }
     }
 }

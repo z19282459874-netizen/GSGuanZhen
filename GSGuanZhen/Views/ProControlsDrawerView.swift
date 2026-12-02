@@ -5,6 +5,7 @@ import SwiftUI
 struct ProControlsDrawerView: View {
     @ObservedObject var camera: CameraManager
     @ObservedObject private var loc = LocalizationManager.shared
+    var onOpenSettings: (() -> Void)? = nil
     @State private var activeTab: Int = 0
 
     private let shutterPresets: [(label: String, sec: Double)] = [
@@ -44,6 +45,17 @@ struct ProControlsDrawerView: View {
                         .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                         .foregroundColor(GSTheme.lakeMist.opacity(0.86))
                         .lineLimit(1)
+
+                    if let onOpenSettings {
+                        Button(action: onOpenSettings) {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 11.5))
+                                .foregroundColor(GSTheme.lakeMist)
+                                .frame(width: 26, height: 26)
+                                .background(Color.white.opacity(0.08))
+                                .clipShape(Circle())
+                        }
+                    }
                 }
             }
 
