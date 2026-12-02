@@ -3,26 +3,30 @@ import CoreVideo
 import Foundation
 import Metal
 import MetalKit
+import QuartzCore
 import SwiftUI
 
-/// 60fps Metal GPU 真 3D LUT 实时取景渲染器：
-/// 直接将相机 `CVPixelBuffer` 在 GPU 端经过 33³ `CIColorCubeWithColorSpace` + 色温 + 暗角渲染到 `MTKView`，
-/// 零 CPU 回读，确保「取景器所见 = 成片所得」。
+/// 60fps Metal GPU 真 3D LUT 实时取景渲染器（v4.3 零主线程阻塞架构）：
+/// 在独立 `.userInteractive` 后台队列直接向 `CAMetalLayer` 提交 33³ `CIColorCubeWithColorSpace` + 色温 + 暗角渲染，
+/// 彻底脱离主线程与 AI 推理队列，并内置非阻塞 GPU 忙碌丢帧门控，保证取景器与 UI 交互双 60fps 丝滑。
 final class MetalLUTRenderer: NSObject, MTKViewDelegate {
     private let device: MTLDevice?
     private let commandQueue: MTLCommandQueue?
     private let ciContext: CIContext?
-    private let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let renderQueue = DispatchQueue(label: "com.gs.guanzhen.metal.render", qos: .userInteractive)
 
     private let stateLock = NSLock()
-    private var latestImage: CIImage?
     private var activeLUTID: String?
     private var activeFallbackPreset: MasterTonePreset = .natural
     private var activeOptics: FilmOpticsSettings = .subtle
     private var isToneEnabled: Bool = true
     private var isMirroredFront: Bool = false
+    private var cachedDrawableSize: CGSize = .zero
+    private var cachedPixelFormat: MTLPixelFormat = .bgra8Unorm
+    private var isEncodingFrame: Bool = false
 
     weak var attachedView: MTKView?
+    private weak var metalLayer: CAMetalLayer?
 
     override init() {
         let dev = MTLCreateSystemDefaultDevice()
@@ -55,7 +59,19 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         view.colorPixelFormat = .bgra8Unorm
         view.clearColor = MTLClearColorMake(0.027, 0.063, 0.094, 1.0)
         view.delegate = self
+
+        let layer = view.layer as? CAMetalLayer
+        layer?.presentsWithTransaction = false
+        layer?.framebufferOnly = false
+        layer?.maximumDrawableCount = 3
+
+        stateLock.lock()
+        self.cachedDrawableSize = view.drawableSize
+        self.cachedPixelFormat = view.colorPixelFormat
+        stateLock.unlock()
+
         attachedView = view
+        metalLayer = layer
     }
 
     func updateLook(
@@ -74,104 +90,114 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         stateLock.unlock()
     }
 
-    /// 相机视频流回调入口（在后台 visionQueue 调用，触发 GPU 按帧渲染）
+    /// 相机视频流回调入口（非阻塞立即返回 < 0.1ms，在独立后台 Metal 队列完成 GPU 渲染，零主线程占用）
     func enqueueFrame(pixelBuffer: CVPixelBuffer, isFrontCamera: Bool) {
-        guard let view = attachedView, isSupported else { return }
+        guard isSupported, let layer = metalLayer else { return }
 
         stateLock.lock()
+        if isEncodingFrame {
+            stateLock.unlock()
+            return
+        }
+        isEncodingFrame = true
         let mirrored = isMirroredFront
         let lutID = activeLUTID
         let fallback = activeFallbackPreset
         let optics = activeOptics
         let toneOn = isToneEnabled
+        let drawableSize = cachedDrawableSize
+        let pixelFormat = cachedPixelFormat
         stateLock.unlock()
 
-        let orientation: CGImagePropertyOrientation
-        if isFrontCamera {
-            orientation = mirrored ? .leftMirrored : .left
-        } else {
-            orientation = .right
-        }
+        renderQueue.async { [weak self, weak layer] in
+            guard let self else { return }
+            defer {
+                self.stateLock.lock()
+                self.isEncodingFrame = false
+                self.stateLock.unlock()
+            }
 
-        var ciImage = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
-        let origin = ciImage.extent.origin
-        if origin.x != 0 || origin.y != 0 {
-            ciImage = ciImage.transformed(by: CGAffineTransform(translationX: -origin.x, y: -origin.y))
-        }
+            guard let layer,
+                  let commandQueue = self.commandQueue,
+                  let ciContext = self.ciContext,
+                  drawableSize.width > 1,
+                  drawableSize.height > 1 else {
+                return
+            }
 
-        let graded = MasterToneProcessor.applyRealtimeLUT(
-            to: ciImage,
-            lutID: lutID,
-            fallbackPreset: fallback,
-            optics: optics,
-            isEnabled: toneOn
-        )
+            autoreleasepool {
+                guard let drawable = layer.nextDrawable(),
+                      let commandBuffer = commandQueue.makeCommandBuffer() else {
+                    return
+                }
 
-        stateLock.lock()
-        self.latestImage = graded
-        stateLock.unlock()
+                let orientation: CGImagePropertyOrientation
+                if isFrontCamera {
+                    orientation = mirrored ? .leftMirrored : .left
+                } else {
+                    orientation = .right
+                }
 
-        DispatchQueue.main.async { [weak view] in
-            view?.draw()
+                var ciImage = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
+                let origin = ciImage.extent.origin
+                if origin.x != 0 || origin.y != 0 {
+                    ciImage = ciImage.transformed(by: CGAffineTransform(translationX: -origin.x, y: -origin.y))
+                }
+
+                let graded = MasterToneProcessor.applyRealtimeLUT(
+                    to: ciImage,
+                    lutID: lutID,
+                    fallbackPreset: fallback,
+                    optics: optics,
+                    isEnabled: toneOn
+                )
+
+                // 与 AVCaptureVideoPreviewLayer.resizeAspectFill 严格 1:1 像素对齐（居中铺满无形变）
+                let srcW = max(1, graded.extent.width)
+                let srcH = max(1, graded.extent.height)
+                let scale = max(drawableSize.width / srcW, drawableSize.height / srcH)
+                let scaledW = srcW * scale
+                let scaledH = srcH * scale
+                let offsetX = (drawableSize.width - scaledW) * 0.5
+                let offsetY = (drawableSize.height - scaledH) * 0.5
+
+                let transformed = graded
+                    .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                    .transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY))
+
+                let destination = CIRenderDestination(
+                    width: Int(drawableSize.width),
+                    height: Int(drawableSize.height),
+                    pixelFormat: pixelFormat,
+                    commandBuffer: commandBuffer,
+                    mtlTextureProvider: { drawable.texture }
+                )
+
+                do {
+                    try ciContext.startTask(toRender: transformed, to: destination)
+                } catch {}
+
+                commandBuffer.present(drawable)
+                commandBuffer.commit()
+            }
         }
     }
 
     func clear() {
         stateLock.lock()
-        latestImage = nil
+        isEncodingFrame = false
         stateLock.unlock()
     }
 
-    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+    func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+        stateLock.lock()
+        cachedDrawableSize = size
+        cachedPixelFormat = view.colorPixelFormat
+        stateLock.unlock()
+    }
 
     func draw(in view: MTKView) {
-        guard let commandQueue,
-              let ciContext,
-              let drawable = view.currentDrawable,
-              let commandBuffer = commandQueue.makeCommandBuffer() else {
-            return
-        }
-
-        stateLock.lock()
-        let image = latestImage
-        stateLock.unlock()
-
-        guard let image else {
-            commandBuffer.present(drawable)
-            commandBuffer.commit()
-            return
-        }
-
-        let drawableSize = view.drawableSize
-        guard drawableSize.width > 1, drawableSize.height > 1 else { return }
-
-        // 与 AVCaptureVideoPreviewLayer.resizeAspectFill 严格 1:1 像素对齐（居中铺满无形变）
-        let srcW = max(1, image.extent.width)
-        let srcH = max(1, image.extent.height)
-        let scale = max(drawableSize.width / srcW, drawableSize.height / srcH)
-        let scaledW = srcW * scale
-        let scaledH = srcH * scale
-        let offsetX = (drawableSize.width - scaledW) * 0.5
-        let offsetY = (drawableSize.height - scaledH) * 0.5
-
-        let transformed = image
-            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY))
-
-        let destination = CIRenderDestination(
-            width: Int(drawableSize.width),
-            height: Int(drawableSize.height),
-            pixelFormat: view.colorPixelFormat,
-            commandBuffer: commandBuffer,
-            mtlTextureProvider: { drawable.texture }
-        )
-
-        do {
-            try ciContext.startTask(toRender: transformed, to: destination)
-        } catch {}
-
-        commandBuffer.present(drawable)
-        commandBuffer.commit()
+        // 渲染已完全迁移至 renderQueue 直写 CAMetalLayer，此处无需主线程绘制
     }
 }
 

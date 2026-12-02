@@ -8,30 +8,30 @@ enum DevicePerformanceTier: String {
     case high = "High"         // A15 / A16
     case standard = "Standard" // A14 及更早
 
-    /// 光流高频追踪间隔（秒）
+    /// 光流高频追踪间隔（秒，v4.3 极致 60fps 优先：后台 20–30fps + One-Euro 插值兼顾丝滑与零发热）
     var trackingInterval: CFTimeInterval {
         switch self {
-        case .flagship: return 1.0 / 60.0
-        case .high: return 1.0 / 45.0
-        case .standard: return 1.0 / 30.0
+        case .flagship: return 1.0 / 30.0
+        case .high: return 1.0 / 24.0
+        case .standard: return 1.0 / 20.0
         }
     }
 
-    /// YOLO11m 目标检测中频间隔（秒）
+    /// YOLO11m 目标检测中频间隔（秒，错峰调度避免抢占视频流）
     var detectorInterval: CFTimeInterval {
         switch self {
-        case .flagship: return 0.18  // ~5.5 fps
-        case .high: return 0.24      // ~4.2 fps
-        case .standard: return 0.34  // ~3.0 fps
+        case .flagship: return 0.30  // ~3.3 fps
+        case .high: return 0.36      // ~2.8 fps
+        case .standard: return 0.45  // ~2.2 fps
         }
     }
 
-    /// DeepLabV3 场景分割低频间隔（秒）
+    /// DeepLabV3 场景分割低频间隔（秒，与中频严格错峰）
     var segmenterInterval: CFTimeInterval {
         switch self {
-        case .flagship: return 0.50  // 2.0 fps
-        case .high: return 0.65      // ~1.5 fps
-        case .standard: return 0.90  // ~1.1 fps
+        case .flagship: return 1.10  // ~0.9 fps
+        case .high: return 1.30      // ~0.77 fps
+        case .standard: return 1.60  // ~0.62 fps
         }
     }
 }

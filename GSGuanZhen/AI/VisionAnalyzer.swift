@@ -22,6 +22,7 @@ final class VisionAnalyzer {
     private var lastMidTierTime: CFTimeInterval = 0
     private var lastForegroundTime: CFTimeInterval = 0
     private var lastLowTierTime: CFTimeInterval = 0
+    private var midTierTickCounter: Int = 0
 
     // 中/低频缓存（全部已转换至屏幕可见归一化坐标系 [0, 1]×[0, 1]）
     private var cachedFaces: [DetectedFace] = []
@@ -100,18 +101,36 @@ final class VisionAnalyzer {
         let safeVis = Self.sanitizedVisibleRect(visibleSensorRect)
         let visionROI = Self.uiKitToVisionRect(safeVis)
 
-        // 1. 高频层（30–60fps）：硬件光流追踪当前主目标（在完整传感器帧上跑光流，输出精确映射到屏幕可见坐标）
+        // 0. 若刚点击屏幕新建了手动锁框，首帧立即补采像素色彩指纹
+        subjectTracker.capturePendingSignatureIfNeeded { screenBox in
+            ColorSignature.extract(
+                from: pixelBuffer,
+                orientation: orientation,
+                screenBox: screenBox,
+                visibleSensorRect: safeVis
+            )
+        }
+
+        // 1. 高频层（20–30fps）：硬件光流追踪当前主目标 + 色彩指纹防劫持采样
         var opticalFlowScreenBox: CGRect? = nil
+        var opticalFlowSignature: ColorSignature? = nil
         if let obs = activeTrackingObservation {
             let trackReq = VNTrackObjectRequest(detectedObjectObservation: obs)
-            trackReq.trackingLevel = .accurate
+            trackReq.trackingLevel = .fast
             do {
                 try sequenceHandler.perform([trackReq], on: pixelBuffer, orientation: orientation)
                 if let updated = trackReq.results?.first as? VNDetectedObjectObservation,
-                   updated.confidence >= 0.34 {
+                   updated.confidence >= 0.36 {
                     activeTrackingObservation = updated
                     let sensorUIKit = Self.visionToUIKitRect(updated.boundingBox)
-                    opticalFlowScreenBox = Self.sensorToScreenRect(sensorUIKit, visibleSensorRect: safeVis)
+                    let mappedBox = Self.sensorToScreenRect(sensorUIKit, visibleSensorRect: safeVis)
+                    opticalFlowScreenBox = mappedBox
+                    opticalFlowSignature = ColorSignature.extract(
+                        from: pixelBuffer,
+                        orientation: orientation,
+                        screenBox: mappedBox,
+                        visibleSensorRect: safeVis
+                    )
                 } else {
                     activeTrackingObservation = nil
                 }
@@ -120,11 +139,12 @@ final class VisionAnalyzer {
             }
         }
 
-        // 2. 中频层（3–5.5fps）：可见画幅无畸变 YOLO11m + 人脸眼部关键点 + iOS 17+ 任意前景主体抠图 + ByteTrack 关联
+        // 2. 中频层与低频层严格错峰（同一帧绝不叠加跑 YOLO + DeepLab，彻底杜绝单帧尖峰卡顿！）
         var isDetectorTick = false
         if now - lastMidTierTime >= tier.detectorInterval {
             lastMidTierTime = now
             isDetectorTick = true
+            midTierTickCounter += 1
             runMidTier(
                 pixelBuffer: pixelBuffer,
                 orientation: orientation,
@@ -134,21 +154,24 @@ final class VisionAnalyzer {
             )
         }
 
-        // 3. 高频 ByteTrack 步进：融合光流 + 陀螺仪运镜补偿 + 60Hz One-Euro 自适应滤波
-        let (primarySubject, needsReseedBox) = subjectTracker.stepHighFrequency(
+        // 3. 高频 ByteTrack 步进：融合陀螺仪 + 防劫持光流 + One-Euro 自适应滤波
+        let (primarySubject, needsReseedBox, invalidateFlow) = subjectTracker.stepHighFrequency(
             timestamp: now,
             opticalFlowScreenBox: opticalFlowScreenBox,
+            opticalFlowSignature: opticalFlowSignature,
             motion: motion,
             zoomFactor: zoomFactor
         )
 
-        if let reseedBox = needsReseedBox {
+        if invalidateFlow {
+            activeTrackingObservation = nil
+            sequenceHandler = VNSequenceRequestHandler()
+        } else if let reseedBox = needsReseedBox {
             reseedOpticalFlow(screenBox: reseedBox, visibleSensorRect: safeVis)
         } else if isDetectorTick, let primary = primarySubject {
-            // 每个检测节拍用 ByteTrack 精准融合后的框温和校正光流，杜绝长时间累计漂移
             if let flowBox = opticalFlowScreenBox {
                 let drift = hypot(flowBox.midX - primary.boundingBox.midX, flowBox.midY - primary.boundingBox.midY)
-                if drift > 0.035 {
+                if drift > 0.032 {
                     reseedOpticalFlow(screenBox: primary.boundingBox, visibleSensorRect: safeVis)
                 }
             } else {
@@ -156,8 +179,8 @@ final class VisionAnalyzer {
             }
         }
 
-        // 4. 低频层（1.1–2.0fps）：DeepLabV3 场景分割 + 分类 + 门窗框 + 地平线 + 直方图光影
-        if now - lastLowTierTime >= tier.segmenterInterval {
+        // 4. 低频层（~0.6–0.9fps，与中频严格错峰：仅在非检测帧执行）
+        if !isDetectorTick, now - lastLowTierTime >= tier.segmenterInterval {
             lastLowTierTime = now
             runLowTier(
                 pixelBuffer: pixelBuffer,
@@ -283,51 +306,73 @@ final class VisionAnalyzer {
                 .sorted { Self.area($0) > Self.area($1) }
         }
 
-        // 2c. iOS 17+ 任意前景主体像素抠图引擎（突破 COCO 80 类限制，间隔 ~0.36s 保持极低功耗）
+        // 2c. iOS 17+ 任意前景主体像素抠图引擎（仅在画面无人脸且无中心非家具 YOLO 物体时按需降频运行，显著降功耗防发热）
         let hasCenterNonFurnitureYOLO = cachedYoloObjects.contains {
-            !$0.isBackgroundFurniture && hypot($0.center.x - 0.5, $0.center.y - 0.5) < 0.35
+            !$0.isBackgroundFurniture && hypot($0.center.x - 0.5, $0.center.y - 0.5) < 0.38
         }
-        let fgInterval: CFTimeInterval = (mappedFaces.isEmpty && !hasCenterNonFurnitureYOLO) ? 0.24 : 0.42
-        if now - lastForegroundTime >= fgInterval {
-            lastForegroundTime = now
-            let fallbackName = Self.bestSemanticSubjectLabel(from: cachedClassifications)
-            cachedForegroundSubjects = foregroundDetector.detect(
-                pixelBuffer: pixelBuffer,
-                orientation: orientation,
-                visibleSensorRect: visibleSensorRect,
-                semanticFallbackLabel: fallbackName
-            )
+        if mappedFaces.isEmpty && !hasCenterNonFurnitureYOLO {
+            if now - lastForegroundTime >= 0.62 {
+                lastForegroundTime = now
+                let fallbackName = Self.bestSemanticSubjectLabel(from: cachedClassifications)
+                cachedForegroundSubjects = foregroundDetector.detect(
+                    pixelBuffer: pixelBuffer,
+                    orientation: orientation,
+                    visibleSensorRect: visibleSensorRect,
+                    semanticFallbackLabel: fallbackName
+                )
+            }
+        } else if !cachedForegroundSubjects.isEmpty {
+            cachedForegroundSubjects = []
         }
 
         cachedSalientRects = cachedForegroundSubjects.map(\.boundingBox)
 
-        // 2d. 汇总多引擎候选目标送入 ByteTrack 持久化追踪器
-        let candidates = buildUnifiedCandidates()
+        // 2d. 汇总多引擎候选目标（附带零开销色彩指纹）送入 ByteTrack 持久化追踪器
+        let candidates = buildUnifiedCandidates(
+            pixelBuffer: pixelBuffer,
+            orientation: orientation,
+            visibleSensorRect: visibleSensorRect
+        )
         subjectTracker.updateDetections(candidates, timestamp: now)
 
-        // 2e. 人像骨骼姿态导演（仅当画面有人物时才启动）
+        // 2e. 人像骨骼姿态导演（仅当画面有人物且隔拍运行 ~1.5fps，兼顾姿态指导与流畅度）
         if let primaryHuman = cachedHumanRects.first ?? cachedFaceRects.first {
-            let gaze: GazeDirection
-            if let yaw = cachedPrimaryFaceYaw {
-                gaze = yaw > 0.20 ? .right : (yaw < -0.20 ? .left : .none)
-            } else {
-                gaze = .none
+            if midTierTickCounter % 2 == 0 {
+                let gaze: GazeDirection
+                if let yaw = cachedPrimaryFaceYaw {
+                    gaze = yaw > 0.20 ? .right : (yaw < -0.20 ? .left : .none)
+                } else {
+                    gaze = .none
+                }
+                cachedPortraitPose = poseDirector.analyzePose(
+                    pixelBuffer: pixelBuffer,
+                    orientation: orientation,
+                    humanRect: primaryHuman,
+                    gazeDirection: gaze
+                )
             }
-            cachedPortraitPose = poseDirector.analyzePose(
-                pixelBuffer: pixelBuffer,
-                orientation: orientation,
-                humanRect: primaryHuman,
-                gazeDirection: gaze
-            )
         } else {
             cachedPortraitPose = .inactive
         }
     }
 
-    /// 融合「精准人眼 + YOLO11m 80类 + iOS 17+ 任意前景像素质心」为统一 ByteTrack 候选池
-    private func buildUnifiedCandidates() -> [DetectionCandidate] {
+    /// 融合「精准人眼 + YOLO11m 80类 + iOS 17+ 任意前景像素质心」为统一 ByteTrack 候选池（附像素色彩指纹）
+    private func buildUnifiedCandidates(
+        pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        visibleSensorRect: CGRect
+    ) -> [DetectionCandidate] {
         var candidates: [DetectionCandidate] = []
         let loc = LocalizationManager.shared
+
+        func signature(for screenBox: CGRect) -> ColorSignature? {
+            ColorSignature.extract(
+                from: pixelBuffer,
+                orientation: orientation,
+                screenBox: screenBox,
+                visibleSensorRect: visibleSensorRect
+            )
+        }
 
         // 1. 精准人脸（带眼部关键点锚点）
         for face in cachedFaces {
@@ -342,7 +387,8 @@ final class VisionAnalyzer {
                     rawClass: "face_portrait",
                     kind: .face,
                     confidence: face.hasPreciseEyeLandmark ? 0.96 : 0.88,
-                    isBackgroundFurniture: false
+                    isBackgroundFurniture: false,
+                    colorSignature: signature(for: face.boundingBox)
                 )
             )
         }
@@ -384,14 +430,14 @@ final class VisionAnalyzer {
                     rawClass: obj.label,
                     kind: kind,
                     confidence: obj.confidence,
-                    isBackgroundFurniture: obj.isBackgroundFurniture
+                    isBackgroundFurniture: obj.isBackgroundFurniture,
+                    colorSignature: signature(for: obj.boundingBox)
                 )
             )
         }
 
         // 3. 未被 YOLO 覆盖的任意前景物体（花卉、建筑雕塑、手表、美食甜品、首饰等非 COCO 物体！）
         for (idx, fg) in cachedForegroundSubjects.enumerated() where !usedForegroundIndices.contains(idx) {
-            // 若与已有人脸高度重合则跳过
             if cachedFaces.contains(where: { Self.iou($0.boundingBox, fg.boundingBox) > 0.35 }) {
                 continue
             }
@@ -403,7 +449,8 @@ final class VisionAnalyzer {
                     rawClass: "foreground_subject",
                     kind: .foregroundSubject,
                     confidence: 0.78,
-                    isBackgroundFurniture: false
+                    isBackgroundFurniture: false,
+                    colorSignature: signature(for: fg.boundingBox)
                 )
             )
         }

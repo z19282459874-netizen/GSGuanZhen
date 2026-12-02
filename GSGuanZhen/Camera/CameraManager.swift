@@ -20,7 +20,11 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var isFirstFrameReady: Bool = false
     @Published var isAEAFLocked: Bool = false
     @Published var feedback: CompositionFeedback = .initial {
-        didSet { syncMetalLook() }
+        didSet {
+            if feedback.activeMaster.tonePreset != oldValue.activeMaster.tonePreset {
+                syncMetalLook()
+            }
+        }
     }
     @Published var preferredRule: CompositionRule = .auto {
         didSet {
@@ -141,7 +145,7 @@ final class CameraManager: NSObject, ObservableObject {
             AppSettingsStore.shared.savedAutoShutterEnabled = isAutoShutterEnabled
             if !isAutoShutterEnabled {
                 optimalHoldStartTime = nil
-                DispatchQueue.main.async { self.overlayStore.autoShutterProgress = 0 }
+                DispatchQueue.main.async { self.overlayStore.updateAutoShutterProgress(0) }
             }
         }
     }
@@ -187,10 +191,12 @@ final class CameraManager: NSObject, ObservableObject {
     /// 硬件自动快门/拍后闪烁触发回调（供 ContentView 联动闪屏）
     var onShutterFired: (() -> Void)?
 
-    // MARK: - 内部管线成员
+    // MARK: - 内部管线成员（v4.3 零阻塞双通道：视频流与重型 AI 彻底解耦）
     private let sessionQueue = DispatchQueue(label: "com.gs.guanzhen.camera.session")
+    private let videoOutputQueue = DispatchQueue(label: "com.gs.guanzhen.camera.video", qos: .userInteractive)
     private let visionQueue = DispatchQueue(label: "com.gs.guanzhen.camera.vision", qos: .userInitiated)
     private let controlsQueue = DispatchQueue(label: "com.gs.guanzhen.camera.controls")
+    private let aiBusyLock = NSLock()
 
     private var videoInput: AVCaptureDeviceInput?
     private let videoOutput = AVCaptureVideoDataOutput()
@@ -426,7 +432,7 @@ final class CameraManager: NSObject, ObservableObject {
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
             ]
             videoOutput.alwaysDiscardsLateVideoFrames = true
-            videoOutput.setSampleBufferDelegate(self, queue: visionQueue)
+            videoOutput.setSampleBufferDelegate(self, queue: videoOutputQueue)
             if session.canAddOutput(videoOutput) {
                 session.addOutput(videoOutput)
             }
@@ -749,9 +755,7 @@ final class CameraManager: NSObject, ObservableObject {
                     visibleSensorRect: visibleRect
                 )
                 DispatchQueue.main.async {
-                    self.overlayStore.isTargetLocked = (lockedName != nil)
-                    self.overlayStore.lockedTargetLabel = lockedName
-                    self.overlayStore.subjectLabel = lockedName
+                    self.overlayStore.updateLockState(isLocked: lockedName != nil, label: lockedName)
                 }
             }
         }
@@ -795,9 +799,7 @@ final class CameraManager: NSObject, ObservableObject {
                     visibleSensorRect: visibleRect
                 )
                 DispatchQueue.main.async {
-                    self.overlayStore.isTargetLocked = (lockedName != nil)
-                    self.overlayStore.lockedTargetLabel = lockedName
-                    self.overlayStore.subjectLabel = lockedName
+                    self.overlayStore.updateLockState(isLocked: lockedName != nil, label: lockedName)
                 }
             }
         }
@@ -829,8 +831,7 @@ final class CameraManager: NSObject, ObservableObject {
             self?.compositionEngine.reset()
         }
         DispatchQueue.main.async {
-            self.overlayStore.isTargetLocked = false
-            self.overlayStore.lockedTargetLabel = nil
+            self.overlayStore.updateLockState(isLocked: false, label: nil)
         }
         AcousticHapticEngine.shared.playDialTick()
     }
@@ -1265,7 +1266,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             ? .leftMirrored
             : .right
 
-        // 0a. Metal 60fps 实时真 3D LUT 所见即所得取景渲染
+        // 0a. Metal 60fps 实时真 3D LUT 所见即所得取景渲染（非阻塞提交至独立后台 Metal 队列，零阻塞视频流）
         if metalActive && !longExposureEngine.isActive {
             metalRenderer.enqueueFrame(
                 pixelBuffer: pixelBuffer,
@@ -1287,117 +1288,131 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             return
         }
 
-        // PRO 模式实时对焦峰值 & 过曝斑马纹（~12fps，独立轻量渲染）
-        if (wantPeaking || wantZebra) && (now - lastProAssistTime >= 0.08) {
-            lastProAssistTime = now
-            let assistImg = visionAnalyzer.lightAnalyzer.renderProAssistOverlay(
-                pixelBuffer: pixelBuffer,
-                orientation: orientation,
-                focusPeaking: wantPeaking,
-                zebraStripes: wantZebra
-            )
-            DispatchQueue.main.async { [weak self] in
-                self?.proAssistOverlayImage = assistImg
+        // 1. 零阻塞异步 AI 调度门控：若后台 visionQueue 正在推理，立即跳过本帧，绝不卡死取景器！
+        let tier = DeviceCapabilityManager.shared.performanceTier
+        let needProAssist = (wantPeaking || wantZebra) && (now - lastProAssistTime >= 0.10)
+        guard aiActive || needProAssist else { return }
+
+        aiBusyLock.lock()
+        let canDispatchAI = !isAnalyzingFrame && ((now - lastFrameProcessTime) >= tier.trackingInterval || needProAssist)
+        if canDispatchAI {
+            isAnalyzingFrame = true
+            if aiActive && (now - lastFrameProcessTime) >= tier.trackingInterval {
+                lastFrameProcessTime = now
+            }
+            if needProAssist {
+                lastProAssistTime = now
             }
         }
+        aiBusyLock.unlock()
 
-        guard aiActive else { return }
-        let tier = DeviceCapabilityManager.shared.performanceTier
-        guard !isAnalyzingFrame, (now - lastFrameProcessTime) >= tier.trackingInterval else {
-            return
-        }
-
-        isAnalyzingFrame = true
-        lastFrameProcessTime = now
+        guard canDispatchAI else { return }
 
         let visibleSensorRect = overlayStore.visibleSensorRect
         let previewSize = overlayStore.previewBoundsSize
         let activeFrameRect = TrackingOverlayStore.activeFrameRect(for: ratioMode, screenSize: previewSize)
         let motionSnapshot = motionManager.latestSnapshot
 
-        let visionResult = visionAnalyzer.analyze(
-            pixelBuffer: pixelBuffer,
-            orientation: orientation,
-            visibleSensorRect: visibleSensorRect,
-            motion: motionSnapshot,
-            zoomFactor: currentZoom
-        )
-
-        let result = compositionEngine.evaluate(
-            vision: visionResult,
-            horizon: motionSnapshot.horizon,
-            preferredRule: rule,
-            masterSelection: masterMode,
-            activeFrameRect: activeFrameRect
-        )
-
-        isAnalyzingFrame = false
-        stateLock.lock()
-        lockedLiveScore = result.score
-        stateLock.unlock()
-
-        // 1. 高频（30–60fps）仅推送几何与直方图至独立 TrackingOverlayStore（不触发 ContentView 整页重绘！）
-        let shouldPublishHUD = (now - lastHUDPublishTime) >= 0.14
-        if shouldPublishHUD {
-            lastHUDPublishTime = now
-        }
-
-        DispatchQueue.main.async { [weak self] in
+        visionQueue.async { [weak self] in
             guard let self else { return }
-            let store = self.overlayStore
-            store.subjectRect = result.subjectRect
-            store.subjectAnchor = result.subjectAnchor
-            store.targetAnchor = result.targetAnchor
-            store.framingBox = result.framingBox
-            store.horizon = result.horizon
-            store.isOptimal = result.isOptimal
-            store.isTargetLocked = result.isTargetLocked
-            store.lockedTargetLabel = result.lockedTargetLabel
-            store.subjectLabel = result.subjectLabel
-            store.spiralOrientation = result.spiralOrientation
-            store.gazeDirection = result.gazeDirection
-            store.clutterEdges = result.lighting.clutterEdges
-            store.portraitPose = result.portraitPose
-            store.activeOverlayGeometry = result.activeMaster.overlayGeometry
-            store.appliedRule = result.appliedRule
-            store.histogramBins = result.lighting.histogramBins
-            store.yoloCandidates = visionResult.yoloObjects
-
-            if shouldPublishHUD {
-                self.feedback = result
+            defer {
+                self.aiBusyLock.lock()
+                self.isAnalyzingFrame = false
+                self.aiBusyLock.unlock()
             }
 
-            // 构图达标清脆触觉提示
-            if result.isOptimal && !self.previousOptimalState {
-                let t = CACurrentMediaTime()
-                if t - self.lastOptimalHapticTime > 1.8 {
-                    AcousticHapticEngine.shared.playOptimalCue()
-                    self.lastOptimalHapticTime = t
+            // PRO 模式实时对焦峰值 & 过曝斑马纹（在后台 AI 队列轻量渲染，不拖慢视频流）
+            if needProAssist {
+                let assistImg = self.visionAnalyzer.lightAnalyzer.renderProAssistOverlay(
+                    pixelBuffer: pixelBuffer,
+                    orientation: orientation,
+                    focusPeaking: wantPeaking,
+                    zebraStripes: wantZebra
+                )
+                DispatchQueue.main.async { [weak self] in
+                    self?.proAssistOverlayImage = assistImg
                 }
             }
-            self.previousOptimalState = result.isOptimal
 
-            // 构图完美 0.6s 自动快门逻辑
-            if self.isAutoShutterEnabled && !self.isCapturing && self.timerCountdownRemaining == 0 {
-                let t = CACurrentMediaTime()
-                if result.isOptimal && result.horizon.isLevel && (t - self.lastAutoShutterTime > 2.8) {
-                    if self.optimalHoldStartTime == nil {
-                        self.optimalHoldStartTime = t
-                    }
-                    let held = t - (self.optimalHoldStartTime ?? t)
-                    let progress = min(1.0, held / 0.60)
-                    store.autoShutterProgress = progress
-                    if held >= 0.60 {
+            guard aiActive else { return }
+
+            let visionResult = self.visionAnalyzer.analyze(
+                pixelBuffer: pixelBuffer,
+                orientation: orientation,
+                visibleSensorRect: visibleSensorRect,
+                motion: motionSnapshot,
+                zoomFactor: currentZoom
+            )
+
+            let result = self.compositionEngine.evaluate(
+                vision: visionResult,
+                horizon: motionSnapshot.horizon,
+                preferredRule: rule,
+                masterSelection: masterMode,
+                activeFrameRect: activeFrameRect
+            )
+
+            self.stateLock.lock()
+            self.lockedLiveScore = result.score
+            self.stateLock.unlock()
+
+            let publishTime = CACurrentMediaTime()
+            let shouldPublishHUD = (publishTime - self.lastHUDPublishTime) >= 0.16
+            if shouldPublishHUD {
+                self.lastHUDPublishTime = publishTime
+            }
+
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+
+                // 计算自动快门充能进度并与 17 个几何属性一并单次原子提交
+                var nextAutoProgress: Double? = nil
+                var shouldFireAutoShutter = false
+                if self.isAutoShutterEnabled && !self.isCapturing && self.timerCountdownRemaining == 0 {
+                    let t = CACurrentMediaTime()
+                    if result.isOptimal && result.horizon.isLevel && (t - self.lastAutoShutterTime > 2.8) {
+                        if self.optimalHoldStartTime == nil {
+                            self.optimalHoldStartTime = t
+                        }
+                        let held = t - (self.optimalHoldStartTime ?? t)
+                        if held >= 0.60 {
+                            self.optimalHoldStartTime = nil
+                            self.lastAutoShutterTime = t
+                            nextAutoProgress = 0.0
+                            shouldFireAutoShutter = true
+                        } else {
+                            nextAutoProgress = min(1.0, held / 0.60)
+                        }
+                    } else {
                         self.optimalHoldStartTime = nil
-                        self.lastAutoShutterTime = t
-                        store.autoShutterProgress = 0.0
-                        self.capturePhotoImmediate()
+                        if self.overlayStore.autoShutterProgress > 0 {
+                            nextAutoProgress = 0.0
+                        }
                     }
-                } else {
-                    self.optimalHoldStartTime = nil
-                    if store.autoShutterProgress > 0 {
-                        store.autoShutterProgress = 0.0
+                }
+
+                self.overlayStore.applyFrameUpdate(
+                    result: result,
+                    yoloCandidates: visionResult.yoloObjects,
+                    autoShutterProgress: nextAutoProgress
+                )
+
+                if shouldPublishHUD {
+                    self.feedback = result
+                }
+
+                // 构图达标清脆触觉提示
+                if result.isOptimal && !self.previousOptimalState {
+                    let t = CACurrentMediaTime()
+                    if t - self.lastOptimalHapticTime > 1.8 {
+                        AcousticHapticEngine.shared.playOptimalCue()
+                        self.lastOptimalHapticTime = t
                     }
+                }
+                self.previousOptimalState = result.isOptimal
+
+                if shouldFireAutoShutter {
+                    self.capturePhotoImmediate()
                 }
             }
         }

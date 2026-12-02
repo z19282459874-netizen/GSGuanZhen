@@ -2,29 +2,30 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 
-/// 高频 30-60fps 取景覆盖层独立状态仓库（与 CameraManager 主控制状态彻底解耦）
-/// 仅驱动 CompositionOverlayView 与实时直方图轻量重绘，杜绝整页 SwiftUI 树重建卡顿
-/// v4.1：所有几何坐标（subjectRect / subjectAnchor / targetAnchor / framingBox）已统一为屏幕可见归一化坐标系 [0, 1]×[0, 1]
+/// 高频取景覆盖层独立状态仓库（v4.3 单次原子刷新架构）：
+/// 将全部 17 个几何与直方图状态合并为单次 `objectWillChange.send()` 原子提交，
+/// 彻底消除每帧 17 次重复 SwiftUI 视图树失效导致的主线程卡顿。
+/// 所有几何坐标（subjectRect / subjectAnchor / targetAnchor / framingBox）统一为屏幕可见归一化坐标系 [0, 1]×[0, 1]。
 final class TrackingOverlayStore: ObservableObject {
-    @Published var subjectRect: CGRect? = nil
-    @Published var subjectAnchor: CGPoint? = nil
-    @Published var targetAnchor: CGPoint? = nil
-    @Published var framingBox: CGRect? = nil
-    @Published var horizon: HorizonStatus = .neutral
-    @Published var isOptimal: Bool = false
-    @Published var isTargetLocked: Bool = false
-    @Published var lockedTargetLabel: String? = nil
+    var subjectRect: CGRect? = nil
+    var subjectAnchor: CGPoint? = nil
+    var targetAnchor: CGPoint? = nil
+    var framingBox: CGRect? = nil
+    var horizon: HorizonStatus = .neutral
+    var isOptimal: Bool = false
+    var isTargetLocked: Bool = false
+    var lockedTargetLabel: String? = nil
     /// 自动或锁定追踪的主体名称（如「人像 · 眼部」「猫咪」「咖啡杯」「前景主体」）
-    @Published var subjectLabel: String? = nil
-    @Published var spiralOrientation: SpiralOrientation = .topRight
-    @Published var gazeDirection: GazeDirection = .none
-    @Published var clutterEdges: [ClutterEdge] = []
-    @Published var portraitPose: PortraitPoseGuidance = .inactive
-    @Published var activeOverlayGeometry: MasterOverlayGeometry = MasterPhotographyLibrary.defaultMaster.overlayGeometry
-    @Published var appliedRule: CompositionRule = .goldenSpiral
-    @Published var histogramBins: [Double] = [Double](repeating: 0.1, count: 32)
-    @Published var autoShutterProgress: Double = 0.0 // 0.0 ~ 1.0（构图完美自动快门 0.6s 充能环）
-    @Published var yoloCandidates: [DetectedObject] = []
+    var subjectLabel: String? = nil
+    var spiralOrientation: SpiralOrientation = .topRight
+    var gazeDirection: GazeDirection = .none
+    var clutterEdges: [ClutterEdge] = []
+    var portraitPose: PortraitPoseGuidance = .inactive
+    var activeOverlayGeometry: MasterOverlayGeometry = MasterPhotographyLibrary.defaultMaster.overlayGeometry
+    var appliedRule: CompositionRule = .goldenSpiral
+    var histogramBins: [Double] = [Double](repeating: 0.1, count: 32)
+    var autoShutterProgress: Double = 0.0 // 0.0 ~ 1.0（构图完美自动快门 0.6s 充能环）
+    var yoloCandidates: [DetectedObject] = []
 
     /// 线程安全的屏幕可见传感器裁剪框（由 CameraPreviewView 实时校准，供后台 visionQueue 读取）
     private let viewportLock = NSLock()
@@ -52,6 +53,50 @@ final class TrackingOverlayStore: ObservableObject {
         viewportLock.unlock()
     }
 
+    /// 原子更新单帧所有取景叠加状态（仅触发 1 次 SwiftUI 刷新）
+    func applyFrameUpdate(
+        result: CompositionFeedback,
+        yoloCandidates: [DetectedObject],
+        autoShutterProgress: Double? = nil
+    ) {
+        objectWillChange.send()
+        self.subjectRect = result.subjectRect
+        self.subjectAnchor = result.subjectAnchor
+        self.targetAnchor = result.targetAnchor
+        self.framingBox = result.framingBox
+        self.horizon = result.horizon
+        self.isOptimal = result.isOptimal
+        self.isTargetLocked = result.isTargetLocked
+        self.lockedTargetLabel = result.lockedTargetLabel
+        self.subjectLabel = result.subjectLabel
+        self.spiralOrientation = result.spiralOrientation
+        self.gazeDirection = result.gazeDirection
+        self.clutterEdges = result.lighting.clutterEdges
+        self.portraitPose = result.portraitPose
+        self.activeOverlayGeometry = result.activeMaster.overlayGeometry
+        self.appliedRule = result.appliedRule
+        self.histogramBins = result.lighting.histogramBins
+        self.yoloCandidates = yoloCandidates
+        if let progress = autoShutterProgress {
+            self.autoShutterProgress = progress
+        }
+    }
+
+    func updateLockState(isLocked: Bool, label: String?) {
+        objectWillChange.send()
+        self.isTargetLocked = isLocked
+        self.lockedTargetLabel = label
+        if let label {
+            self.subjectLabel = label
+        }
+    }
+
+    func updateAutoShutterProgress(_ progress: Double) {
+        guard abs(self.autoShutterProgress - progress) > 0.005 else { return }
+        objectWillChange.send()
+        self.autoShutterProgress = progress
+    }
+
     /// 计算当前画幅（4:3 / 3:2 / 16:9 / 1:1 / 65:24 / 2.39:1）在屏幕中的归一化有效构图框 [0, 1]×[0, 1]
     static func activeFrameRect(for aspectRatioMode: AspectRatioMode, screenSize: CGSize) -> CGRect {
         guard let ratio = aspectRatioMode.targetRatio,
@@ -71,6 +116,7 @@ final class TrackingOverlayStore: ObservableObject {
     }
 
     func reset() {
+        objectWillChange.send()
         subjectRect = nil
         subjectAnchor = nil
         targetAnchor = nil
