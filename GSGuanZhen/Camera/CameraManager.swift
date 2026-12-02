@@ -38,7 +38,13 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var shutterSound: ShutterSoundProfile = .leicaM
 
     @Published var flashMode: AVCaptureDevice.FlashMode = .auto
-    @Published var aspectRatioMode: AspectRatioMode = .full
+    @Published var aspectRatioMode: AspectRatioMode = .full {
+        didSet {
+            stateLock.lock()
+            lockedAspectRatioMode = aspectRatioMode
+            stateLock.unlock()
+        }
+    }
     @Published var cameraPosition: AVCaptureDevice.Position = .back
     @Published var isGridVisible: Bool = true
     @Published var isAIEnabled: Bool = true {
@@ -61,7 +67,13 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var saveToastMessage: String?
 
     // MARK: - 变焦与焦段状态
-    @Published var displayZoomFactor: CGFloat = 1.0
+    @Published var displayZoomFactor: CGFloat = 1.0 {
+        didSet {
+            stateLock.lock()
+            lockedDisplayZoomFactor = displayZoomFactor
+            stateLock.unlock()
+        }
+    }
     @Published var minDisplayZoomFactor: CGFloat = 1.0
     @Published var maxDisplayZoomFactor: CGFloat = 10.0
     @Published var availableZoomPresets: [CGFloat] = [1.0, 2.0]
@@ -150,6 +162,8 @@ final class CameraManager: NSObject, ObservableObject {
     private let stateLock = NSLock()
     private var lockedPreferredRule: CompositionRule = .auto
     private var lockedMasterSelection: MasterSelectionMode = .auto
+    private var lockedAspectRatioMode: AspectRatioMode = .full
+    private var lockedDisplayZoomFactor: CGFloat = 1.0
     private var lockedAIEnabled: Bool = true
     private var lockedFocusPeaking: Bool = false
     private var lockedZebra: Bool = false
@@ -567,12 +581,17 @@ final class CameraManager: NSObject, ObservableObject {
         }
 
         if isAIEnabled {
+            let visibleRect = overlayStore.visibleSensorRect
             visionQueue.async { [weak self] in
                 guard let self else { return }
-                let lockedName = self.visionAnalyzer.lockObject(atNormalizedPoint: normalizedPortraitPoint)
+                let lockedName = self.visionAnalyzer.lockObject(
+                    atScreenPoint: normalizedPortraitPoint,
+                    visibleSensorRect: visibleRect
+                )
                 DispatchQueue.main.async {
                     self.overlayStore.isTargetLocked = (lockedName != nil)
                     self.overlayStore.lockedTargetLabel = lockedName
+                    self.overlayStore.subjectLabel = lockedName
                 }
             }
         }
@@ -880,6 +899,8 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         let wantZebra = lockedZebra
         let rule = lockedPreferredRule
         let masterMode = lockedMasterSelection
+        let ratioMode = lockedAspectRatioMode
+        let currentZoom = lockedDisplayZoomFactor
         stateLock.unlock()
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
@@ -911,14 +932,25 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         isAnalyzingFrame = true
         lastFrameProcessTime = now
 
-        let visionResult = visionAnalyzer.analyze(pixelBuffer: pixelBuffer, orientation: orientation)
-        let horizonStatus = motionManager.latestStatus
+        let visibleSensorRect = overlayStore.visibleSensorRect
+        let previewSize = overlayStore.previewBoundsSize
+        let activeFrameRect = TrackingOverlayStore.activeFrameRect(for: ratioMode, screenSize: previewSize)
+        let motionSnapshot = motionManager.latestSnapshot
+
+        let visionResult = visionAnalyzer.analyze(
+            pixelBuffer: pixelBuffer,
+            orientation: orientation,
+            visibleSensorRect: visibleSensorRect,
+            motion: motionSnapshot,
+            zoomFactor: currentZoom
+        )
 
         let result = compositionEngine.evaluate(
             vision: visionResult,
-            horizon: horizonStatus,
+            horizon: motionSnapshot.horizon,
             preferredRule: rule,
-            masterSelection: masterMode
+            masterSelection: masterMode,
+            activeFrameRect: activeFrameRect
         )
 
         isAnalyzingFrame = false
@@ -940,6 +972,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             store.isOptimal = result.isOptimal
             store.isTargetLocked = result.isTargetLocked
             store.lockedTargetLabel = result.lockedTargetLabel
+            store.subjectLabel = result.subjectLabel
             store.spiralOrientation = result.spiralOrientation
             store.gazeDirection = result.gazeDirection
             store.clutterEdges = result.lighting.clutterEdges

@@ -145,13 +145,14 @@ enum ClutterEdge: String, Equatable, Hashable {
     case bottom = "底部"
 }
 
-/// CoreML YOLO11m 检测到的单个物体
+/// CoreML YOLO11m 检测到的单个物体（已精确反算至屏幕可见归一化坐标系 [0, 1]×[0, 1]）
 struct DetectedObject: Equatable, Identifiable {
     let id: String
     let label: String
     let zhLabel: String
     let confidence: Float
-    let boundingBox: CGRect // 左上角原点 [0, 1] 归一化坐标
+    let boundingBox: CGRect // 左上角原点 [0, 1] 屏幕可见归一化坐标
+    var isBackgroundFurniture: Bool = false
 
     var center: CGPoint {
         CGPoint(x: boundingBox.midX, y: boundingBox.midY)
@@ -160,6 +161,45 @@ struct DetectedObject: Equatable, Identifiable {
     var area: CGFloat {
         boundingBox.width * boundingBox.height
     }
+}
+
+/// 精准人脸与眼部关键点检测结果（屏幕可见归一化坐标）
+struct DetectedFace: Equatable {
+    let boundingBox: CGRect
+    /// 真实眼部中心点（优先来自 VNDetectFaceLandmarksRequest 左右眼均值，缺失时回退人脸 42% 高度）
+    let eyeAnchor: CGPoint
+    let hasPreciseEyeLandmark: Bool
+    let yaw: Double?
+}
+
+/// iOS 17+ 任意前景主体像素抠图实例（突破 COCO 80 类限制，支持花卉/建筑/饰品/美食/雕塑等万物）
+struct ForegroundSubject: Equatable {
+    let boundingBox: CGRect // 屏幕可见归一化坐标
+    let maskCentroid: CGPoint // 真实前景像素质心（比矩形框中心更贴合视觉重心）
+    let coverageRatio: CGFloat
+    let label: String
+}
+
+/// ByteTrack 持久化追踪后的主主体快照（全链路 60fps 屏幕可见归一化坐标）
+struct TrackedSubjectState: Equatable {
+    let trackID: Int
+    let boundingBox: CGRect
+    let anchor: CGPoint
+    let label: String
+    let rawClass: String
+    let kind: TrackedSubjectKind
+    let confidence: Float
+    let isUserLocked: Bool
+    let isConfirmed: Bool
+}
+
+enum TrackedSubjectKind: Equatable {
+    case face
+    case human
+    case animal
+    case yoloObject
+    case foregroundSubject
+    case manualBox
 }
 
 /// CoreML DeepLabV3 像素级场景分割结果
@@ -241,9 +281,12 @@ struct HorizonStatus: Equatable {
     )
 }
 
-/// 单帧多层视觉分析结果（融合 YOLO11m + DeepLabV3 + 60fps 光流追踪 + Vision 骨骼姿态）
+/// 单帧多层视觉分析结果（全链路已对齐至屏幕可见归一化坐标系 [0, 1]×[0, 1]）
 struct VisionFrameResult {
+    let timestamp: CFTimeInterval
+    let isDetectorTick: Bool
     let faceRects: [CGRect]
+    let detectedFaces: [DetectedFace]
     let primaryFaceYaw: Double?
     let humanRects: [CGRect]
     let animalRects: [CGRect]
@@ -251,6 +294,9 @@ struct VisionFrameResult {
     let objectRects: [CGRect]
     let frameRects: [CGRect]
     let yoloObjects: [DetectedObject]
+    let foregroundSubjects: [ForegroundSubject]
+    /// 经 ByteTrack + 60Hz 光流/陀螺仪/One-Euro 滤波后的主追踪目标
+    let primaryTrackedSubject: TrackedSubjectState?
     let trackedLockedBox: CGRect?
     let lockedObjectLabel: String?
     let segmentation: SemanticSegmentationSummary
@@ -323,6 +369,8 @@ struct CompositionFeedback: Equatable {
     let portraitPose: PortraitPoseGuidance
     let isTargetLocked: Bool
     let lockedTargetLabel: String?
+    /// 当前识别并追踪到的主体名称（如「人像 · 眼部」「猫咪」「咖啡杯」「前景主体」）
+    let subjectLabel: String?
     let primaryHint: String
     let secondaryHint: String?
 
@@ -347,6 +395,7 @@ struct CompositionFeedback: Equatable {
         portraitPose: .inactive,
         isTargetLocked: false,
         lockedTargetLabel: nil,
+        subjectLabel: nil,
         primaryHint: LocalizationManager.shared.t("世界大师观帧引擎已就绪，对准主体", en: "AI Composition Director Ready", ja: "AI構図ディレクター待機中"),
         secondaryHint: nil
     )

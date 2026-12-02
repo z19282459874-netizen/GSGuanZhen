@@ -111,7 +111,9 @@ final class SemanticClassifier {
         rawObservations: [(identifier: String, confidence: Float)],
         hasPerson: Bool,
         hasDetectedAnimal: Bool,
-        lighting: LightingDiagnosis
+        lighting: LightingDiagnosis,
+        yoloObjects: [DetectedObject] = [],
+        segmentation: SemanticSegmentationSummary = .empty
     ) -> [SemanticTag] {
         var frameHits: [String: SemanticTag] = [:]
 
@@ -141,6 +143,43 @@ final class SemanticClassifier {
                 group: .light,
                 confidence: 0.72
             )
+        }
+
+        // 融合 YOLO11m 高置信度物体至摄影语义（弥补 VNClassifyImageRequest 低频与漏检）
+        for obj in yoloObjects where obj.confidence >= 0.48 && !obj.isBackgroundFurniture {
+            let lbl = obj.label
+            if lbl == "cat" {
+                frameHits.removeValue(forKey: "pet_detected")
+                frameHits["cat"] = SemanticTag(id: "cat", title: "猫咪", symbolName: "pawprint.fill", group: .animal, confidence: obj.confidence)
+            } else if lbl == "dog" {
+                frameHits.removeValue(forKey: "pet_detected")
+                frameHits["dog"] = SemanticTag(id: "dog", title: "狗狗", symbolName: "pawprint.fill", group: .animal, confidence: obj.confidence)
+            } else if lbl == "bird" {
+                frameHits.removeValue(forKey: "pet_detected")
+                frameHits["bird"] = SemanticTag(id: "bird", title: "飞鸟", symbolName: "bird.fill", group: .animal, confidence: obj.confidence)
+            } else if ["cup", "wine glass", "bottle"].contains(lbl) {
+                frameHits["drink"] = SemanticTag(id: "drink", title: "咖啡饮品", symbolName: "cup.and.saucer.fill", group: .food, confidence: obj.confidence * 0.9)
+            } else if ["cake", "donut"].contains(lbl) {
+                frameHits["dessert"] = SemanticTag(id: "dessert", title: "烘焙甜品", symbolName: "birthday.cake.fill", group: .food, confidence: obj.confidence * 0.92)
+            } else if ["pizza", "sandwich", "bowl", "apple", "orange", "banana", "hot dog"].contains(lbl) {
+                frameHits["food"] = SemanticTag(id: "food", title: "美食料理", symbolName: "fork.knife", group: .food, confidence: obj.confidence * 0.9)
+            } else if ["potted plant", "vase"].contains(lbl) {
+                frameHits["plant"] = SemanticTag(id: "plant", title: "绿植草木", symbolName: "leaf.fill", group: .earth, confidence: obj.confidence * 0.85)
+            } else if ["train", "airplane"].contains(lbl) {
+                frameHits["transit"] = SemanticTag(id: "transit", title: "轨交飞影", symbolName: "tram.fill", group: .object, confidence: obj.confidence * 0.9)
+            } else if ["car", "motorcycle", "bicycle", "boat", "bus"].contains(lbl) {
+                frameHits["vehicle"] = SemanticTag(id: "vehicle", title: "车船光影", symbolName: "car.fill", group: .object, confidence: obj.confidence * 0.88)
+            } else if ["book", "laptop", "clock", "cell phone"].contains(lbl) {
+                frameHits["aestheticObject"] = SemanticTag(id: "aestheticObject", title: "质感静物", symbolName: "sparkles.rectangle.stack", group: .object, confidence: obj.confidence * 0.82)
+            }
+        }
+
+        // 融合 DeepLabV3 像素级场景分割结果（晴空 / 植被比例）
+        if segmentation.skyRatio >= 0.34 && frameHits["sky"] == nil {
+            frameHits["sky"] = SemanticTag(id: "sky", title: "晴空", symbolName: "sun.max.fill", group: .sky, confidence: Float(min(0.85, segmentation.skyRatio + 0.25)))
+        }
+        if segmentation.vegetationRatio >= 0.22 && frameHits["plant"] == nil {
+            frameHits["plant"] = SemanticTag(id: "plant", title: "绿植草木", symbolName: "leaf.fill", group: .earth, confidence: Float(min(0.82, segmentation.vegetationRatio + 0.3)))
         }
 
         for obs in rawObservations {

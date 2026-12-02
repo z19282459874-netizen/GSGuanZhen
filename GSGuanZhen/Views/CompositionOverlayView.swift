@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// GS 观帧 / GS Frame v4.0 零卡顿像素级精准引导层
-/// 独立订阅 TrackingOverlayStore（30-60fps 硬件光流平滑重绘，不触发主界面重建）
+/// GS 观帧 / GS Frame v4.1 零抖动像素级精准引导层
+/// 独立订阅 TrackingOverlayStore（全链路统一屏幕可见归一化坐标 + 零弹簧打架 + 极简识别微标 + 磁吸对齐反馈）
 struct CompositionOverlayView: View {
     @ObservedObject var store: TrackingOverlayStore
     let aspectRatioMode: AspectRatioMode
@@ -12,40 +12,29 @@ struct CompositionOverlayView: View {
     private let optimalColor = GSTheme.lakeMist
     private let guideAccent = GSTheme.lakePrimary
     private let clutterWarningColor = GSTheme.alertCoral
-    private let smoothSpring = Animation.interactiveSpring(response: 0.22, dampingFraction: 0.92)
 
-    private func mappedRect(_ normalized: CGRect, fallbackSize: CGSize) -> CGRect {
-        if let converter = store.normalizedRectToLayerRect {
-            let converted = converter(normalized)
-            if converted.width > 1 && converted.height > 1 {
-                return converted
-            }
-        }
-        return CGRect(
-            x: normalized.minX * fallbackSize.width,
-            y: normalized.minY * fallbackSize.height,
-            width: normalized.width * fallbackSize.width,
-            height: normalized.height * fallbackSize.height
+    private func screenRect(_ normalized: CGRect, in size: CGSize) -> CGRect {
+        CGRect(
+            x: normalized.minX * size.width,
+            y: normalized.minY * size.height,
+            width: normalized.width * size.width,
+            height: normalized.height * size.height
         )
     }
 
-    private func mappedPoint(_ normalized: CGPoint, fallbackSize: CGSize) -> CGPoint {
-        if let converter = store.normalizedPointToLayerPoint {
-            let pt = converter(normalized)
-            if pt != .zero {
-                return pt
-            }
-        }
-        return CGPoint(x: normalized.x * fallbackSize.width, y: normalized.y * fallbackSize.height)
+    private func screenPoint(_ normalized: CGPoint, in size: CGSize) -> CGPoint {
+        CGPoint(x: normalized.x * size.width, y: normalized.y * size.height)
     }
 
     var body: some View {
         GeometryReader { geo in
             let size = geo.size
             let activeColor = store.isOptimal ? optimalColor : guideAccent
+            let activeNormFrame = TrackingOverlayStore.activeFrameRect(for: aspectRatioMode, screenSize: size)
+            let activePixelFrame = screenRect(activeNormFrame, in: size)
 
             ZStack {
-                // 1. 世界大师专属几何骨架 + 7 大当代构图矢量辅助线
+                // 1. 世界大师专属几何骨架 + 7 大当代构图矢量辅助线（严格贴合当前画幅有效裁切区）
                 if isGridVisible {
                     ModernCompositionGridView(
                         geometry: store.activeOverlayGeometry,
@@ -55,10 +44,12 @@ struct CompositionOverlayView: View {
                         isOptimal: store.isOptimal,
                         accentColor: activeColor
                     )
+                    .frame(width: activePixelFrame.width, height: activePixelFrame.height)
+                    .position(x: activePixelFrame.midX, y: activePixelFrame.midY)
                     .allowsHitTesting(false)
                 }
 
-                // 2. AI 实时引导可视化（全部坐标均经 previewLayer 像素级校准）
+                // 2. AI 实时引导可视化（1:1 屏幕可见空间直接绘制，彻底移除与 60fps 打架的弹簧动画）
                 if isAIEnabled {
                     if !store.clutterEdges.isEmpty {
                         ClutterEdgeWarningView(
@@ -70,7 +61,7 @@ struct CompositionOverlayView: View {
 
                     // 框式构图：高亮 Vision 真实检测到的门窗/建筑外框
                     if store.appliedRule == .frameInFrame, let box = store.framingBox {
-                        let boxRect = mappedRect(box, fallbackSize: size)
+                        let boxRect = screenRect(box, in: size)
                         RoundedRectangle(cornerRadius: 6)
                             .stroke(
                                 activeColor.opacity(0.72),
@@ -78,7 +69,6 @@ struct CompositionOverlayView: View {
                             )
                             .frame(width: max(60, boxRect.width), height: max(60, boxRect.height))
                             .position(x: boxRect.midX, y: boxRect.midY)
-                            .animation(smoothSpring, value: boxRect)
                     }
 
                     // 水平仪（常规水平线 / 俯拍双十字）
@@ -89,42 +79,75 @@ struct CompositionOverlayView: View {
                     )
                     .allowsHitTesting(false)
 
-                    // 主体追踪极细光学四角框（支持轻点锁定标识）
+                    // 主体追踪极细光学四角框 + 极简半透明识别微标 / 湖蓝实心锁标
                     if let rect = store.subjectRect {
-                        let frameRect = mappedRect(rect, fallbackSize: size)
+                        let frameRect = screenRect(rect, in: size)
+                        let displayTag = store.isTargetLocked ? store.lockedTargetLabel : store.subjectLabel
                         ZStack(alignment: .topLeading) {
                             SubjectCornerBox(color: activeColor, isOptimal: store.isOptimal)
-                            if store.isTargetLocked, let label = store.lockedTargetLabel {
-                                HStack(spacing: 3.5) {
-                                    Image(systemName: "lock.fill")
-                                        .font(.system(size: 8, weight: .bold))
-                                    Text(label)
-                                        .font(.system(size: 9.5, weight: .bold))
+
+                            if let tagText = displayTag, !tagText.isEmpty {
+                                if store.isTargetLocked {
+                                    HStack(spacing: 3.5) {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 8, weight: .bold))
+                                        Text(tagText)
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundColor(GSTheme.deepInk)
+                                    .padding(.horizontal, 7.5)
+                                    .padding(.vertical, 2.5)
+                                    .background(GSTheme.lakeGradient)
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.45), lineWidth: 0.6))
+                                    .clipShape(Capsule())
+                                    .shadow(color: GSTheme.lakePrimary.opacity(0.45), radius: 5)
+                                    .offset(y: -21)
+                                } else {
+                                    HStack(spacing: 4) {
+                                        Circle()
+                                            .fill(activeColor)
+                                            .frame(width: 4.5, height: 4.5)
+                                            .shadow(color: activeColor.opacity(0.8), radius: 2.5)
+                                        Text(tagText)
+                                            .font(.system(size: 9.5, weight: .semibold))
+                                            .foregroundColor(.white.opacity(0.92))
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .gsLiquidGlassCapsule(tintOpacity: 0.44, highlighted: store.isOptimal, shadowRadius: 5)
+                                    .offset(y: -21)
                                 }
-                                .foregroundColor(GSTheme.deepInk)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2.5)
-                                .background(GSTheme.lakeGradient)
-                                .overlay(Capsule().stroke(Color.white.opacity(0.45), lineWidth: 0.6))
-                                .clipShape(Capsule())
-                                .shadow(color: GSTheme.lakePrimary.opacity(0.45), radius: 5)
-                                .offset(y: -20)
                             }
                         }
                         .frame(width: max(38, frameRect.width), height: max(38, frameRect.height))
                         .position(x: frameRect.midX, y: frameRect.midY)
-                        .animation(smoothSpring, value: frameRect)
+                        .animation(.easeOut(duration: 0.18), value: store.isTargetLocked)
+                        .animation(.easeOut(duration: 0.22), value: store.isOptimal)
                     }
 
-                    // 目标锚点 + 丝滑动态指引箭头 + 自动快门 0.6s 环形充能进度
+                    // 目标锚点 + 磁吸对齐反馈 + 动态指引箭头 + 自动快门 0.6s 环形充能进度
                     if let subjectPt = store.subjectAnchor,
                        let targetPt = store.targetAnchor {
-                        let start = mappedPoint(subjectPt, fallbackSize: size)
-                        let end = CGPoint(x: targetPt.x * size.width, y: targetPt.y * size.height)
-                        let pixelDistance = hypot(end.x - start.x, end.y - start.y)
+                        let rawStart = screenPoint(subjectPt, in: size)
+                        let end = screenPoint(targetPt, in: size)
+                        let pixelDistance = hypot(end.x - rawStart.x, end.y - rawStart.y)
+
+                        // 进入 22pt 捕获半径时产生细腻的视觉磁吸吸附感
+                        let isNearSnap = pixelDistance < 22
+                        let snapWeight: CGFloat = isNearSnap ? max(0, (1.0 - pixelDistance / 22.0) * 0.45) : 0
+                        let start = CGPoint(
+                            x: rawStart.x + (end.x - rawStart.x) * snapWeight,
+                            y: rawStart.y + (end.y - rawStart.y) * snapWeight
+                        )
+                        let visuallyAligned = store.isOptimal || pixelDistance < 16
 
                         ZStack {
-                            TargetAnchorRing(color: activeColor, isOptimal: store.isOptimal)
+                            TargetAnchorRing(color: activeColor, isOptimal: visuallyAligned)
+                                .scaleEffect(visuallyAligned ? 0.92 : 1.0)
+                                .animation(.spring(response: 0.24, dampingFraction: 0.78), value: visuallyAligned)
+
                             if store.autoShutterProgress > 0.02 {
                                 Circle()
                                     .trim(from: 0, to: CGFloat(store.autoShutterProgress))
@@ -134,28 +157,25 @@ struct CompositionOverlayView: View {
                             }
                         }
                         .position(end)
-                        .animation(smoothSpring, value: end)
 
                         Circle()
-                            .fill(activeColor)
-                            .frame(width: 6.5, height: 6.5)
+                            .fill(visuallyAligned ? optimalColor : activeColor)
+                            .frame(width: visuallyAligned ? 8 : 6.5, height: visuallyAligned ? 8 : 6.5)
                             .overlay(
                                 Circle()
-                                    .stroke(Color.white.opacity(0.88), lineWidth: 1)
+                                    .stroke(Color.white.opacity(0.92), lineWidth: 1.1)
                             )
-                            .shadow(color: activeColor.opacity(0.65), radius: 5)
+                            .shadow(color: (visuallyAligned ? optimalColor : activeColor).opacity(0.75), radius: visuallyAligned ? 7 : 4.5)
                             .position(start)
-                            .animation(smoothSpring, value: start)
+                            .animation(.easeOut(duration: 0.16), value: visuallyAligned)
 
-                        if !store.isOptimal && pixelDistance > 28 {
+                        if !visuallyAligned && pixelDistance > 26 {
                             AlignmentArrowShape(start: start, end: end)
                                 .stroke(
-                                    activeColor.opacity(0.88),
-                                    style: StrokeStyle(lineWidth: 1.75, lineCap: .round, lineJoin: .round)
+                                    activeColor.opacity(0.86),
+                                    style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round)
                                 )
                                 .shadow(color: activeColor.opacity(0.35), radius: 4, x: 0, y: 0)
-                                .animation(smoothSpring, value: start)
-                                .animation(smoothSpring, value: end)
                         }
                     }
                 }

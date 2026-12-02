@@ -33,12 +33,14 @@ final class CoreMLSegmenter {
 
     func segment(
         pixelBuffer: CVPixelBuffer,
-        orientation: CGImagePropertyOrientation
+        orientation: CGImagePropertyOrientation,
+        visibleVisionROI: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     ) -> SemanticSegmentationSummary {
         guard let visionModel else { return .empty }
 
         let request = VNCoreMLRequest(model: visionModel)
         request.imageCropAndScaleOption = .scaleFill
+        request.regionOfInterest = visibleVisionROI
 
         let handler = VNImageRequestHandler(
             cvPixelBuffer: pixelBuffer,

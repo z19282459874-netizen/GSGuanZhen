@@ -1,13 +1,20 @@
 import CoreGraphics
 import Foundation
 
-/// GS 观帧 3.0 世界大师 AI 构图导演引擎
-/// 支持 24 位世界摄影大师流派自适应匹配、7 大当代构图与专属大师几何骨架、视线留白、画中画框式检测、光影与杂物穿帮扣分提醒
+/// GS 观帧 v4.1 世界大师 AI 构图导演引擎
+/// 重大升级：
+/// 1. 全链路统一「屏幕可见归一化坐标系 + 6 大画幅裁切框（activeFrameRect）」：主体点、目标圆环、辅助线 1:1 像素对齐
+/// 2. 直接承接 ByteTrack + 60Hz One-Euro/陀螺仪精准主目标，杜绝双重滤波滞后与多主体横跳
+/// 3. 全部防抖门控升级为真物理时间戳（CFTimeInterval），30fps/45fps/60fps 行为完全一致
+/// 4. 真正接入 DeepLabV3 地平线与天空比例，优化风光大师构图指引
 final class CompositionEngine {
     private let semanticClassifier = SemanticClassifier()
 
-    private var smoothedSubjectRect: CGRect?
-    private var smoothedSubjectAnchor: CGPoint?
+    private var lastSubjectRect: CGRect?
+    private var lastSubjectAnchor: CGPoint?
+    private var lastSubjectLabel: String?
+    private var lastSubjectScene: SceneCategory = .stillLife
+
     private var smoothedTargetAnchor: CGPoint?
     private var lockedRawTargetAnchor: CGPoint?
     private var lockedSpiralOrientation: SpiralOrientation?
@@ -16,18 +23,15 @@ final class CompositionEngine {
     private var smoothedScore: Double = 60
     private var wasOptimal: Bool = false
 
-    // 丢帧保持 + 离群瞬移拦截（杜绝指示点乱跳和闪烁）
-    private var missedSubjectFrames: Int = 0
-    private let maxHoldMissedFrames: Int = 6
-    private var pendingOutlierAnchor: CGPoint?
-    private var pendingOutlierHits: Int = 0
+    // 真时间戳丢帧滑行保持（0.55 秒，不受 30/45/60fps 帧率变化影响）
+    private var missedSubjectStartTime: CFTimeInterval? = nil
+    private let maxHoldMissedDuration: CFTimeInterval = 0.55
 
-    // 自动大师匹配防抖，防止画面轻微晃动导致大师流派频繁跳变
+    // 真时间戳自动大师防抖（连续保持 0.85 秒才切换，彻底杜绝闪烁）
     private var stableAutoMaster: MasterStyle = MasterPhotographyLibrary.defaultMaster
-    private var pendingAutoMasterID: String?
-    private var pendingAutoMasterHits: Int = 0
-
-    private let scoreAlpha: Double = 0.18
+    private var pendingAutoMasterID: String? = nil
+    private var pendingAutoMasterStartTime: CFTimeInterval = 0
+    private var lastTargetUpdateTime: CFTimeInterval = 0
 
     private let thirdPoints: [CGPoint] = [
         CGPoint(x: 1.0 / 3.0, y: 1.0 / 3.0),
@@ -42,8 +46,9 @@ final class CompositionEngine {
     ]
 
     func reset() {
-        smoothedSubjectRect = nil
-        smoothedSubjectAnchor = nil
+        lastSubjectRect = nil
+        lastSubjectAnchor = nil
+        lastSubjectLabel = nil
         smoothedTargetAnchor = nil
         lockedRawTargetAnchor = nil
         lockedSpiralOrientation = nil
@@ -51,11 +56,10 @@ final class CompositionEngine {
         smoothedFrameBox = nil
         smoothedScore = 60
         wasOptimal = false
-        missedSubjectFrames = 0
-        pendingOutlierAnchor = nil
-        pendingOutlierHits = 0
+        missedSubjectStartTime = nil
         pendingAutoMasterID = nil
-        pendingAutoMasterHits = 0
+        pendingAutoMasterStartTime = 0
+        lastTargetUpdateTime = 0
         semanticClassifier.reset()
     }
 
@@ -63,21 +67,30 @@ final class CompositionEngine {
         vision: VisionFrameResult,
         horizon: HorizonStatus,
         preferredRule: CompositionRule,
-        masterSelection: MasterSelectionMode = .auto
+        masterSelection: MasterSelectionMode = .auto,
+        activeFrameRect: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     ) -> CompositionFeedback {
-        let hasPerson = !vision.faceRects.isEmpty || !vision.humanRects.isEmpty
-        let hasAnimal = !vision.animalRects.isEmpty
+        let now = vision.timestamp
+        let safeFrame = Self.sanitizedActiveFrame(activeFrameRect)
 
-        // 1. 精细万物语义识别（150+ 摄影词库）
+        let hasPerson = !vision.faceRects.isEmpty || !vision.humanRects.isEmpty
+            || vision.primaryTrackedSubject?.kind == .face
+            || vision.primaryTrackedSubject?.kind == .human
+        let hasAnimal = !vision.animalRects.isEmpty
+            || vision.primaryTrackedSubject?.kind == .animal
+
+        // 1. 精细万物语义识别（融合 VNClassifyImage + YOLO11m + DeepLabV3）
         let detectedElements = semanticClassifier.update(
             rawObservations: vision.classifications,
             hasPerson: hasPerson,
             hasDetectedAnimal: hasAnimal,
-            lighting: vision.lighting
+            lighting: vision.lighting,
+            yoloObjects: vision.yoloObjects,
+            segmentation: vision.segmentation
         )
 
-        // 2. 场景分类 + 主体定位
-        let (scene, rawRect, rawAnchor) = detectSceneAndSubject(
+        // 2. 场景分类 + ByteTrack 主体定位（已在屏幕可见坐标系 [0,1]×[0,1] 且已完成 60Hz One-Euro 平滑）
+        let (scene, rawRect, rawAnchor, rawLabel) = detectSceneAndSubject(
             vision: vision,
             horizon: horizon,
             elements: detectedElements
@@ -101,13 +114,13 @@ final class CompositionEngine {
         let matchedFrameBox = findOuterFrameBox(frameRects: vision.frameRects, subjectRect: rawRect)
         let smoothedBox: CGRect?
         if let matchedFrameBox {
-            smoothedBox = smoothBox(current: matchedFrameBox)
+            smoothedBox = smoothBox(current: matchedFrameBox, now: now)
         } else {
             smoothedFrameBox = nil
             smoothedBox = nil
         }
 
-        // 5. 世界摄影大师匹配（AI 自动导演匹配 或 锁定用户手选大师）
+        // 5. 世界摄影大师匹配（真时间戳 0.85s 滞回防抖）
         let activeMaster: MasterStyle
         let isAutoMaster: Bool
         switch masterSelection {
@@ -123,7 +136,7 @@ final class CompositionEngine {
                 lighting: vision.lighting,
                 isTopDown: horizon.isTopDown
             )
-            activeMaster = stabilizeAutoMaster(candidate: candidate)
+            activeMaster = stabilizeAutoMaster(candidate: candidate, now: now)
             isAutoMaster = true
         }
 
@@ -151,27 +164,53 @@ final class CompositionEngine {
             effectiveHorizon = horizon
         }
 
-        // 7. 丢帧保持 + 纯风光/建筑无局部主体时的评估路径
-        let effectiveRawRect: CGRect
-        let effectiveRawAnchor: CGPoint
-        if let rawRect, let rawAnchor {
-            missedSubjectFrames = 0
-            effectiveRawRect = rawRect
-            effectiveRawAnchor = rawAnchor
-        } else if let heldRect = smoothedSubjectRect,
-                  let heldAnchor = smoothedSubjectAnchor,
-                  missedSubjectFrames < maxHoldMissedFrames {
-            // 偶发丢检时保持上一帧平滑主体，杜绝指示点闪烁消失
-            missedSubjectFrames += 1
-            effectiveRawRect = heldRect
-            effectiveRawAnchor = heldAnchor
+        // 7. 真时间窗口丢帧保持 + 纯风光/建筑无局部主体时的评估路径
+        let subjectRect: CGRect
+        let subjectAnchor: CGPoint
+        let subjectLabel: String?
+        let effectiveScene: SceneCategory
+
+        if let r = rawRect, let a = rawAnchor {
+            missedSubjectStartTime = nil
+            lastSubjectRect = r
+            lastSubjectAnchor = a
+            lastSubjectLabel = rawLabel
+            lastSubjectScene = scene
+            subjectRect = r
+            subjectAnchor = a
+            subjectLabel = rawLabel
+            effectiveScene = scene
+        } else if let heldRect = lastSubjectRect,
+                  let heldAnchor = lastSubjectAnchor {
+            if missedSubjectStartTime == nil {
+                missedSubjectStartTime = now
+            }
+            if (now - (missedSubjectStartTime ?? now)) < maxHoldMissedDuration {
+                subjectRect = heldRect
+                subjectAnchor = heldAnchor
+                subjectLabel = lastSubjectLabel
+                effectiveScene = lastSubjectScene
+            } else {
+                lastSubjectRect = nil
+                lastSubjectAnchor = nil
+                lastSubjectLabel = nil
+                smoothedTargetAnchor = nil
+                lockedRawTargetAnchor = nil
+                missedSubjectStartTime = nil
+                return evaluateAmbientScene(
+                    scene: scene == .scanning ? .landscape : scene,
+                    appliedRule: appliedRule,
+                    activeMaster: activeMaster,
+                    isMasterAutoMatched: isAutoMaster,
+                    framingBox: smoothedBox,
+                    horizon: effectiveHorizon,
+                    lighting: vision.lighting,
+                    segmentation: vision.segmentation,
+                    detectedElements: detectedElements,
+                    now: now
+                )
+            }
         } else {
-            smoothedSubjectRect = nil
-            smoothedSubjectAnchor = nil
-            smoothedTargetAnchor = nil
-            lockedRawTargetAnchor = nil
-            pendingOutlierAnchor = nil
-            pendingOutlierHits = 0
             return evaluateAmbientScene(
                 scene: scene == .scanning ? .landscape : scene,
                 appliedRule: appliedRule,
@@ -180,54 +219,64 @@ final class CompositionEngine {
                 framingBox: smoothedBox,
                 horizon: effectiveHorizon,
                 lighting: vision.lighting,
-                detectedElements: detectedElements
+                segmentation: vision.segmentation,
+                detectedElements: detectedElements,
+                now: now
             )
         }
 
-        // 8. 离群瞬移拦截 + 自适应阻尼平滑主体边界框与参考锚点
-        let isLockedByUser = (vision.lockedObjectLabel != nil)
-        let (subjectRect, subjectAnchor) = updateStableSubject(
-            rawRect: effectiveRawRect,
-            rawAnchor: effectiveRawAnchor,
-            isLockedByUser: isLockedByUser
+        // 8. 将屏幕空间的主体锚点投影到当前有效画幅框（如 16:9 / 1:1 / 2.39:1）内的局部坐标 [0,1]×[0,1]
+        let localSubjectAnchor = CGPoint(
+            x: max(0, min(1, (subjectAnchor.x - safeFrame.minX) / safeFrame.width)),
+            y: max(0, min(1, (subjectAnchor.y - safeFrame.minY) / safeFrame.height))
         )
 
-        // 9. 带滞回锁的黄金螺旋象限方向（防止中线附近左右横跳）
-        let rawSpiral = chooseSpiralOrientation(subjectAnchor: subjectAnchor, scene: scene, gaze: gazeDirection)
-        let spiralOrientation = stabilizeSpiral(candidate: rawSpiral, subjectAnchor: subjectAnchor)
+        // 9. 带滞回锁的黄金螺旋象限方向
+        let rawSpiral = chooseSpiralOrientation(subjectAnchor: localSubjectAnchor, scene: effectiveScene, gaze: gazeDirection)
+        let spiralOrientation = stabilizeSpiral(candidate: rawSpiral, subjectAnchor: localSubjectAnchor)
 
-        // 10. 计算当前流派/大师的目标构图锚点，并施加滞回锁定与平滑插值
-        let anchorContextKey = "\(activeMaster.id)_\(appliedRule.rawValue)"
-        let rawTargetAnchor: CGPoint
+        // 10. 计算当前有效画幅内的目标构图锚点，再映回屏幕可见归一化坐标（与 subjectAnchor 100% 同坐标系！）
+        let anchorContextKey = "\(activeMaster.id)_\(appliedRule.rawValue)_\(Int((safeFrame.height * 100).rounded()))"
+        let rawLocalTarget: CGPoint
         if let customAnchor = activeMaster.preferredAnchor, appliedRule != .negativeSpace, appliedRule != .frameInFrame {
-            rawTargetAnchor = customAnchor
+            rawLocalTarget = customAnchor
         } else {
-            rawTargetAnchor = computeTargetAnchor(
+            rawLocalTarget = computeTargetAnchor(
                 rule: appliedRule,
-                subjectAnchor: subjectAnchor,
-                scene: scene,
+                subjectAnchor: localSubjectAnchor,
+                scene: effectiveScene,
                 gaze: gazeDirection,
                 spiral: spiralOrientation,
-                frameBox: smoothedBox
+                frameBox: smoothedBox,
+                activeFrameRect: safeFrame
             )
         }
-        let targetAnchor = stabilizeAndSmoothTargetAnchor(
-            candidate: rawTargetAnchor,
-            subjectAnchor: subjectAnchor,
-            contextKey: anchorContextKey
+
+        let rawScreenTarget = CGPoint(
+            x: safeFrame.minX + rawLocalTarget.x * safeFrame.width,
+            y: safeFrame.minY + rawLocalTarget.y * safeFrame.height
         )
 
-        let dx = targetAnchor.x - subjectAnchor.x
-        let dy = targetAnchor.y - subjectAnchor.y
-        let distance = hypot(dx, dy)
-        let alignmentVector = CGVector(dx: dx, dy: dy)
+        let targetAnchor = stabilizeAndSmoothTargetAnchor(
+            candidate: rawScreenTarget,
+            subjectAnchor: subjectAnchor,
+            contextKey: anchorContextKey,
+            now: now
+        )
+
+        // 按有效画幅尺寸归一化误差向量，确保宽银幕与全屏的「对齐半径」视觉手感完全一致
+        let normDX = (targetAnchor.x - subjectAnchor.x) / safeFrame.width
+        let normDY = (targetAnchor.y - subjectAnchor.y) / safeFrame.height
+        let distance = hypot(normDX, normDY)
+        let alignmentVector = CGVector(dx: targetAnchor.x - subjectAnchor.x, dy: targetAnchor.y - subjectAnchor.y)
 
         // 11. 景别、留白与光影/杂物综合评分（100 分制）
-        let area = subjectRect.width * subjectRect.height
-        let zoomSuggestion = evaluateZoom(rect: subjectRect, area: area, scene: scene, rule: appliedRule)
-        let headroomWarning = evaluateHeadroom(rect: subjectRect, scene: scene)
+        let frameArea = max(0.1, safeFrame.width * safeFrame.height)
+        let area = (subjectRect.width * subjectRect.height) / frameArea
+        let zoomSuggestion = evaluateZoom(rect: subjectRect, area: area, scene: effectiveScene, rule: appliedRule)
+        let headroomWarning = evaluateHeadroom(rect: subjectRect, scene: effectiveScene, activeFrameRect: safeFrame)
 
-        let alignmentScore = max(0.0, 46.0 * (1.0 - min(Double(distance) / 0.30, 1.0)))
+        let alignmentScore = max(0.0, 48.0 * (1.0 - min(Double(distance) / 0.30, 1.0)))
         let levelScore: Double
         if effectiveHorizon.isTopDown {
             let err = hypot(Double(effectiveHorizon.topDownOffset.x), Double(effectiveHorizon.topDownOffset.y))
@@ -236,20 +285,21 @@ final class CompositionEngine {
             levelScore = max(0.0, 22.0 * (1.0 - min(abs(effectiveHorizon.rollDegrees) / 14.0, 1.0)))
         }
 
-        var craftScore = 32.0
+        var craftScore = 30.0
         if zoomSuggestion != .none { craftScore -= 10.0 }
         if headroomWarning != nil { craftScore -= 7.0 }
         if !vision.lighting.clutterEdges.isEmpty { craftScore -= 8.0 }
         if vision.lighting.overexposedRatio > 0.14 { craftScore -= 6.0 }
 
         let rawTotal = max(0.0, min(100.0, alignmentScore + levelScore + craftScore))
-        smoothedScore = smoothedScore * (1.0 - scoreAlpha) + rawTotal * scoreAlpha
+        let scoreStepAlpha = 0.08
+        smoothedScore = smoothedScore * (1.0 - scoreStepAlpha) + rawTotal * scoreStepAlpha
         let finalScore = Int(smoothedScore.rounded())
 
-        let isAligned = distance < 0.068
+        let isAligned = distance < 0.062
         let noBlockingIssue = zoomSuggestion == .none && vision.lighting.clutterEdges.isEmpty
         let optimalCandidate = finalScore >= 84 && isAligned && effectiveHorizon.isLevel && noBlockingIssue
-        let keepOptimal = wasOptimal && finalScore >= 76 && distance < 0.09 && abs(effectiveHorizon.rollDegrees) <= 3.2
+        let keepOptimal = wasOptimal && finalScore >= 76 && distance < 0.088 && abs(effectiveHorizon.rollDegrees) <= 3.2
         let isOptimal = optimalCandidate || keepOptimal
         wasOptimal = isOptimal
 
@@ -268,11 +318,11 @@ final class CompositionEngine {
         }
 
         let (primaryHint, secondaryHint) = buildHints(
-            scene: scene,
+            scene: effectiveScene,
             appliedRule: appliedRule,
             activeMaster: activeMaster,
-            dx: dx,
-            dy: dy,
+            dx: normDX,
+            dy: normDY,
             distance: distance,
             zoomSuggestion: zoomSuggestion,
             headroomWarning: headroomWarning,
@@ -283,7 +333,7 @@ final class CompositionEngine {
         )
 
         return CompositionFeedback(
-            scene: scene,
+            scene: effectiveScene,
             appliedRule: appliedRule,
             activeMaster: activeMaster,
             isMasterAutoMatched: isAutoMaster,
@@ -303,179 +353,100 @@ final class CompositionEngine {
             portraitPose: vision.portraitPose,
             isTargetLocked: vision.lockedObjectLabel != nil,
             lockedTargetLabel: vision.lockedObjectLabel,
+            subjectLabel: subjectLabel,
             primaryHint: primaryHint,
             secondaryHint: secondaryHint
         )
     }
 
-    /// 连续 6 帧（约 0.65 秒）命中同一新大师才切换，防止画面轻微晃动时大师名称频繁抖动
-    private func stabilizeAutoMaster(candidate: MasterStyle) -> MasterStyle {
+    /// 真时间戳防抖：连续 0.85 秒稳定命中同一新大师才切换（30/45/60fps 一致）
+    private func stabilizeAutoMaster(candidate: MasterStyle, now: CFTimeInterval) -> MasterStyle {
         if candidate.id == stableAutoMaster.id {
             pendingAutoMasterID = nil
-            pendingAutoMasterHits = 0
+            pendingAutoMasterStartTime = 0
             return stableAutoMaster
         }
         if pendingAutoMasterID == candidate.id {
-            pendingAutoMasterHits += 1
-            if pendingAutoMasterHits >= 6 {
+            if (now - pendingAutoMasterStartTime) >= 0.85 {
                 stableAutoMaster = candidate
                 pendingAutoMasterID = nil
-                pendingAutoMasterHits = 0
+                pendingAutoMasterStartTime = 0
             }
         } else {
             pendingAutoMasterID = candidate.id
-            pendingAutoMasterHits = 1
+            pendingAutoMasterStartTime = now
         }
         return stableAutoMaster
     }
 
-    // MARK: - 场景与主体定位
+    // MARK: - 场景与主体定位（直接承接 ByteTrack 持久化主目标）
 
     private func detectSceneAndSubject(
         vision: VisionFrameResult,
         horizon: HorizonStatus,
         elements: [SemanticTag]
-    ) -> (SceneCategory, CGRect?, CGPoint?) {
-        // 0. 用户轻点锁定的 60fps 光流死锁目标最高优先级
-        if let lockedBox = vision.trackedLockedBox, let label = vision.lockedObjectLabel {
-            let anchor = CGPoint(x: lockedBox.midX, y: lockedBox.midY)
-            let scene: SceneCategory = (label == "人物" || label == "人像") ? .portrait : .stillLife
-            return (scene, lockedBox, anchor)
-        }
-
-        // 1. 人像优先
-        if let primaryFace = vision.faceRects.first {
-            let matchedHuman = vision.humanRects.first { $0.intersects(primaryFace) }
-            let rect = matchedHuman ?? primaryFace
-            let eyeAnchor = CGPoint(
-                x: primaryFace.midX,
-                y: primaryFace.minY + primaryFace.height * 0.42
-            )
-            return (.portrait, rect, eyeAnchor)
-        }
-
-        if let primaryHuman = vision.humanRects.first,
-           primaryHuman.width * primaryHuman.height > 0.035 {
-            let upperAnchor = CGPoint(
-                x: primaryHuman.midX,
-                y: primaryHuman.minY + primaryHuman.height * 0.24
-            )
-            return (.portrait, primaryHuman, upperAnchor)
-        }
-
-        // 1b. CoreML YOLO11m 精准物体 + 60fps 硬件光流平滑框优先于粗糙热力图
-        if let trackedAuto = vision.trackedLockedBox, !vision.yoloObjects.isEmpty {
-            let topObj = vision.yoloObjects.first!
-            let isPet = ["cat", "dog", "bird", "horse", "sheep", "cow", "bear"].contains(topObj.label)
-            let anchor = CGPoint(
-                x: trackedAuto.midX,
-                y: isPet ? (trackedAuto.minY + trackedAuto.height * 0.35) : trackedAuto.midY
-            )
-            return (isPet ? .pet : .stillLife, trackedAuto, anchor)
-        }
-
-        // 2. 精准萌宠定位（VNRecognizeAnimalsRequest）
-        if let primaryPet = vision.animalRects.first {
-            let petAnchor = CGPoint(
-                x: primaryPet.midX,
-                y: primaryPet.minY + primaryPet.height * 0.35
-            )
-            return (.pet, primaryPet, petAnchor)
-        }
-
-        // 3. 俯拍（美食/桌面美学）
-        if horizon.isTopDown {
-            if let salient = vision.salientRects.first {
-                return (.topDown, salient, CGPoint(x: salient.midX, y: salient.midY))
-            }
-            return (.topDown, nil, nil)
-        }
-
+    ) -> (SceneCategory, CGRect?, CGPoint?, String?) {
         let groups = Set(elements.map(\.group))
         let ids = Set(elements.map(\.id))
-
-        if ids.contains("night") || ids.contains("neon") || ids.contains("starry") || vision.lighting.averageLuma < 0.16 {
-            if let salient = vision.salientRects.first, salient.width * salient.height < 0.55 {
-                return (.night, salient, CGPoint(x: salient.midX, y: salient.midY))
-            }
-            return (.night, nil, nil)
-        }
-
         let hasUrban = groups.contains(.urban)
         let hasLandscape = groups.contains(.mountain) || groups.contains(.water) || groups.contains(.sky) || groups.contains(.cloudFog)
         let hasCloseup = groups.contains(.food) || ids.contains("flower") || ids.contains("sakura") || groups.contains(.object)
 
-        if let salient = vision.salientRects.first {
-            let area = salient.width * salient.height
-            if (hasLandscape || hasUrban) && !hasCloseup && area > 0.46 {
-                return (hasUrban ? .architecture : .landscape, nil, nil)
-            }
-            if area >= 0.02 && area <= 0.78 {
-                let category: SceneCategory
-                if hasCloseup {
-                    category = .stillLife
-                } else if hasUrban {
-                    category = .architecture
-                } else if hasLandscape {
-                    category = .landscape
-                } else {
-                    category = .stillLife
+        // 优先使用经 ByteTrack 确认与 60Hz One-Euro 滤波后的主目标（含用户手锁、人眼、动物、YOLO 物体、iOS 17+ 前景抠图）
+        if let tracked = vision.primaryTrackedSubject, tracked.isConfirmed {
+            if tracked.isUserLocked {
+                let scene: SceneCategory
+                switch tracked.kind {
+                case .face, .human: scene = .portrait
+                case .animal: scene = .pet
+                default: scene = horizon.isTopDown ? .topDown : .stillLife
                 }
-                return (category, salient, CGPoint(x: salient.midX, y: salient.midY))
+                return (scene, tracked.boundingBox, tracked.anchor, tracked.label)
+            }
+
+            switch tracked.kind {
+            case .face, .human:
+                return (.portrait, tracked.boundingBox, tracked.anchor, tracked.label)
+
+            case .animal:
+                return (.pet, tracked.boundingBox, tracked.anchor, tracked.label)
+
+            case .yoloObject, .manualBox:
+                if horizon.isTopDown {
+                    return (.topDown, tracked.boundingBox, tracked.anchor, tracked.label)
+                }
+                if ids.contains("night") || ids.contains("neon") || vision.lighting.averageLuma < 0.16 {
+                    return (.night, tracked.boundingBox, tracked.anchor, tracked.label)
+                }
+                return (.stillLife, tracked.boundingBox, tracked.anchor, tracked.label)
+
+            case .foregroundSubject:
+                let area = tracked.boundingBox.width * tracked.boundingBox.height
+                // 大场面纯风光/城市建筑且前景框过大时，走风光地平线引导而不乱画框
+                if (hasLandscape || hasUrban) && !hasCloseup && area > 0.56 {
+                    return (hasUrban ? .architecture : .landscape, nil, nil, nil)
+                }
+                if horizon.isTopDown {
+                    return (.topDown, tracked.boundingBox, tracked.anchor, tracked.label)
+                }
+                let category: SceneCategory
+                if hasCloseup { category = .stillLife }
+                else if hasUrban { category = .architecture }
+                else if hasLandscape { category = .landscape }
+                else { category = .stillLife }
+                return (category, tracked.boundingBox, tracked.anchor, tracked.label)
             }
         }
 
-        return (hasUrban ? .architecture : .landscape, nil, nil)
+        // 无局部主体时的环境场景判断
+        if horizon.isTopDown { return (.topDown, nil, nil, nil) }
+        if ids.contains("night") || ids.contains("neon") || ids.contains("starry") || vision.lighting.averageLuma < 0.16 {
+            return (.night, nil, nil, nil)
+        }
+        return (hasUrban ? .architecture : .landscape, nil, nil, nil)
     }
 
-    // MARK: - 智能导演：7 大当代构图自动匹配
-
-    private func chooseCompositionRule(
-        preferred: CompositionRule,
-        scene: SceneCategory,
-        elements: [SemanticTag],
-        gaze: GazeDirection,
-        frameBox: CGRect?,
-        lighting: LightingDiagnosis,
-        horizon: HorizonStatus
-    ) -> CompositionRule {
-        guard preferred == .auto else { return preferred }
-
-        let ids = Set(elements.map(\.id))
-        let groups = Set(elements.map(\.group))
-
-        // 1. 人物明显转头侧望 → 电影感视线留白
-        if scene == .portrait && gaze != .none {
-            return .negativeSpace
-        }
-        // 2. 检测到真实门窗/拱门外框 → 画中画框式构图
-        if frameBox != nil {
-            return .frameInFrame
-        }
-        // 3. 道路/桥梁/走廊/街景 → 引导线透视
-        if ids.contains("leading") || ids.contains("bridge") || ids.contains("street") {
-            return .leadingLines
-        }
-        // 4. 湖泊倒影/俯拍/古建地标 → 对称倒影
-        if horizon.isTopDown || ids.contains("lake") || ids.contains("landmark") {
-            return .symmetry
-        }
-        // 5. 背景极简纯净（天空/白墙/极简海面）→ 负空间极简构图
-        if lighting.backgroundCleanliness > 0.72 && (scene == .portrait || scene == .stillLife || scene == .pet) {
-            return .negativeSpace
-        }
-        // 6. 建筑几何/车船动感 → 对角线张力
-        if scene == .architecture || ids.contains("vehicle") || ids.contains("transit") {
-            return .diagonal
-        }
-        // 7. 美食/花卉/萌宠/人像/山峦 → 黄金螺旋（比九宫格更高级的黄金比例动势）
-        if scene == .portrait || scene == .pet || scene == .stillLife || groups.contains(.food) || ids.contains("flower") || ids.contains("mountain") {
-            return .goldenSpiral
-        }
-        return .ruleOfThirds
-    }
-
-    // MARK: - 目标构图锚点计算
+    // MARK: - 目标构图锚点计算（位于当前有效画幅局部空间 [0, 1]×[0, 1]）
 
     private func chooseSpiralOrientation(
         subjectAnchor: CGPoint,
@@ -503,14 +474,14 @@ final class CompositionEngine {
         scene: SceneCategory,
         gaze: GazeDirection,
         spiral: SpiralOrientation,
-        frameBox: CGRect?
+        frameBox: CGRect?,
+        activeFrameRect: CGRect
     ) -> CGPoint {
         switch rule {
         case .goldenSpiral, .auto:
             return spiral.focalPoint
 
         case .negativeSpace:
-            // 有视线时，把人物放到视线反侧，给视线前方留 2/3 呼吸负空间
             let y: CGFloat = (scene == .portrait || scene == .pet) ? 0.38 : 0.52
             switch gaze {
             case .right:
@@ -523,7 +494,9 @@ final class CompositionEngine {
 
         case .frameInFrame:
             if let box = frameBox {
-                return CGPoint(x: box.midX, y: box.midY)
+                let lx = max(0.15, min(0.85, (box.midX - activeFrameRect.minX) / activeFrameRect.width))
+                let ly = max(0.15, min(0.85, (box.midY - activeFrameRect.minY) / activeFrameRect.height))
+                return CGPoint(x: lx, y: ly)
             }
             return CGPoint(x: 0.5, y: 0.5)
 
@@ -557,7 +530,6 @@ final class CompositionEngine {
     private func findOuterFrameBox(frameRects: [CGRect], subjectRect: CGRect?) -> CGRect? {
         guard !frameRects.isEmpty else { return nil }
         if let subject = subjectRect {
-            // 优先选能包裹主体的门窗外框
             if let enclosing = frameRects.first(where: { box in
                 box.width > subject.width * 1.15 &&
                 box.height > subject.height * 1.15 &&
@@ -577,29 +549,29 @@ final class CompositionEngine {
         scene: SceneCategory,
         rule: CompositionRule
     ) -> ZoomSuggestion {
-        // 负空间极简构图允许主体占比更小（营造留白美感）
         if rule == .negativeSpace {
-            if area < 0.025 { return .zoomIn }
-            if area > 0.52 { return .zoomOut }
+            if area < 0.020 { return .zoomIn }
+            if area > 0.55 { return .zoomOut }
             return .none
         }
         switch scene {
         case .portrait, .pet:
-            if area < 0.05 { return .zoomIn }
-            if area > 0.72 { return .zoomOut }
+            if area < 0.032 { return .zoomIn }
+            if area > 0.74 { return .zoomOut }
         case .stillLife, .topDown:
-            if area < 0.055 { return .zoomIn }
-            if area > 0.68 { return .zoomOut }
+            if area < 0.035 { return .zoomIn }
+            if area > 0.70 { return .zoomOut }
         case .landscape, .architecture, .night, .scanning:
             break
         }
         return .none
     }
 
-    private func evaluateHeadroom(rect: CGRect, scene: SceneCategory) -> String? {
+    private func evaluateHeadroom(rect: CGRect, scene: SceneCategory, activeFrameRect: CGRect) -> String? {
         guard scene == .portrait else { return nil }
-        if rect.minY < 0.04 { return "头顶偏挤，镜头略微上抬" }
-        if rect.minY > 0.44 { return "头顶留白过多，镜头稍微下压" }
+        let localMinY = (rect.minY - activeFrameRect.minY) / activeFrameRect.height
+        if localMinY < 0.04 { return "头顶偏挤，镜头略微上抬" }
+        if localMinY > 0.45 { return "头顶留白过多，镜头稍微下压" }
         return nil
     }
 
@@ -611,7 +583,9 @@ final class CompositionEngine {
         framingBox: CGRect?,
         horizon: HorizonStatus,
         lighting: LightingDiagnosis,
-        detectedElements: [SemanticTag]
+        segmentation: SemanticSegmentationSummary,
+        detectedElements: [SemanticTag],
+        now: CFTimeInterval
     ) -> CompositionFeedback {
         let angleAbs = abs(horizon.rollDegrees)
         var rawScore: Double
@@ -624,7 +598,22 @@ final class CompositionEngine {
         if !lighting.clutterEdges.isEmpty { rawScore -= 8.0 }
         if lighting.overexposedRatio > 0.14 { rawScore -= 6.0 }
 
-        smoothedScore = smoothedScore * (1.0 - scoreAlpha) + rawScore * scoreAlpha
+        // DeepLabV3 像素级天空/地平线构图加分与提示
+        var horizonPlacementHint: String? = nil
+        if let estY = segmentation.estimatedHorizonY, segmentation.skyRatio > 0.18, !horizon.isTopDown {
+            let targetY: CGFloat
+            switch activeMaster.overlayGeometry {
+            case .horizonSplit(let ratio, _, _): targetY = ratio
+            default: targetY = (segmentation.skyRatio > 0.5) ? 0.66 : 0.34
+            }
+            let diff = estY - targetY
+            if abs(diff) > 0.14 {
+                rawScore -= 6.0
+                horizonPlacementHint = diff > 0 ? "地平线偏低，镜头略微下压对齐黄金分割" : "地平线偏高，镜头略微上扬留出天空"
+            }
+        }
+
+        smoothedScore = smoothedScore * 0.90 + rawScore * 0.10
         let finalScore = Int(smoothedScore.rounded())
         let isOptimal = horizon.isLevel && finalScore >= 85 && lighting.clutterEdges.isEmpty
         wasOptimal = isOptimal
@@ -640,6 +629,9 @@ final class CompositionEngine {
         } else if !horizon.isLevel {
             let dir = horizon.rollDegrees > 0 ? "向左微旋" : "向右微旋"
             primaryHint = "\(dir)校正地平线 (\(Int(angleAbs.rounded()))°)"
+            secondaryHint = tip
+        } else if let hpHint = horizonPlacementHint {
+            primaryHint = hpHint
             secondaryHint = tip
         } else if let edge = lighting.clutterEdges.first {
             primaryHint = "\(edge.rawValue)边缘有杂物入镜，微转避开"
@@ -670,6 +662,7 @@ final class CompositionEngine {
             portraitPose: .inactive,
             isTargetLocked: false,
             lockedTargetLabel: nil,
+            subjectLabel: nil,
             primaryHint: primaryHint,
             secondaryHint: secondaryHint
         )
@@ -716,7 +709,7 @@ final class CompositionEngine {
             return ("\(clutter.rawValue)边缘有杂物穿帮，略转避开", secondary)
         }
 
-        let threshold: CGFloat = 0.055
+        let threshold: CGFloat = 0.052
         if distance >= threshold {
             let horizontalDir: String? = dx > threshold ? "左移" : (dx < -threshold ? "右移" : nil)
             let verticalDir: String? = dy > threshold ? "上抬" : (dy < -threshold ? "下压" : nil)
@@ -750,68 +743,7 @@ final class CompositionEngine {
         return ("微调稳住\(appliedRule.rawValue)构图", secondary)
     }
 
-    // MARK: - 云台级自适应阻尼平滑 & 滞回防跳算法
-
-    private func updateStableSubject(
-        rawRect: CGRect,
-        rawAnchor: CGPoint,
-        isLockedByUser: Bool = false
-    ) -> (CGRect, CGPoint) {
-        guard let prevRect = smoothedSubjectRect, let prevAnchor = smoothedSubjectAnchor else {
-            smoothedSubjectRect = rawRect
-            smoothedSubjectAnchor = rawAnchor
-            return (rawRect, rawAnchor)
-        }
-
-        let jumpDist = hypot(rawAnchor.x - prevAnchor.x, rawAnchor.y - prevAnchor.y)
-
-        // 用户手动点击锁定时跳过离群拦截，立刻丝滑吸附到新锁定目标
-        if !isLockedByUser && jumpDist > 0.20 {
-            if let pending = pendingOutlierAnchor,
-               hypot(rawAnchor.x - pending.x, rawAnchor.y - pending.y) < 0.11 {
-                pendingOutlierHits += 1
-                pendingOutlierAnchor = rawAnchor
-                if pendingOutlierHits < 3 {
-                    return (prevRect, prevAnchor)
-                }
-                pendingOutlierAnchor = nil
-                pendingOutlierHits = 0
-            } else {
-                pendingOutlierAnchor = rawAnchor
-                pendingOutlierHits = 1
-                return (prevRect, prevAnchor)
-            }
-        } else {
-            pendingOutlierAnchor = nil
-            pendingOutlierHits = 0
-        }
-
-        // 速度自适应阻尼（One-Euro 思路）：微抖死区内近乎冻结，大位移时顺滑跟进
-        let pointAlpha: CGFloat
-        if jumpDist < 0.012 {
-            pointAlpha = 0.04
-        } else if jumpDist < 0.045 {
-            pointAlpha = 0.11
-        } else {
-            pointAlpha = min(0.24, 0.11 + (jumpDist - 0.045) * 0.9)
-        }
-        let rectAlpha = pointAlpha * 0.85
-
-        let nextAnchor = CGPoint(
-            x: prevAnchor.x + (rawAnchor.x - prevAnchor.x) * pointAlpha,
-            y: prevAnchor.y + (rawAnchor.y - prevAnchor.y) * pointAlpha
-        )
-        let nextRect = CGRect(
-            x: prevRect.origin.x + (rawRect.origin.x - prevRect.origin.x) * rectAlpha,
-            y: prevRect.origin.y + (rawRect.origin.y - prevRect.origin.y) * rectAlpha,
-            width: prevRect.size.width + (rawRect.size.width - prevRect.size.width) * rectAlpha,
-            height: prevRect.size.height + (rawRect.size.height - prevRect.size.height) * rectAlpha
-        )
-
-        smoothedSubjectAnchor = nextAnchor
-        smoothedSubjectRect = nextRect
-        return (nextRect, nextAnchor)
-    }
+    // MARK: - 滞回防跳与时间无关指数平滑
 
     private func stabilizeSpiral(candidate: SpiralOrientation, subjectAnchor: CGPoint) -> SpiralOrientation {
         guard let locked = lockedSpiralOrientation else {
@@ -821,8 +753,7 @@ final class CompositionEngine {
         if locked == candidate { return locked }
         let distLocked = hypot(locked.focalPoint.x - subjectAnchor.x, locked.focalPoint.y - subjectAnchor.y)
         let distCandidate = hypot(candidate.focalPoint.x - subjectAnchor.x, candidate.focalPoint.y - subjectAnchor.y)
-        // 新象限焦点必须比当前明显更近 (> 0.09) 才切换，彻底杜绝中线来回翻转
-        if distCandidate + 0.09 < distLocked {
+        if distCandidate + 0.11 < distLocked {
             lockedSpiralOrientation = candidate
             return candidate
         }
@@ -832,7 +763,8 @@ final class CompositionEngine {
     private func stabilizeAndSmoothTargetAnchor(
         candidate: CGPoint,
         subjectAnchor: CGPoint,
-        contextKey: String
+        contextKey: String,
+        now: CFTimeInterval
     ) -> CGPoint {
         if lastAnchorRuleID != contextKey {
             lastAnchorRuleID = contextKey
@@ -841,8 +773,7 @@ final class CompositionEngine {
             let lockedDistToSubj = hypot(locked.x - subjectAnchor.x, locked.y - subjectAnchor.y)
             let candDistToSubj = hypot(candidate.x - subjectAnchor.x, candidate.y - subjectAnchor.y)
             let moveBetweenTargets = hypot(candidate.x - locked.x, candidate.y - locked.y)
-            // 若目标点只是小幅随框移动 (< 0.08) 或新目标显著更近 (> 0.085)，才更新锁定目标
-            if moveBetweenTargets < 0.08 || (candDistToSubj + 0.085 < lockedDistToSubj) {
+            if moveBetweenTargets < 0.08 || (candDistToSubj + 0.10 < lockedDistToSubj) {
                 lockedRawTargetAnchor = candidate
             }
         } else {
@@ -852,11 +783,16 @@ final class CompositionEngine {
         let goal = lockedRawTargetAnchor ?? candidate
         guard let prev = smoothedTargetAnchor else {
             smoothedTargetAnchor = goal
+            lastTargetUpdateTime = now
             return goal
         }
+        let dt = lastTargetUpdateTime > 0 ? max(0.005, min(0.1, now - lastTargetUpdateTime)) : 0.016
+        lastTargetUpdateTime = now
+
         let d = hypot(goal.x - prev.x, goal.y - prev.y)
-        if d < 0.004 { return prev }
-        let alpha: CGFloat = 0.16
+        if d < 0.0025 { return prev }
+        // 帧率无关指数平滑（τ = 0.09s）
+        let alpha = CGFloat(1.0 - exp(-dt / 0.09))
         let next = CGPoint(
             x: prev.x + (goal.x - prev.x) * alpha,
             y: prev.y + (goal.y - prev.y) * alpha
@@ -865,7 +801,7 @@ final class CompositionEngine {
         return next
     }
 
-    private func smoothBox(current: CGRect) -> CGRect {
+    private func smoothBox(current: CGRect, now: CFTimeInterval) -> CGRect {
         guard let prev = smoothedFrameBox else {
             smoothedFrameBox = current
             return current
@@ -879,5 +815,12 @@ final class CompositionEngine {
         )
         smoothedFrameBox = next
         return next
+    }
+
+    private static func sanitizedActiveFrame(_ rect: CGRect) -> CGRect {
+        guard rect.width >= 0.15, rect.height >= 0.15 else {
+            return CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        return rect
     }
 }

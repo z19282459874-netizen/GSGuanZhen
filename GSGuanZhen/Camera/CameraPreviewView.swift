@@ -3,15 +3,15 @@ import AVKit
 import SwiftUI
 import UIKit
 
-/// SwiftUI 封装的 AVFoundation 实时相机预览层：
-/// 1. 暴露精确的 layerRectConverted(fromMetadataOutputRect:) 解决 aspectFill 坐标偏移
-/// 2. 支持轻点对焦 + 轻点锁定任意物体（精准反算为传感器归一化坐标）
+/// SwiftUI 封装的 AVFoundation 实时相机预览层（v4.1 全链路精准可见视野校准）：
+/// 1. 自动向 TrackingOverlayStore 注入真实 `visibleSensorRect`（精准消除 .resizeAspectFill 左右 38% 裁切偏差）
+/// 2. 支持轻点对焦 + 轻点锁定任意物体（直接输出 1:1 屏幕可见归一化坐标 + 硬件 AF/AE 传感器坐标）
 /// 3. 原生接入 iOS 17.2+ AVCaptureEventInteraction（iPhone 16 侧边按钮重按快门 + 旧机型音量键快门）
 struct CameraPreviewView: UIViewRepresentable {
     let session: AVCaptureSession
     let cameraPosition: AVCaptureDevice.Position
     let overlayStore: TrackingOverlayStore
-    var onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint, portraitNormalizedPoint)
+    var onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint, screenNormalizedPoint)
     var onHardwareShutter: (() -> Void)?
 
     func makeUIView(context: Context) -> PreviewUIView {
@@ -38,62 +38,30 @@ struct CameraPreviewView: UIViewRepresentable {
             view.addInteraction(interaction)
         }
 
-        bindCoordinateConverters(view: view)
+        context.coordinator.attachSessionObserver(for: view, session: session)
+        view.onLayoutUpdated = { [weak coordinator = context.coordinator] previewView in
+            coordinator?.syncVisibleViewport(for: previewView)
+        }
+        context.coordinator.syncVisibleViewport(for: view)
         return view
     }
 
     func updateUIView(_ uiView: PreviewUIView, context: Context) {
         if uiView.previewLayer.session !== session {
             uiView.previewLayer.session = session
+            context.coordinator.attachSessionObserver(for: uiView, session: session)
         }
         context.coordinator.cameraPosition = cameraPosition
+        context.coordinator.overlayStore = overlayStore
         context.coordinator.onTapToFocusAndLock = onTapToFocusAndLock
         context.coordinator.onHardwareShutter = onHardwareShutter
-        bindCoordinateConverters(view: uiView)
-    }
-
-    private func bindCoordinateConverters(view: PreviewUIView) {
-        let pos = cameraPosition
-        overlayStore.normalizedRectToLayerRect = { [weak view] rect in
-            guard let view, view.bounds.width > 10, view.bounds.height > 10 else {
-                return .zero
-            }
-            let metaRect: CGRect
-            if pos == .front {
-                metaRect = CGRect(
-                    x: rect.minY,
-                    y: rect.minX,
-                    width: rect.height,
-                    height: rect.width
-                )
-            } else {
-                metaRect = CGRect(
-                    x: rect.minY,
-                    y: max(0, 1.0 - rect.maxX),
-                    width: rect.height,
-                    height: rect.width
-                )
-            }
-            return view.previewLayer.layerRectConverted(fromMetadataOutputRect: metaRect)
-        }
-
-        overlayStore.normalizedPointToLayerPoint = { [weak view] pt in
-            guard let view, view.bounds.width > 10, view.bounds.height > 10 else {
-                return .zero
-            }
-            let metaPt: CGPoint
-            if pos == .front {
-                metaPt = CGPoint(x: pt.y, y: pt.x)
-            } else {
-                metaPt = CGPoint(x: pt.y, y: 1.0 - pt.x)
-            }
-            return view.previewLayer.layerPointConverted(fromCaptureDevicePoint: metaPt)
-        }
+        context.coordinator.syncVisibleViewport(for: uiView)
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
             cameraPosition: cameraPosition,
+            overlayStore: overlayStore,
             onTapToFocusAndLock: onTapToFocusAndLock,
             onHardwareShutter: onHardwareShutter
         )
@@ -101,43 +69,110 @@ struct CameraPreviewView: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         var cameraPosition: AVCaptureDevice.Position
+        var overlayStore: TrackingOverlayStore
         var onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)?
         var onHardwareShutter: (() -> Void)?
+        private var startObserver: NSObjectProtocol?
 
         init(
             cameraPosition: AVCaptureDevice.Position,
+            overlayStore: TrackingOverlayStore,
             onTapToFocusAndLock: ((CGPoint, CGPoint, CGPoint) -> Void)?,
             onHardwareShutter: (() -> Void)?
         ) {
             self.cameraPosition = cameraPosition
+            self.overlayStore = overlayStore
             self.onTapToFocusAndLock = onTapToFocusAndLock
             self.onHardwareShutter = onHardwareShutter
         }
 
+        deinit {
+            if let obs = startObserver {
+                NotificationCenter.default.removeObserver(obs)
+            }
+        }
+
+        func attachSessionObserver(for view: PreviewUIView, session: AVCaptureSession) {
+            if let obs = startObserver {
+                NotificationCenter.default.removeObserver(obs)
+            }
+            startObserver = NotificationCenter.default.addObserver(
+                forName: .AVCaptureSessionDidStartRunning,
+                object: session,
+                queue: .main
+            ) { [weak self, weak view] _ in
+                guard let self, let view else { return }
+                self.syncVisibleViewport(for: view)
+            }
+        }
+
+        /// 精确计算当前屏幕上可见区域对应竖屏 3:4 传感器归一化坐标中的裁剪框 visibleSensorRect
+        func syncVisibleViewport(for view: PreviewUIView) {
+            let bounds = view.bounds
+            guard bounds.width > 10, bounds.height > 10 else { return }
+
+            let pTopLeft = view.previewLayer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: 0, y: 0))
+            let pBottomRight = view.previewLayer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: bounds.width, y: bounds.height))
+
+            func deviceToPortrait(_ dp: CGPoint) -> CGPoint {
+                if cameraPosition == .front {
+                    return CGPoint(x: dp.y, y: dp.x)
+                } else {
+                    return CGPoint(x: 1.0 - dp.y, y: dp.x)
+                }
+            }
+
+            let a = deviceToPortrait(pTopLeft)
+            let b = deviceToPortrait(pBottomRight)
+            let minX = max(0, min(1, min(a.x, b.x)))
+            let maxX = max(0, min(1, max(a.x, b.x)))
+            let minY = max(0, min(1, min(a.y, b.y)))
+            let maxY = max(0, min(1, max(a.y, b.y)))
+            let w = maxX - minX
+            let h = maxY - minY
+
+            if w >= 0.25 && h >= 0.25 {
+                overlayStore.updateViewport(
+                    visibleSensorRect: CGRect(x: minX, y: minY, width: w, height: h),
+                    boundsSize: bounds.size
+                )
+            } else {
+                // 会话首帧启动前的几何解析兜底（按 .photo 4:3 传感器竖屏 3:4 与屏幕 .resizeAspectFill 比例精算）
+                let screenAspect = bounds.width / bounds.height
+                let sensorAspect: CGFloat = 3.0 / 4.0
+                let fallbackRect: CGRect
+                if screenAspect < sensorAspect {
+                    let visW = screenAspect / sensorAspect
+                    fallbackRect = CGRect(x: (1.0 - visW) * 0.5, y: 0, width: visW, height: 1.0)
+                } else {
+                    let visH = sensorAspect / screenAspect
+                    fallbackRect = CGRect(x: 0, y: (1.0 - visH) * 0.5, width: 1.0, height: visH)
+                }
+                overlayStore.updateViewport(visibleSensorRect: fallbackRect, boundsSize: bounds.size)
+            }
+        }
+
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
-            guard let view = gesture.view as? PreviewUIView else { return }
+            guard let view = gesture.view as? PreviewUIView,
+                  view.bounds.width > 10, view.bounds.height > 10 else { return }
+            syncVisibleViewport(for: view)
             let viewPoint = gesture.location(in: view)
             let devicePoint = view.previewLayer.captureDevicePointConverted(fromLayerPoint: viewPoint)
 
-            let normalizedPortrait: CGPoint
-            if cameraPosition == .front {
-                normalizedPortrait = CGPoint(
-                    x: max(0, min(1, devicePoint.y)),
-                    y: max(0, min(1, devicePoint.x))
-                )
-            } else {
-                normalizedPortrait = CGPoint(
-                    x: max(0, min(1, 1.0 - devicePoint.y)),
-                    y: max(0, min(1, devicePoint.x))
-                )
-            }
+            // 1:1 屏幕可见归一化坐标（与 ByteTrack / YOLO / 构图引擎坐标系严格同一空间）
+            let normalizedScreen = CGPoint(
+                x: max(0, min(1, viewPoint.x / view.bounds.width)),
+                y: max(0, min(1, viewPoint.y / view.bounds.height))
+            )
 
-            onTapToFocusAndLock?(viewPoint, devicePoint, normalizedPortrait)
+            onTapToFocusAndLock?(viewPoint, devicePoint, normalizedScreen)
         }
     }
 }
 
 final class PreviewUIView: UIView {
+    var onLayoutUpdated: ((PreviewUIView) -> Void)?
+
     override class var layerClass: AnyClass {
         AVCaptureVideoPreviewLayer.self
     }
@@ -145,5 +180,10 @@ final class PreviewUIView: UIView {
     var previewLayer: AVCaptureVideoPreviewLayer {
         // swiftlint:disable:next force_cast
         layer as! AVCaptureVideoPreviewLayer
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayoutUpdated?(self)
     }
 }
