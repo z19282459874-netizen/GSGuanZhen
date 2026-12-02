@@ -22,7 +22,14 @@ final class VisionAnalyzer {
     private var lastMidTierTime: CFTimeInterval = 0
     private var lastForegroundTime: CFTimeInterval = 0
     private var lastLowTierTime: CFTimeInterval = 0
+    private var lastAestheticTime: CFTimeInterval = 0
     private var midTierTickCounter: Int = 0
+
+    // 千类场景美学模型（AestheticSceneNet）独立后台低频异步调度，零阻塞 60fps 取景
+    private let aestheticQueue = DispatchQueue(label: "com.gs.guanzhen.aesthetic.live", qos: .utility)
+    private let aestheticLock = NSLock()
+    private var isAestheticRunning: Bool = false
+    private var cachedAestheticDiagnosis: AestheticSceneDiagnosis = .empty
 
     // 中/低频缓存（全部已转换至屏幕可见归一化坐标系 [0, 1]×[0, 1]）
     private var cachedFaces: [DetectedFace] = []
@@ -55,6 +62,10 @@ final class VisionAnalyzer {
         lastMidTierTime = 0
         lastForegroundTime = 0
         lastLowTierTime = 0
+        lastAestheticTime = 0
+        aestheticLock.lock()
+        cachedAestheticDiagnosis = .empty
+        aestheticLock.unlock()
         cachedFaces = []
         cachedFaceRects = []
         cachedPrimaryFaceYaw = nil
@@ -229,6 +240,34 @@ final class VisionAnalyzer {
             )
         }
 
+        // 5. 超低频后台千类场景美学感知（~0.6fps，完全异步不阻塞采集队列）
+        if !isDetectorTick, now - lastAestheticTime >= 1.6, AestheticSceneAnalyzer.shared.isLoaded {
+            aestheticLock.lock()
+            let canRun = !isAestheticRunning
+            if canRun {
+                isAestheticRunning = true
+                lastAestheticTime = now
+            }
+            aestheticLock.unlock()
+
+            if canRun {
+                aestheticQueue.async { [weak self] in
+                    let diag = AestheticSceneAnalyzer.shared.analyze(pixelBuffer: pixelBuffer, orientation: orientation)
+                    guard let self else { return }
+                    self.aestheticLock.lock()
+                    if !diag.atmosphereTitle.isEmpty {
+                        self.cachedAestheticDiagnosis = diag
+                    }
+                    self.isAestheticRunning = false
+                    self.aestheticLock.unlock()
+                }
+            }
+        }
+
+        aestheticLock.lock()
+        let currentAesthetic = cachedAestheticDiagnosis
+        aestheticLock.unlock()
+
         return VisionFrameResult(
             timestamp: now,
             isDetectorTick: isDetectorTick,
@@ -249,7 +288,8 @@ final class VisionAnalyzer {
             portraitPose: cachedPortraitPose,
             visionHorizonDegrees: cachedHorizonDegrees,
             classifications: cachedClassifications,
-            lighting: cachedLighting
+            lighting: cachedLighting,
+            aestheticDiagnosis: currentAesthetic
         )
     }
 

@@ -264,25 +264,53 @@ struct ProControlsDrawerView: View {
         VStack(spacing: 10) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
-                    let isFollowMaster = camera.selectedLUTID == nil
+                    let isNatural = camera.selectedLUTID == nil && !camera.isAutoFilmLookEnabled
                     Button {
                         camera.selectedLUTID = nil
+                        camera.isAutoFilmLookEnabled = false
                         AcousticHapticEngine.shared.playDialTick()
                     } label: {
-                        Text(loc.t("跟随大师", en: "Auto Master", ja: "巨匠連動"))
-                            .font(.system(size: 10.5, weight: isFollowMaster ? .bold : .medium))
-                            .foregroundColor(isFollowMaster ? GSTheme.deepInk : .white.opacity(0.82))
+                        Text(loc.t("原片自然", en: "Natural", ja: "ナチュラル"))
+                            .font(.system(size: 10.5, weight: isNatural ? .bold : .medium))
+                            .foregroundColor(isNatural ? GSTheme.deepInk : .white.opacity(0.82))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5.5)
                             .background {
-                                if isFollowMaster {
+                                if isNatural {
                                     Capsule().fill(GSTheme.lakeGradient)
                                 } else {
                                     Capsule().fill(Color.white.opacity(0.07))
                                 }
                             }
-                            .overlay(Capsule().stroke(isFollowMaster ? GSTheme.lakeMist.opacity(0.8) : Color.white.opacity(0.10), lineWidth: 0.6))
+                            .overlay(Capsule().stroke(isNatural ? GSTheme.lakeMist.opacity(0.8) : Color.white.opacity(0.10), lineWidth: 0.6))
                             .clipShape(Capsule())
+                    }
+
+                    let isAIAutoFilm = camera.selectedLUTID == nil && camera.isAutoFilmLookEnabled
+                    Button {
+                        camera.selectedLUTID = nil
+                        camera.isAutoFilmLookEnabled = true
+                        camera.isMasterToneEnabled = true
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(loc.t("AI 自动配片", en: "AI Auto Film", ja: "AI 自動配片"))
+                                .font(.system(size: 10.5, weight: isAIAutoFilm ? .bold : .medium))
+                        }
+                        .foregroundColor(isAIAutoFilm ? GSTheme.deepInk : .white.opacity(0.82))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background {
+                            if isAIAutoFilm {
+                                Capsule().fill(GSTheme.lakeGradient)
+                            } else {
+                                Capsule().fill(Color.white.opacity(0.07))
+                            }
+                        }
+                        .overlay(Capsule().stroke(isAIAutoFilm ? GSTheme.lakeMist.opacity(0.8) : Color.white.opacity(0.10), lineWidth: 0.6))
+                        .clipShape(Capsule())
                     }
 
                     ForEach(FilmLUTLibrary.allLUTs) { lut in
@@ -443,8 +471,8 @@ struct ProControlsDrawerView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(GSTheme.lakeMist)
                     Text(loc.t(
-                        "已联动 \(caps.marketingName) 侧边相机控制键（轻按变焦 · 双轻按切 EV / 大师 / LUT）",
-                        en: "\(caps.marketingName) Camera Control Linked (Zoom · EV · Master · LUT)",
+                        "已联动 \(caps.marketingName) 侧边相机控制键（轻按变焦 · 双轻按切 EV / 构图 / 胶片）",
+                        en: "\(caps.marketingName) Camera Control Linked (Zoom · EV · Composition · Film)",
                         ja: "\(caps.marketingName) カメラコントロール連動中"
                     ))
                     .font(.system(size: 10, weight: .medium))

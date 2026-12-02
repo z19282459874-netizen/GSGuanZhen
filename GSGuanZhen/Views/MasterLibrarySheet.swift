@@ -1,63 +1,49 @@
 import SwiftUI
 
-/// 世界各国摄影大师构图与影调灵感库（支持 8 大全题材筛选、一键载入取景实战）
+/// GS 观帧 v5.1 构图辅助线 & 配方快捷面板
+/// 彻底移除具名大师列表：以 GS 全域美学大脑为核心，提供纯粹的构图几何法则、AI 自动配片开关与一键胶片配方
 struct MasterLibrarySheet: View {
     @ObservedObject var camera: CameraManager
-    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var recipes = RecipeManager.shared
+    @ObservedObject private var loc = LocalizationManager.shared
+    var onOpenFullRecipes: (() -> Void)? = nil
 
-    @State private var selectedDomain: MasterSubjectDomain? = nil
-    @State private var searchText: String = ""
+    @Environment(\.dismiss) private var dismiss
 
     private let guideAccent = GSTheme.lakePrimary
     private let optimalColor = GSTheme.lakeMist
 
-    private var filteredMasters: [MasterStyle] {
-        MasterPhotographyLibrary.allMasters.filter { master in
-            let matchesDomain = (selectedDomain == nil) || (master.domain == selectedDomain)
-            let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if q.isEmpty { return matchesDomain }
-            return matchesDomain && (
-                master.name.localizedCaseInsensitiveContains(q) ||
-                master.origin.localizedCaseInsensitiveContains(q) ||
-                master.schoolTitle.localizedCaseInsensitiveContains(q) ||
-                master.philosophy.localizedCaseInsensitiveContains(q) ||
-                master.domain.rawValue.localizedCaseInsensitiveContains(q)
-            )
-        }
-    }
+    private let ruleColumns = [
+        GridItem(.flexible(), spacing: 10),
+        GridItem(.flexible(), spacing: 10)
+    ]
 
     var body: some View {
         NavigationStack {
             ZStack {
                 GSTheme.sheetBackdrop
 
-                VStack(spacing: 12) {
-                    // AI 自动大师总开关卡片
-                    autoDirectorCard
-                        .padding(.horizontal, 16)
+                ScrollView {
+                    VStack(spacing: 16) {
+                        // 1. GS 全域美学引擎状态与开关卡片
+                        universalEngineCard
 
-                    // 8 大题材横向筛选栏
-                    domainFilterBar
+                        // 2. 构图辅助线法则（8 档纯粹摄影几何）
+                        compositionRulesSection
 
-                    // 大师画廊卡片列表
-                    ScrollView {
-                        LazyVStack(spacing: 12) {
-                            ForEach(filteredMasters) { master in
-                                masterCard(master)
-                            }
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 28)
+                        // 3. 快捷胶片配方（一键应用）
+                        quickRecipesSection
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 28)
                 }
-                .padding(.top, 8)
             }
-            .navigationTitle("世界摄影大师灵感库")
+            .navigationTitle(loc.t("构图与配方", en: "Composition & Recipes", ja: "構図とレシピ"))
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $searchText, prompt: "搜索大师、国家或题材（如 山、海、何藩）")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("完成") { dismiss() }
+                    Button(loc.t("完成", en: "Done", ja: "完了")) { dismiss() }
                         .foregroundColor(guideAccent)
                         .fontWeight(.semibold)
                 }
@@ -66,287 +52,248 @@ struct MasterLibrarySheet: View {
         .preferredColorScheme(.dark)
     }
 
-    // MARK: - AI 自动匹配大师入口卡片
+    // MARK: - 1. GS 全域美学大脑状态卡
 
-    private var autoDirectorCard: some View {
-        let isAuto = camera.masterSelection.isAuto
-        return Button {
-            camera.selectMaster(nil)
-            dismiss()
-        } label: {
-            HStack(spacing: 12) {
+    private var universalEngineCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 11) {
                 ZStack {
                     Circle()
-                        .fill(isAuto ? optimalColor.opacity(0.22) : Color.white.opacity(0.10))
-                        .frame(width: 42, height: 42)
+                        .fill(optimalColor.opacity(0.20))
+                        .frame(width: 40, height: 40)
                     Image(systemName: "sparkles")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(isAuto ? optimalColor : guideAccent)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(optimalColor)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("AI 自动匹配世界大师")
+                        Text(loc.t("GS 全域摄影美学引擎", en: "GS Universal Aesthetic", ja: "GS 全域美学エンジン"))
                             .font(.system(size: 15, weight: .bold))
                             .foregroundColor(.white)
-                        if isAuto {
-                            Text("运行中")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundColor(.black)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(optimalColor)
-                                .clipShape(Capsule())
-                        }
+                        Text(camera.feedback.activeMaster.name)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundColor(GSTheme.deepInk)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(GSTheme.lakeGradient)
+                            .clipShape(Capsule())
                     }
-                    Text("实时识别山/海/天/人/动物/静物，自动调度 24 位大师构图与影调")
-                        .font(.system(size: 12))
-                        .foregroundColor(.white.opacity(0.70))
+                    Text(loc.t("融合全球摄影构图法则与千类场景感知，后台无声自动适配", en: "Silently fuses global composition grammar & 1000-class scene AI", ja: "世界の構図法則と千類シーン認識を自動で融合"))
+                        .font(.system(size: 11.5))
+                        .foregroundColor(.white.opacity(0.68))
                         .lineLimit(2)
                 }
-
-                Spacer()
-
-                Image(systemName: isAuto ? "checkmark.circle.fill" : "chevron.right")
-                    .font(.system(size: 18))
-                    .foregroundColor(isAuto ? optimalColor : .white.opacity(0.4))
             }
-            .padding(14)
-            .gsLiquidGlassCard(cornerRadius: 18, highlighted: isAuto, tintOpacity: 0.50, shadowRadius: 12)
+
+            Divider().background(Color.white.opacity(0.12))
+
+            // 构图辅助线显示开关
+            Toggle(isOn: $camera.isGridVisible) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(loc.t("显示构图辅助线", en: "Composition Guides", ja: "構図ガイド表示"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text(loc.t("实时绘制三分线、黄金螺旋与地平线基准", en: "Live rule-of-thirds, spiral & horizon overlays", ja: "三分割・黄金螺旋・水平ガイドをリアルタイム表示"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.58))
+                }
+            }
+            .tint(guideAccent)
+
+            // 可选 AI 自动配片开关（构图与色彩彻底解耦）
+            Toggle(isOn: Binding(
+                get: { camera.isAutoFilmLookEnabled && camera.selectedLUTID == nil },
+                set: { newValue in
+                    if newValue {
+                        camera.selectedLUTID = nil
+                        camera.isAutoFilmLookEnabled = true
+                        camera.isMasterToneEnabled = true
+                    } else {
+                        camera.isAutoFilmLookEnabled = false
+                    }
+                    AcousticHapticEngine.shared.playDialTick()
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(loc.t("AI 自动配片（智能 3D LUT）", en: "AI Auto Film Look", ja: "AI 自動フィルム配片"))
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundColor(.white)
+                    Text(loc.t("关闭时保持原片自然；开启后按场景自动推荐最佳胶片 LUT", en: "Off = Natural color; On = Scene-aware 3D LUT recommendation", ja: "オフ時はナチュラル、オン時はシーン別に最適LUTを適用"))
+                        .font(.system(size: 11))
+                        .foregroundColor(.white.opacity(0.58))
+                }
+            }
+            .tint(guideAccent)
         }
+        .padding(14)
+        .gsLiquidGlassCard(cornerRadius: 18, highlighted: true, tintOpacity: 0.48, shadowRadius: 12)
     }
 
-    // MARK: - 8 大题材筛选条
+    // MARK: - 2. 构图辅助线法则
 
-    private var domainFilterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                domainChip(title: "全部 (\(MasterPhotographyLibrary.allMasters.count))", symbol: "globe.asia.australia.fill", isSelected: selectedDomain == nil) {
-                    withAnimation(.easeInOut(duration: 0.15)) {
-                        selectedDomain = nil
-                    }
-                }
-                ForEach(MasterSubjectDomain.allCases) { domain in
-                    domainChip(title: domain.rawValue, symbol: domain.symbolName, isSelected: selectedDomain == domain) {
-                        withAnimation(.easeInOut(duration: 0.15)) {
-                            selectedDomain = domain
+    private var compositionRulesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(loc.t("构图辅助线法则", en: "COMPOSITION GRAMMAR", ja: "構図ガイド法則"))
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(.white.opacity(0.66))
+                .padding(.horizontal, 4)
+
+            LazyVGrid(columns: ruleColumns, spacing: 10) {
+                ForEach(CompositionRule.allCases) { rule in
+                    let isSelected = camera.preferredRule == rule
+                    Button {
+                        camera.masterSelection = .auto
+                        camera.preferredRule = rule
+                        AcousticHapticEngine.shared.playDialTick()
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: symbol(for: rule))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundColor(isSelected ? GSTheme.deepInk : guideAccent)
+                                .frame(width: 26, height: 26)
+                                .background(
+                                    Circle().fill(isSelected ? Color.white.opacity(0.28) : guideAccent.opacity(0.14))
+                                )
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(rule.rawValue)
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundColor(isSelected ? GSTheme.deepInk : .white)
+                                Text(subtitle(for: rule))
+                                    .font(.system(size: 10))
+                                    .foregroundColor(isSelected ? GSTheme.deepInk.opacity(0.76) : .white.opacity(0.55))
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 10)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(GSTheme.lakeGradient)
+                            } else {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(Color.white.opacity(0.07))
+                            }
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(isSelected ? optimalColor.opacity(0.85) : Color.white.opacity(0.12), lineWidth: 0.75)
+                        )
                     }
                 }
             }
-            .padding(.horizontal, 16)
         }
     }
 
-    private func domainChip(title: String, symbol: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
-                Text(title)
-                    .font(.system(size: 12, weight: isSelected ? .bold : .medium))
-            }
-            .foregroundColor(isSelected ? GSTheme.deepInk : .white.opacity(0.84))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background {
-                if isSelected {
-                    Capsule().fill(GSTheme.lakeGradient)
-                } else {
-                    Capsule().fill(Color.white.opacity(0.08))
+    // MARK: - 3. 快捷胶片配方
+
+    private var quickRecipesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(loc.t("快捷胶片配方", en: "QUICK FILM RECIPES", ja: "クイックレシピ"))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(.white.opacity(0.66))
+                Spacer()
+                if let onOpenFullRecipes {
+                    Button {
+                        dismiss()
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            onOpenFullRecipes()
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(loc.t("管理 / 扫码", en: "Manage / QR", ja: "管理 / QR"))
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(optimalColor)
+                    }
                 }
             }
-            .overlay(Capsule().stroke(isSelected ? GSTheme.lakeMist.opacity(0.85) : Color.white.opacity(0.12), lineWidth: 0.7))
-            .clipShape(Capsule())
-        }
-    }
+            .padding(.horizontal, 4)
 
-    // MARK: - 单张摄影大师卡片
+            VStack(spacing: 9) {
+                ForEach(recipes.allRecipes.prefix(6)) { recipe in
+                    let lut = FilmLUTLibrary.lut(by: recipe.lutID)
+                    let isSelected = camera.selectedLUTID == recipe.lutID && camera.aspectRatioMode == recipe.aspectRatio
+                    Button {
+                        camera.applyRecipe(recipe)
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 11) {
+                            Circle()
+                                .fill(
+                                    Color(
+                                        red: lut?.swatchR ?? 0.5,
+                                        green: lut?.swatchG ?? 0.7,
+                                        blue: lut?.swatchB ?? 0.85
+                                    )
+                                )
+                                .frame(width: 14, height: 14)
+                                .overlay(Circle().stroke(Color.white.opacity(0.55), lineWidth: 0.8))
 
-    private func masterCard(_ master: MasterStyle) -> some View {
-        let isLocked = camera.masterSelection.manualMaster?.id == master.id
-        let isAutoActive = camera.masterSelection.isAuto && camera.feedback.activeMaster.id == master.id
-        let rgb = master.tonePreset.swatchRGB
-        let toneColor = Color(red: rgb.0, green: rgb.1, blue: rgb.2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(recipe.name)
+                                    .font(.system(size: 13.5, weight: .bold))
+                                    .foregroundColor(.white)
+                                Text("\(lut?.localizedName ?? recipe.lutID) · \(recipe.aspectRatio.rawValue)")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white.opacity(0.62))
+                                    .lineLimit(1)
+                            }
 
-        return Button {
-            camera.selectMaster(master)
-            dismiss()
-        } label: {
-            VStack(alignment: .leading, spacing: 9) {
-                HStack(alignment: .top, spacing: 10) {
-                    // 黑白蓝瑞士极简大师矢量构图缩略示意图
-                    MasterGeometrySchematicView(
-                        geometry: master.overlayGeometry,
-                        preferredAnchor: master.preferredAnchor,
-                        accent: guideAccent
-                    )
-                    .frame(width: 48, height: 36)
+                            Spacer()
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(master.name)
-                                .font(.system(size: 16, weight: .bold))
-                                .foregroundColor(.white)
-
-                            Text(master.origin)
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundColor(guideAccent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(guideAccent.opacity(0.16))
-                                .clipShape(Capsule())
-
-                            if isLocked {
-                                Text("已锁定")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(.black)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(guideAccent)
-                                    .clipShape(Capsule())
-                            } else if isAutoActive {
-                                Text("AI 推荐中")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(.black)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(optimalColor)
+                            if isSelected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundColor(optimalColor)
+                            } else {
+                                Text(loc.t("套用", en: "Apply", ja: "適用"))
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(optimalColor)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(guideAccent.opacity(0.16))
                                     .clipShape(Capsule())
                             }
                         }
-
-                        Text(master.schoolTitle)
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.88))
-                    }
-
-                    Spacer()
-
-                    // 影调色卡 + 画幅标签
-                    VStack(alignment: .trailing, spacing: 4) {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(toneColor)
-                                .frame(width: 9, height: 9)
-                                .overlay(Circle().stroke(Color.white.opacity(0.5), lineWidth: 0.6))
-                            Text(master.tonePreset.rawValue)
-                                .font(.system(size: 10.5, weight: .medium))
-                                .foregroundColor(.white.opacity(0.82))
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.08))
-                        .clipShape(Capsule())
-
-                        Text("画幅 \(master.preferredAspectRatio.rawValue)")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundColor(.white.opacity(0.55))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .gsLiquidGlassCard(cornerRadius: 14, highlighted: isSelected, tintOpacity: 0.42, shadowRadius: 8)
                     }
                 }
-
-                Text(master.philosophy)
-                    .font(.system(size: 12.5))
-                    .foregroundColor(.white.opacity(0.72))
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                HStack(spacing: 6) {
-                    Image(systemName: "viewfinder")
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundColor(guideAccent)
-                    Text(master.shootingTip)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundColor(guideAccent.opacity(0.95))
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(guideAccent.opacity(0.10))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
             }
-            .padding(14)
-            .gsLiquidGlassCard(cornerRadius: 18, highlighted: isLocked || isAutoActive, tintOpacity: isLocked ? 0.54 : 0.44, shadowRadius: 10)
         }
     }
-}
 
-/// 极简黑白蓝大师矢量构图缩略示意图（嵌入 24 位大师卡片中，一眼看懂黄金排布）
-private struct MasterGeometrySchematicView: View {
-    let geometry: MasterOverlayGeometry
-    let preferredAnchor: CGPoint?
-    let accent: Color
+    private func symbol(for rule: CompositionRule) -> String {
+        switch rule {
+        case .auto: return "sparkles"
+        case .goldenSpiral: return "hurricane"
+        case .negativeSpace: return "rectangle.inset.filled"
+        case .frameInFrame: return "viewfinder"
+        case .diagonal: return "line.diagonal"
+        case .symmetry: return "align.horizontal.center"
+        case .leadingLines: return "point.topleft.down.curvedto.point.bottomright.up"
+        case .ruleOfThirds: return "grid"
+        }
+    }
 
-    var body: some View {
-        Canvas { ctx, size in
-            let rect = CGRect(origin: .zero, size: size).insetBy(dx: 1, dy: 1)
-            ctx.fill(Path(roundedRect: rect, cornerRadius: 5), with: .color(Color.black.opacity(0.55)))
-            ctx.stroke(Path(roundedRect: rect, cornerRadius: 5), with: .color(Color.white.opacity(0.22)), lineWidth: 0.8)
-
-            let lineCol = Color.white.opacity(0.38)
-            var p = Path()
-
-            switch geometry {
-            case .horizonSplit(let ratio, _, _):
-                let y = size.height * ratio
-                p.move(to: CGPoint(x: 3, y: y))
-                p.addLine(to: CGPoint(x: size.width - 3, y: y))
-                ctx.stroke(p, with: .color(accent.opacity(0.85)), lineWidth: 1.2)
-
-            case .goldenTriangle:
-                p.move(to: CGPoint(x: 3, y: size.height - 3))
-                p.addLine(to: CGPoint(x: size.width - 3, y: 3))
-                p.move(to: CGPoint(x: 3, y: 3))
-                p.addLine(to: CGPoint(x: size.width * 0.62, y: size.height * 0.44))
-                ctx.stroke(p, with: .color(lineCol), lineWidth: 0.9)
-
-            case .dynamicDiagonalSlash:
-                p.move(to: CGPoint(x: 3, y: size.height - 3))
-                p.addLine(to: CGPoint(x: size.width - 3, y: 3))
-                ctx.stroke(p, with: .color(accent.opacity(0.8)), lineWidth: 1.1)
-
-            case .centerAxisStrict:
-                p.move(to: CGPoint(x: size.width * 0.5, y: 3))
-                p.addLine(to: CGPoint(x: size.width * 0.5, y: size.height - 3))
-                p.move(to: CGPoint(x: 3, y: size.height * 0.5))
-                p.addLine(to: CGPoint(x: size.width - 3, y: size.height * 0.5))
-                ctx.stroke(p, with: .color(accent.opacity(0.8)), lineWidth: 1.0)
-
-            case .layeredForeground:
-                for ratio in [0.35, 0.72] as [CGFloat] {
-                    p.move(to: CGPoint(x: 3, y: size.height * ratio))
-                    p.addLine(to: CGPoint(x: size.width - 3, y: size.height * ratio))
-                }
-                ctx.stroke(p, with: .color(lineCol), lineWidth: 0.9)
-
-            case .eyeLevelBand(let yRatio):
-                let y = size.height * yRatio
-                p.move(to: CGPoint(x: 3, y: y))
-                p.addLine(to: CGPoint(x: size.width - 3, y: y))
-                ctx.stroke(p, with: .color(accent.opacity(0.85)), lineWidth: 1.2)
-
-            case .architecturalGrid:
-                for i in 1...3 {
-                    let x = size.width * CGFloat(i) / 4.0
-                    p.move(to: CGPoint(x: x, y: 3))
-                    p.addLine(to: CGPoint(x: x, y: size.height - 3))
-                }
-                ctx.stroke(p, with: .color(lineCol), lineWidth: 0.8)
-
-            case .standard:
-                for i in 1...2 {
-                    let x = size.width * CGFloat(i) / 3.0
-                    let y = size.height * CGFloat(i) / 3.0
-                    p.move(to: CGPoint(x: x, y: 3)); p.addLine(to: CGPoint(x: x, y: size.height - 3))
-                    p.move(to: CGPoint(x: 3, y: y)); p.addLine(to: CGPoint(x: size.width - 3, y: y))
-                }
-                ctx.stroke(p, with: .color(lineCol), lineWidth: 0.8)
-            }
-
-            let anchor = preferredAnchor ?? CGPoint(x: 0.618, y: 0.382)
-            let pt = CGPoint(x: anchor.x * size.width, y: anchor.y * size.height)
-            let dotRect = CGRect(x: pt.x - 3.2, y: pt.y - 3.2, width: 6.4, height: 6.4)
-            ctx.fill(Path(ellipseIn: dotRect), with: .color(accent))
+    private func subtitle(for rule: CompositionRule) -> String {
+        switch rule {
+        case .auto: return loc.t("全域美学自动", en: "Auto Universal", ja: "全域自動")
+        case .goldenSpiral: return loc.t("斐波那契螺旋", en: "Fibonacci", ja: "黄金螺旋")
+        case .negativeSpace: return loc.t("呼吸感留白", en: "Breathing Room", ja: "余白美")
+        case .frameInFrame: return loc.t("门窗纵深框景", en: "Depth Frame", ja: "額縁構図")
+        case .diagonal: return loc.t("动态张力斜线", en: "Dynamic Slash", ja: "対角線")
+        case .symmetry: return loc.t("中轴镜像平衡", en: "Center Axis", ja: "対称軸")
+        case .leadingLines: return loc.t("透视汇聚引导", en: "Perspective", ja: "誘導線")
+        case .ruleOfThirds: return loc.t("经典九宫焦点", en: "Classic 3×3", ja: "三分割")
         }
     }
 }

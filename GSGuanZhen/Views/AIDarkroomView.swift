@@ -275,7 +275,7 @@ struct AIDarkroomView: View {
                     Image(systemName: "wand.and.stars")
                         .font(.system(size: 40))
                         .foregroundColor(iceBlue)
-                    Text(loc.t("导入手机相册旧照，让 AI 大师拯救废片", en: "Import any photo for AI Master Re-composition", ja: "写真を読み込みAI巨匠が再構図・現像"))
+                    Text(loc.t("导入手机相册旧照，GS 全域美学一键重构图与显影", en: "Import any photo for GS Universal Re-composition", ja: "写真を読み込みGS全域美学で再構図・現像"))
                         .font(.system(size: 14, weight: .medium))
                         .foregroundColor(.white.opacity(0.78))
                     PhotosPicker(selection: $pickerItem, matching: .images) {
@@ -377,7 +377,7 @@ struct AIDarkroomView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "crop.rotate")
-                        Text(loc.t("大师裁切", en: "Re-Crop", ja: "再構図"))
+                        Text(loc.t("智能重构", en: "Re-Crop", ja: "再構図"))
                     }
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundColor(aiSmartMasterCrop ? deepInk : .white.opacity(0.88))
@@ -732,7 +732,7 @@ struct AIDarkroomView: View {
                 aperture: use3DBokeh ? "f/\(String(format: "%.1f", fStop))" : "f/1.8",
                 shutterSpeed: "1/125s",
                 iso: 100,
-                masterName: use3DBokeh ? "3D Optical Darkroom" : (smartCrop ? "AI Master Crop" : "AI Darkroom"),
+                masterName: use3DBokeh ? "3D Optical Darkroom" : (smartCrop ? "GS Universal Crop" : "GS Darkroom"),
                 lutName: lutName,
                 compositionScore: diagScore > 0 ? diagScore : 94,
                 masterCritique: "",

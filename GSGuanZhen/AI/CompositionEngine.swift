@@ -120,7 +120,7 @@ final class CompositionEngine {
             smoothedBox = nil
         }
 
-        // 5. 世界摄影大师匹配（真时间戳 0.85s 滞回防抖）
+        // 5. GS 全域摄影美学引擎匹配（真时间戳 0.85s 滞回防抖，融合千类场景模型 AestheticSceneNet）
         let activeMaster: MasterStyle
         let isAutoMaster: Bool
         switch masterSelection {
@@ -134,7 +134,8 @@ final class CompositionEngine {
                 gaze: gazeDirection,
                 frameBox: smoothedBox,
                 lighting: vision.lighting,
-                isTopDown: horizon.isTopDown
+                isTopDown: horizon.isTopDown,
+                aestheticDiagnosis: vision.aestheticDiagnosis
             )
             activeMaster = stabilizeAutoMaster(candidate: candidate, now: now)
             isAutoMaster = true
@@ -207,6 +208,7 @@ final class CompositionEngine {
                     lighting: vision.lighting,
                     segmentation: vision.segmentation,
                     detectedElements: detectedElements,
+                    aestheticDiagnosis: vision.aestheticDiagnosis,
                     now: now
                 )
             }
@@ -221,6 +223,7 @@ final class CompositionEngine {
                 lighting: vision.lighting,
                 segmentation: vision.segmentation,
                 detectedElements: detectedElements,
+                aestheticDiagnosis: vision.aestheticDiagnosis,
                 now: now
             )
         }
@@ -355,7 +358,8 @@ final class CompositionEngine {
             lockedTargetLabel: vision.lockedObjectLabel,
             subjectLabel: subjectLabel,
             primaryHint: primaryHint,
-            secondaryHint: secondaryHint
+            secondaryHint: secondaryHint,
+            aestheticDiagnosis: vision.aestheticDiagnosis
         )
     }
 
@@ -585,6 +589,7 @@ final class CompositionEngine {
         lighting: LightingDiagnosis,
         segmentation: SemanticSegmentationSummary,
         detectedElements: [SemanticTag],
+        aestheticDiagnosis: AestheticSceneDiagnosis,
         now: CFTimeInterval
     ) -> CompositionFeedback {
         let angleAbs = abs(horizon.rollDegrees)
@@ -664,7 +669,8 @@ final class CompositionEngine {
             lockedTargetLabel: nil,
             subjectLabel: nil,
             primaryHint: primaryHint,
-            secondaryHint: secondaryHint
+            secondaryHint: secondaryHint,
+            aestheticDiagnosis: aestheticDiagnosis
         )
     }
 

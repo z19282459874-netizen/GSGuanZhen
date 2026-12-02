@@ -186,7 +186,7 @@ final class AestheticSceneAnalyzer {
         case 452, 515, 610, 614, 655, 797, 834, 841, 869:
             return (loc.t("胶片人像氛围", en: "Editorial Portrait", ja: "ポートレート"), "kodak_portra_800")
         default:
-            return (loc.t("大师纪实光影", en: "Documentary Light", ja: "ドキュメンタリー"), "fuji_classic_chrome")
+            return (loc.t("纪实人文光影", en: "Documentary Light", ja: "ドキュメンタリー"), "fuji_classic_chrome")
         }
     }
 }

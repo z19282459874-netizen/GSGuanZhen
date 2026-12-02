@@ -89,7 +89,9 @@ struct ContentView: View {
             AIDarkroomView(initialImage: darkroomInitialImage ?? camera.lastCapturedImage)
         }
         .sheet(isPresented: $showMasterLibrary) {
-            MasterLibrarySheet(camera: camera)
+            MasterLibrarySheet(camera: camera, onOpenFullRecipes: {
+                showRecipeSheet = true
+            })
         }
         .sheet(isPresented: $showRecipeSheet) {
             RecipeSheetView(camera: camera)
@@ -125,10 +127,10 @@ struct ContentView: View {
                 }
             )
             .masterTonePreview(
-                lutID: camera.selectedLUTID,
-                preset: camera.feedback.activeMaster.tonePreset,
+                lutID: camera.resolvedEffectiveLook().lutID,
+                preset: camera.resolvedEffectiveLook().fallbackPreset,
                 optics: camera.filmOptics,
-                isEnabled: camera.isMasterToneEnabled && !camera.shouldUseMetalLUTOverlay
+                isEnabled: camera.resolvedEffectiveLook().isColorActive && !camera.shouldUseMetalLUTOverlay
             )
             .ignoresSafeArea()
             .gesture(
@@ -529,70 +531,94 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 底部控制栏（大师流 + 极简水平模式条 + 严格对称快门控制台）
-
-    private var orderedQuickMasters: [MasterStyle] {
-        let activeDomain = camera.feedback.activeMaster.domain
-        let sameDomain = MasterPhotographyLibrary.allMasters.filter { $0.domain == activeDomain }
-        let others = MasterPhotographyLibrary.allMasters.filter { $0.domain != activeDomain }
-        return sameDomain + others
-    }
+    // MARK: - 底部控制栏（纯净胶片 LUT 快捷条 + 极简水平模式条 + 严格对称快门控制台）
 
     private var bottomControlPanel: some View {
         VStack(spacing: 10) {
-            // 1. 极简透明大师快捷流
+            // 1. 纯净电影胶片 LUT 快捷流（原片自然 · AI 自动配片 · 48 款电影胶片，零大师署名）
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 7) {
-                    let isAuto = camera.masterSelection.isAuto
+                    let isNatural = (camera.selectedLUTID == nil && !camera.isAutoFilmLookEnabled) || !camera.isMasterToneEnabled
+                    let isAIAutoFilm = (camera.selectedLUTID == nil && camera.isAutoFilmLookEnabled && camera.isMasterToneEnabled)
+
+                    // 原片自然
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
-                            camera.selectMaster(nil)
+                            camera.selectedLUTID = nil
+                            camera.isAutoFilmLookEnabled = false
+                        }
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Text(loc.t("原片", en: "Natural", ja: "原色"))
+                            .font(.system(size: 11, weight: isNatural ? .bold : .medium))
+                            .foregroundColor(isNatural ? GSTheme.deepInk : .white.opacity(0.86))
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5.5)
+                            .background {
+                                if isNatural {
+                                    Capsule().fill(GSTheme.lakeGradient)
+                                } else {
+                                    Capsule().fill(GSTheme.smokedGlassBase.opacity(0.45))
+                                }
+                            }
+                            .overlay(
+                                Capsule().stroke(isNatural ? GSTheme.lakeMist.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 0.75)
+                            )
+                            .clipShape(Capsule())
+                    }
+
+                    // 可选 AI 自动配片（由 102MB AestheticSceneNet 千类场景驱动）
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            camera.selectedLUTID = nil
+                            camera.isAutoFilmLookEnabled = true
+                            camera.isMasterToneEnabled = true
                         }
                         AcousticHapticEngine.shared.playDialTick()
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "sparkles")
-                                .font(.system(size: 10, weight: .semibold))
-                            Text(loc.t("AI 自动", en: "AI Auto", ja: "AI 自動"))
-                                .font(.system(size: 11, weight: isAuto ? .bold : .medium))
+                                .font(.system(size: 9.5, weight: .semibold))
+                            Text(loc.t("AI 配片", en: "AI Film", ja: "AI 配片"))
+                                .font(.system(size: 11, weight: isAIAutoFilm ? .bold : .medium))
                         }
-                        .foregroundColor(isAuto ? GSTheme.deepInk : .white.opacity(0.86))
+                        .foregroundColor(isAIAutoFilm ? GSTheme.deepInk : .white.opacity(0.86))
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5.5)
                         .background {
-                            if isAuto {
+                            if isAIAutoFilm {
                                 Capsule().fill(GSTheme.lakeGradient)
                             } else {
                                 Capsule().fill(GSTheme.smokedGlassBase.opacity(0.45))
                             }
                         }
-                        .overlay {
-                            Capsule()
-                                .stroke(
-                                    isAuto ? GSTheme.lakeMist.opacity(0.8) : Color.white.opacity(0.14),
-                                    lineWidth: 0.75
-                                )
-                        }
+                        .overlay(
+                            Capsule().stroke(isAIAutoFilm ? GSTheme.lakeMist.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 0.75)
+                        )
                         .clipShape(Capsule())
                     }
 
-                    ForEach(orderedQuickMasters) { master in
-                        let isSelected = camera.masterSelection.manualMaster?.id == master.id
-                        let isAutoHighlighted = isAuto && camera.feedback.activeMaster.id == master.id
+                    // 48 款 3D 电影胶片 LUT
+                    ForEach(FilmLUTLibrary.allLUTs) { lut in
+                        let isSelected = (camera.selectedLUTID == lut.id && camera.isMasterToneEnabled)
+                        let isAIRecommended = isAIAutoFilm && (camera.resolvedEffectiveLook().lutID == lut.id)
                         Button {
                             withAnimation(.easeInOut(duration: 0.18)) {
-                                camera.selectMaster(master)
+                                camera.selectedLUTID = lut.id
+                                camera.isAutoFilmLookEnabled = false
+                                camera.isMasterToneEnabled = true
                             }
                             AcousticHapticEngine.shared.playDialTick()
                         } label: {
-                            HStack(spacing: 4) {
-                                Text(master.name)
-                                    .font(.system(size: 11, weight: (isSelected || isAutoHighlighted) ? .semibold : .regular))
-                                Text(master.domain.rawValue)
-                                    .font(.system(size: 9, weight: .medium))
-                                    .opacity(isSelected ? 0.78 : 0.56)
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(Color(red: lut.swatchR, green: lut.swatchG, blue: lut.swatchB))
+                                    .frame(width: 7, height: 7)
+                                    .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 0.5))
+                                Text(lut.localizedName)
+                                    .font(.system(size: 11, weight: (isSelected || isAIRecommended) ? .semibold : .regular))
                             }
-                            .foregroundColor(isSelected ? GSTheme.deepInk : (isAutoHighlighted ? GSTheme.lakeMist : .white.opacity(0.84)))
+                            .foregroundColor(isSelected ? GSTheme.deepInk : (isAIRecommended ? GSTheme.lakeMist : .white.opacity(0.84)))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 5.5)
                             .background {
@@ -600,21 +626,20 @@ struct ContentView: View {
                                     Capsule().fill(GSTheme.lakeGradient)
                                 } else {
                                     Capsule().fill(
-                                        isAutoHighlighted
+                                        isAIRecommended
                                             ? GSTheme.lakePrimary.opacity(0.18)
                                             : GSTheme.smokedGlassBase.opacity(0.42)
                                     )
                                 }
                             }
-                            .overlay {
-                                Capsule()
-                                    .stroke(
-                                        isSelected
-                                            ? GSTheme.lakeMist.opacity(0.85)
-                                            : (isAutoHighlighted ? GSTheme.lakeMist.opacity(0.55) : Color.white.opacity(0.12)),
-                                        lineWidth: 0.75
-                                    )
-                            }
+                            .overlay(
+                                Capsule().stroke(
+                                    isSelected
+                                        ? GSTheme.lakeMist.opacity(0.85)
+                                        : (isAIRecommended ? GSTheme.lakeMist.opacity(0.55) : Color.white.opacity(0.12)),
+                                    lineWidth: 0.75
+                                )
+                            )
                             .clipShape(Capsule())
                         }
                     }

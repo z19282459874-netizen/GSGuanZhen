@@ -1,16 +1,16 @@
 import CoreGraphics
 import Foundation
 
-/// 8 大世界摄影大师拍摄题材领域
+/// 8 大全题材摄影美学领域（融合全球摄影史共通视觉法则）
 enum MasterSubjectDomain: String, CaseIterable, Identifiable {
-    case mountain = "拍山"
+    case mountain = "山岳风光"
     case waterSea = "水与海"
     case skyCloud = "天与云"
-    case portrait = "拍人像"
-    case street = "街拍人文"
-    case animal = "拍动物"
-    case stillLife = "物体静物"
-    case architecture = "拍建筑"
+    case portrait = "情绪人像"
+    case street = "纪实街拍"
+    case animal = "生态萌宠"
+    case stillLife = "静物器物"
+    case architecture = "建筑空间"
 
     var id: String { rawValue }
 
@@ -28,24 +28,24 @@ enum MasterSubjectDomain: String, CaseIterable, Identifiable {
     }
 }
 
-/// 大师专属影调预设（同时驱动 60fps 预览氛围与成片 CoreImage 渲染）
+/// 纯净光学影调预设（仅作为未选 3D LUT 且开启 AI 自动配片时的回退影调，全站无个人署名）
 enum MasterTonePreset: String, CaseIterable, Identifiable, Equatable {
     case natural = "原片自然"
-    case adamsNoir = "亚当斯黑白"
-    case fanHoNoir = "何藩戏剧黑白"
-    case silverMinimal = "银盐极简灰"
+    case adamsNoir = "高反差银盐黑白"
+    case fanHoNoir = "戏剧明暗黑白"
+    case silverMinimal = "极简银灰"
     case inkWash = "东方水墨青"
-    case japaneseAiry = "日系空气感"
-    case kodachrome = "柯达暖胶片"
+    case japaneseAiry = "空气感清透"
+    case kodachrome = "经典暖胶片"
     case warmFilm = "古典油画暖"
-    case turnerGold = "透纳霞光金"
-    case shinkaiSky = "晴空动漫蓝"
+    case turnerGold = "霞光鎏金"
+    case shinkaiSky = "晴空通透蓝"
     case coastalVivid = "海岸蔚蓝"
-    case nordicEpic = "北欧史诗冷"
-    case kennaMist = "迷雾静谧冷"
+    case nordicEpic = "冷峻史诗蓝"
+    case kennaMist = "静谧晨雾冷"
     case cinematicTealOrange = "电影青橙"
-    case morandiMuted = "莫兰迪低饱和"
-    case wesPastel = "韦斯粉彩"
+    case morandiMuted = "低饱和柔和"
+    case wesPastel = "复古粉彩"
 
     var id: String { rawValue }
 
@@ -81,28 +81,29 @@ enum MasterTonePreset: String, CaseIterable, Identifiable, Equatable {
     }
 }
 
-/// 大师专属取景器矢量几何骨架
+/// 取景器矢量构图几何骨架
 enum MasterOverlayGeometry: Equatable {
     case standard(CompositionRule)
-    /// 定制地平线分割（如杉本博司 0.50 中分、透纳 0.76 低地平线大天空、郎静山 0.66 下三分山水大留白）
+    /// 定制地平线分割（0.50 极简中分、0.76 低地平线戏剧天幕、0.66 下三分东方留白）
     case horizonSplit(ratio: CGFloat, upperLabel: String, lowerLabel: String)
-    /// 莫兰迪 / 古典静物黄金三角稳定构图
+    /// 古典静物黄金三角稳定构图
     case goldenTriangle
-    /// 何藩戏剧光影斜切与暗部框景
+    /// 戏剧光影斜切与暗部框景
     case dynamicDiagonalSlash
-    /// 韦斯·安德森绝对中轴强迫症对称（双轴+中心十字靶心）
+    /// 绝对中轴对称（双轴+中心十字靶心）
     case centerAxisStrict
-    /// 安塞尔·亚当斯 / 索尔·莱特三层纵深（前景锚点 - 中景主体 - 远景天空）
+    /// 三层纵深（前景锚点 - 中景主体 - 远景天空）
     case layeredForeground
-    /// 岩合光昭 / 国家地理动物齐眼平视水平带
+    /// 生态/萌宠齐眼平视水平带
     case eyeLevelBand(y: CGFloat)
-    /// 格尔斯基 / 包豪斯建筑平行秩序网格
+    /// 建筑平行秩序网格
     case architecturalGrid
 }
 
-/// 单条世界摄影大师风格定义
+/// 单条 GS 全域融合美学语法定义（内部由 GS 全域美学大脑自动调度，对外不署任何个人名字）
 struct MasterStyle: Identifiable, Equatable {
     let id: String
+    /// 对外展示的纯净构图语法名称（4 字以内，用于 AI 胶囊与水印）
     let name: String
     let origin: String
     let schoolTitle: String
@@ -117,19 +118,20 @@ struct MasterStyle: Identifiable, Equatable {
     let triggerElementIDs: [String]
 }
 
-/// 世界各国摄影大师构图与影调知识库（24 位代表大师，覆盖 8 大全题材）
+/// GS 观帧 v5.1 全域摄影美学引擎（Universal Photography Aesthetic Engine）
+/// 融合全球摄影史共通的构图几何、负空间节奏、光影层次与千类场景语义，彻底去个人署名化。
 enum MasterPhotographyLibrary {
 
     static let allMasters: [MasterStyle] = [
-        // MARK: - 1. 拍山（Mountain）
+        // MARK: - 1. 山岳风光（Mountain）
         MasterStyle(
             id: "ansel_adams",
-            name: "安塞尔·亚当斯",
-            origin: "美国",
-            schoolTitle: "区域曝光·三层纵深山岳",
+            name: "三层纵深",
+            origin: "全域美学",
+            schoolTitle: "三层纵深·大画幅山岳",
             domain: .mountain,
-            philosophy: "前景岩石锚定、中景山脊起伏、远景云天高光不过曝，以大画幅庄严感定格山河永恒。",
-            shootingTip: "亚当斯法：下层找前景锚石，中层压山脊，守住高光云层细节",
+            philosophy: "前景岩石锚定、中景山脊起伏、远景云天高光克制，以大画幅空间层次定格山河秩序。",
+            shootingTip: "下层找前景锚点，中层压实山脊，保留高光云层细节",
             baseRule: .leadingLines,
             overlayGeometry: .layeredForeground,
             preferredAspectRatio: .full,
@@ -139,12 +141,12 @@ enum MasterPhotographyLibrary {
         ),
         MasterStyle(
             id: "lang_jingshan",
-            name: "郎静山",
-            origin: "中国",
-            schoolTitle: "东方水墨·三远留白",
+            name: "东方留白",
+            origin: "全域美学",
+            schoolTitle: "三远留白·云雾山水",
             domain: .mountain,
-            philosophy: "取法中国山水画高远、平远、深远意境，大片天空与云雾留白，群峰轻落画面下三分之一。",
-            shootingTip: "郎静山法：山峰压低至下三分线，上方留足云雾水墨呼吸感",
+            philosophy: "大片天空与云雾留白，群峰轻落画面下三分之一，营造松弛悠远的呼吸感。",
+            shootingTip: "山峰压低至下三分线，上方留足云雾呼吸空间",
             baseRule: .negativeSpace,
             overlayGeometry: .horizonSplit(ratio: 0.66, upperLabel: "云天留白 2/3", lowerLabel: "山峦意境 1/3"),
             preferredAspectRatio: .wide16x9,
@@ -154,12 +156,12 @@ enum MasterPhotographyLibrary {
         ),
         MasterStyle(
             id: "max_rive",
-            name: "马克斯·里夫",
-            origin: "荷兰/北欧",
-            schoolTitle: "史诗广角·前景引导冲锋",
+            name: "史诗引导",
+            origin: "全域美学",
+            schoolTitle: "广角透视·前景引导",
             domain: .mountain,
-            philosophy: "用超广角低机位贴近溪流、山脊或公路，借强烈透视引导线把视线推向远方主峰。",
-            shootingTip: "史诗风光法：切 0.5x 低机位，让前景线条从底角冲向主峰",
+            philosophy: "低机位贴近溪流、山脊或道路，借强烈透视引导线把视线推向远方主峰。",
+            shootingTip: "切 0.5x 低机位，让前景线条从底角汇向远方主峰",
             baseRule: .leadingLines,
             overlayGeometry: .standard(.leadingLines),
             preferredAspectRatio: .cinema235,
@@ -168,17 +170,17 @@ enum MasterPhotographyLibrary {
             triggerElementIDs: ["mountain", "valley", "leading", "waterfall"]
         ),
 
-        // MARK: - 2. 拍水与海（Water & Sea）
+        // MARK: - 2. 水与海（Water & Sea）
         MasterStyle(
             id: "hiroshi_sugimoto",
-            name: "杉本博司",
-            origin: "日本",
-            schoolTitle: "极简海景·绝对中分禅意",
+            name: "极简中分",
+            origin: "全域美学",
+            schoolTitle: "极简海景·绝对中分",
             domain: .waterSea,
-            philosophy: "海平线严丝合缝切割画面正中 50%，天空与大海 1:1 绝对对称，摒弃一切杂物只留时间。",
-            shootingTip: "杉本博司法：死锁 0° 水平，将海平线压在正中 50% 虚线",
+            philosophy: "海平线严丝合缝切割画面正中 50%，天空与水面 1:1 绝对均衡，摒弃杂物只留时间。",
+            shootingTip: "保持 0° 水平，将海平线压在正中 50% 基准线",
             baseRule: .symmetry,
-            overlayGeometry: .horizonSplit(ratio: 0.50, upperLabel: "天 50%", lowerLabel: "海 50%"),
+            overlayGeometry: .horizonSplit(ratio: 0.50, upperLabel: "天 50%", lowerLabel: "水 50%"),
             preferredAspectRatio: .full,
             tonePreset: .silverMinimal,
             preferredAnchor: CGPoint(x: 0.5, y: 0.5),
@@ -186,27 +188,27 @@ enum MasterPhotographyLibrary {
         ),
         MasterStyle(
             id: "michael_kenna",
-            name: "迈克尔·肯纳",
-            origin: "英国",
-            schoolTitle: "孤寂水面·极简诗意留白",
+            name: "静谧留白",
+            origin: "全域美学",
+            schoolTitle: "孤寂水面·诗意负空间",
             domain: .waterSea,
-            philosophy: "于静谧水面或晨雾中寻找孤立的木桩、孤舟或小岛，以大面积平静留白谱写视觉俳句。",
-            shootingTip: "肯纳法：锁定水面孤立主体居黄金角，四周留出大片平静水面",
+            philosophy: "于静谧水面或晨雾中寻找孤立主体，以大面积平静留白谱写视觉俳句。",
+            shootingTip: "将水面孤立主体置入黄金点，四周留出大片平静水面",
             baseRule: .negativeSpace,
             overlayGeometry: .standard(.negativeSpace),
             preferredAspectRatio: .full,
-            tonePreset: .KennaMistCompat,
+            tonePreset: .kennaMist,
             preferredAnchor: CGPoint(x: 0.34, y: 0.62),
             triggerElementIDs: ["lake", "fog", "boat", "water"]
         ),
         MasterStyle(
             id: "peter_lik",
-            name: "彼得·里克",
-            origin: "澳大利亚",
-            schoolTitle: "黄金螺旋·海岸礁石浪花",
+            name: "黄金螺旋",
+            origin: "全域美学",
+            schoolTitle: "黄金螺旋·海岸浪线",
             domain: .waterSea,
-            philosophy: "顺着海岸曲线、浪花弧度或瀑布水流构建黄金螺旋，将视觉能量汇入远方海天交点。",
-            shootingTip: "海岸螺旋法：让浪花弧线或岸线沿黄金螺旋卷入主礁石",
+            philosophy: "顺着海岸曲线、浪花弧度或水流构建黄金螺旋，将视觉能量汇入远方交点。",
+            shootingTip: "让岸线或浪花弧线沿黄金螺旋自然卷入视觉焦点",
             baseRule: .goldenSpiral,
             overlayGeometry: .standard(.goldenSpiral),
             preferredAspectRatio: .wide16x9,
@@ -215,15 +217,15 @@ enum MasterPhotographyLibrary {
             triggerElementIDs: ["sea", "beach", "waterfall", "river"]
         ),
 
-        // MARK: - 3. 拍天与云（Sky & Cloud）
+        // MARK: - 3. 天与云（Sky & Cloud）
         MasterStyle(
             id: "jmw_turner",
-            name: "J.M.W. 透纳",
-            origin: "英国",
-            schoolTitle: "戏剧云天·低地平线光幕",
+            name: "戏剧天幕",
+            origin: "全域美学",
+            schoolTitle: "低地平线·戏剧云海",
             domain: .skyCloud,
-            philosophy: "将地平线大幅压低至画面底部 1/4，把近八成空间献给翻涌云海、霞光与耶稣光。",
-            shootingTip: "透纳法：把地面压至底线以下，让 3/4 画面完全呈现云霞层次",
+            philosophy: "将地平线大幅压低至画面底部 1/4，把近八成空间献给翻涌云海与霞光层次。",
+            shootingTip: "把地面压至底线以下，让 3/4 画面完整呈现云霞层次",
             baseRule: .ruleOfThirds,
             overlayGeometry: .horizonSplit(ratio: 0.76, upperLabel: "戏剧天幕 3/4", lowerLabel: "大地剪影 1/4"),
             preferredAspectRatio: .wide16x9,
@@ -233,12 +235,12 @@ enum MasterPhotographyLibrary {
         ),
         MasterStyle(
             id: "alfred_stieglitz",
-            name: "斯蒂格利茨",
-            origin: "美国",
-            schoolTitle: "云朵等价物·纯粹天幕",
+            name: "纯净云幕",
+            origin: "全域美学",
+            schoolTitle: "仰拍天幕·云朵抽象",
             domain: .skyCloud,
-            philosophy: "彻底舍弃地面参照物，将镜头直接仰向天空，把云朵的明暗与形态当作情绪抽象画。",
-            shootingTip: "等价物法：大胆仰拍去掉地面杂物，让云团主峰落入螺旋焦点",
+            philosophy: "舍弃地面杂物，将镜头直接仰向天空，把云朵明暗与形态当作纯粹抽象画。",
+            shootingTip: "大胆仰拍避开杂物，让主云团落入螺旋视觉焦点",
             baseRule: .goldenSpiral,
             overlayGeometry: .standard(.goldenSpiral),
             preferredAspectRatio: .full,
@@ -248,247 +250,247 @@ enum MasterPhotographyLibrary {
         ),
         MasterStyle(
             id: "makoto_shinkai",
-            name: "新海诚流派",
-            origin: "日本",
-            schoolTitle: "晴空云塔·通透动漫光感",
+            name: "晴空光影",
+            origin: "全域美学",
+            schoolTitle: "通透晴空·高光云层",
             domain: .skyCloud,
-            philosophy: "低角度仰拍高耸积云与电线/屋檐剪影，清透蔚蓝与明艳光斑交织出青春电影感。",
-            shootingTip: "晴空动漫法：下边缘带一点屋檐或树梢剪影，上方留大片蓝天云塔",
-            baseRule: .diagonal,
-            overlayGeometry: .horizonSplit(ratio: 0.72, upperLabel: "晴空积云", lowerLabel: "地景剪影"),
+            philosophy: "用低角度轻带建筑屋檐或树梢作前景剪影，衬托立体通透的蓝天与积云。",
+            shootingTip: "下方带一点建筑或树梢剪影，上方留足通透云层",
+            baseRule: .ruleOfThirds,
+            overlayGeometry: .horizonSplit(ratio: 0.72, upperLabel: "通透晴空", lowerLabel: "剪影锚点"),
             preferredAspectRatio: .wide16x9,
             tonePreset: .shinkaiSky,
-            preferredAnchor: CGPoint(x: 0.5, y: 0.38),
-            triggerElementIDs: ["sky", "cloud", "sunlight"]
+            preferredAnchor: CGPoint(x: 0.5, y: 0.34),
+            triggerElementIDs: ["sky", "cloud", "sunlight", "architecture"]
         ),
 
-        // MARK: - 4. 拍人像（Portrait）
-        MasterStyle(
-            id: "rembrandt_vermeer",
-            name: "伦勃朗 · 维米尔",
-            origin: "荷兰",
-            schoolTitle: "古典黄金眼位·侧逆光肖像",
-            domain: .portrait,
-            philosophy: "让柔和窗光从侧方勾勒脸庞明暗过渡，眼睛精准落于上三分黄金交点，眼神方向留出呼吸。",
-            shootingTip: "古典肖像法：让人物脸微侧受光，眼睛精准压在上三分黄金点",
-            baseRule: .ruleOfThirds,
-            overlayGeometry: .standard(.ruleOfThirds),
-            preferredAspectRatio: .full,
-            tonePreset: .warmFilm,
-            preferredAnchor: nil,
-            triggerElementIDs: ["person"]
-        ),
+        // MARK: - 4. 情绪人像（Portrait）
         MasterStyle(
             id: "rinko_kawauchi",
-            name: "川内伦子 · 滨田英明",
-            origin: "日本",
-            schoolTitle: "日系空气感·松弛留白",
+            name: "空气人像",
+            origin: "全域美学",
+            schoolTitle: "视线留白·空气感人像",
             domain: .portrait,
-            philosophy: "不过度塞满画面，在清透柔光里把人物轻轻放于视线反侧，留出大量干净空气与微风感。",
-            shootingTip: "日系空气法：人物放黄金偏侧，面向留白区，轻盈不过度裁切",
+            philosophy: "顺着人物视线方向留出大片通透负空间，用轻盈光感记录细腻呼吸与情绪。",
+            shootingTip: "人物眼睛入上三分点，顺着视线方向留足呼吸留白",
             baseRule: .negativeSpace,
             overlayGeometry: .standard(.negativeSpace),
             preferredAspectRatio: .full,
             tonePreset: .japaneseAiry,
             preferredAnchor: nil,
-            triggerElementIDs: ["person", "flower", "sakura", "sky"]
+            triggerElementIDs: ["person", "face", "flower", "sunlight"]
+        ),
+        MasterStyle(
+            id: "rembrandt_vermeer",
+            name: "古典肖像",
+            origin: "全域美学",
+            schoolTitle: "侧光雕塑·黄金肖像",
+            domain: .portrait,
+            philosophy: "以自然侧光勾勒人物面部明暗过渡，眼神严密落于上三分交叉点，质感克制沉静。",
+            shootingTip: "面向窗户或侧光源，让眼神稳定落于上三分视觉焦点",
+            baseRule: .ruleOfThirds,
+            overlayGeometry: .standard(.ruleOfThirds),
+            preferredAspectRatio: .full,
+            tonePreset: .warmFilm,
+            preferredAnchor: CGPoint(x: 0.5, y: 0.34),
+            triggerElementIDs: ["person", "face"]
         ),
         MasterStyle(
             id: "annie_leibovitz",
-            name: "安妮·莱博维茨",
-            origin: "美国",
-            schoolTitle: "环境肖像·电影级叙事",
+            name: "环境人像",
+            origin: "全域美学",
+            schoolTitle: "电影叙事·环境人像",
             domain: .portrait,
-            philosophy: "退后一步让人与身处的空间平等对话，以 2.35:1 电影画幅和环境细节讲出人物故事。",
-            shootingTip: "环境肖像法：略退一步带出环境纵深，人物落入黄金螺旋叙事点",
-            baseRule: .goldenSpiral,
-            overlayGeometry: .standard(.goldenSpiral),
-            preferredAspectRatio: .cinema235,
+            philosophy: "让人物与宏大环境形成对话，用宽广景别交待空间故事，避免大头照式紧绷。",
+            shootingTip: "稍退一步带入环境纵深，让人物稳居三分线叙事位",
+            baseRule: .ruleOfThirds,
+            overlayGeometry: .standard(.ruleOfThirds),
+            preferredAspectRatio: .wide16x9,
             tonePreset: .cinematicTealOrange,
             preferredAnchor: nil,
-            triggerElementIDs: ["person", "architecture", "landscape"]
+            triggerElementIDs: ["person", "mountain", "sea", "architecture"]
         ),
 
-        // MARK: - 5. 拍街拍与人文（Street）
-        MasterStyle(
-            id: "fan_ho",
-            name: "何藩",
-            origin: "中国香港",
-            schoolTitle: "戏剧光影斜切·画中框景",
-            domain: .street,
-            philosophy: "善用斜射阳光切割几何暗影，借门框、廊柱或楼梯做框中框，静待孤立行人步入高光点。",
-            shootingTip: "何藩法：找斜切光影与暗部门框，等主体走进亮部几何交点",
-            baseRule: .frameInFrame,
-            overlayGeometry: .dynamicDiagonalSlash,
-            preferredAspectRatio: .full,
-            tonePreset: .fanHoNoir,
-            preferredAnchor: nil,
-            triggerElementIDs: ["street", "sunlight", "architecture", "person", "bridge"]
-        ),
+        // MARK: - 5. 纪实街拍（Street）
         MasterStyle(
             id: "cartier_bresson",
-            name: "布列松",
-            origin: "法国",
-            schoolTitle: "决定性瞬间·黄金螺旋几何",
+            name: "决定瞬间",
+            origin: "全域美学",
+            schoolTitle: "黄金螺旋·纪实瞬间",
             domain: .street,
-            philosophy: "在现实流动的几何骨架中预判黄金螺线交点，当人物姿态与背景线条呼应的一瞬果断按快门。",
-            shootingTip: "布列松法：先构好背景几何线条，等主体步入螺旋焦点瞬间抓拍",
+            philosophy: "以建筑几何与光影为舞台，静候人物走入黄金螺旋焦点的那一刻按下快门。",
+            shootingTip: "先稳住街道几何框架，静候主体步入黄金螺旋焦点",
             baseRule: .goldenSpiral,
             overlayGeometry: .standard(.goldenSpiral),
-            preferredAspectRatio: .full,
+            preferredAspectRatio: .leica3x2,
             tonePreset: .adamsNoir,
             preferredAnchor: nil,
             triggerElementIDs: ["street", "person", "vehicle", "bridge"]
         ),
         MasterStyle(
-            id: "saul_leiter",
-            name: "索尔·莱特",
-            origin: "美国",
-            schoolTitle: "前景遮挡层叠·色彩诗意",
+            id: "fan_ho",
+            name: "戏剧光影",
+            origin: "全域美学",
+            schoolTitle: "斜切光束·暗部框景",
             domain: .street,
-            philosophy: "主动利用玻璃、雨滴、墙壁或物体边缘遮挡画面一侧作为前景，主体藏于缝隙中更显神秘。",
-            shootingTip: "索尔·莱特法：靠近窗框/柱子做前景遮挡，从缝隙中捕捉主体",
+            philosophy: "借建筑阴影、门廊或斜射阳光切割画面，让孤立剪影步入高光窄带，张力十足。",
+            shootingTip: "利用暗部建筑或门框压边，让主体落入斜射高光区",
+            baseRule: .frameInFrame,
+            overlayGeometry: .dynamicDiagonalSlash,
+            preferredAspectRatio: .square1x1,
+            tonePreset: .fanHoNoir,
+            preferredAnchor: CGPoint(x: 0.38, y: 0.62),
+            triggerElementIDs: ["street", "person", "architecture", "sunlight"]
+        ),
+        MasterStyle(
+            id: "saul_leiter",
+            name: "霓虹纵深",
+            origin: "全域美学",
+            schoolTitle: "前景遮挡·城市多层纵深",
+            domain: .street,
+            philosophy: "善用玻璃倒影、车窗或街角遮挡作虚化前景，在层次叠加中捕捉克制的都市色彩。",
+            shootingTip: "侧身找玻璃或街角虚化前景，营造三层电影纵深",
             baseRule: .frameInFrame,
             overlayGeometry: .layeredForeground,
-            preferredAspectRatio: .full,
-            tonePreset: .kodachrome,
-            preferredAnchor: nil,
-            triggerElementIDs: ["street", "neon", "night", "vehicle", "person"]
+            preferredAspectRatio: .xpan65x24,
+            tonePreset: .cinematicTealOrange,
+            preferredAnchor: CGPoint(x: 0.62, y: 0.45),
+            triggerElementIDs: ["night", "neon", "street", "vehicle"]
         ),
 
-        // MARK: - 6. 拍动物与萌宠（Animal）
+        // MARK: - 6. 生态萌宠（Animal）
         MasterStyle(
             id: "mitsuaki_iwago",
-            name: "岩合光昭",
-            origin: "日本",
-            schoolTitle: "贴地平视·猫狗温情视界",
+            name: "平视灵动",
+            origin: "全域美学",
+            schoolTitle: "齐眼平视·萌宠纪实",
             domain: .animal,
-            philosophy: "放低手机到与猫狗眼睛完全齐平的高度，告别居高临下俯拍，以平等视角捕捉灵动神态。",
-            shootingTip: "岩合光昭法：蹲下放低机位与宠物齐眼平视，脸朝向留出呼吸区",
-            baseRule: .negativeSpace,
+            philosophy: "蹲低机位与小动物眼神完全齐平，让视线水平延展，赋予生灵平等鲜活的灵魂感。",
+            shootingTip: "放低手机与宠物眼神齐平，留出它张望方向的空间",
+            baseRule: .ruleOfThirds,
             overlayGeometry: .eyeLevelBand(y: 0.42),
             preferredAspectRatio: .full,
-            tonePreset: .japaneseAiry,
-            preferredAnchor: nil,
-            triggerElementIDs: ["cat", "dog", "pet"]
+            tonePreset: .kodachrome,
+            preferredAnchor: CGPoint(x: 0.5, y: 0.42),
+            triggerElementIDs: ["cat", "dog", "pet", "animal"]
         ),
         MasterStyle(
             id: "nick_brandt",
-            name: "尼克·布兰特",
-            origin: "英国",
-            schoolTitle: "荒野尊严肖像·史诗平视",
+            name: "旷野留白",
+            origin: "全域美学",
+            schoolTitle: "庄严逆光·生态肖像",
             domain: .animal,
-            philosophy: "以雕像般的庄严平视拍摄动物，结合辽阔天空与克制黑白反差，赋予生灵史诗级气场。",
-            shootingTip: "布兰特法：低机位平视动物头部入黄金点，奔跑/朝向留足空间",
-            baseRule: .goldenSpiral,
-            overlayGeometry: .eyeLevelBand(y: 0.38),
+            philosophy: "以干净背景与柔和逆光勾勒生灵轮廓，留出旷野空间感，呈现克制而庄重的氛围。",
+            shootingTip: "避开杂乱背景，用简洁背景和侧逆光突出主体轮廓",
+            baseRule: .negativeSpace,
+            overlayGeometry: .standard(.negativeSpace),
             preferredAspectRatio: .wide16x9,
-            tonePreset: .fanHoNoir,
-            preferredAnchor: nil,
-            triggerElementIDs: ["bird", "wildlife", "pet", "dog", "cat"]
+            tonePreset: .silverMinimal,
+            preferredAnchor: CGPoint(x: 0.38, y: 0.50),
+            triggerElementIDs: ["animal", "bird", "wildlife"]
         ),
         MasterStyle(
             id: "frans_lanting",
-            name: "弗兰斯·兰廷",
-            origin: "荷兰/国家地理",
-            schoolTitle: "生态眼神焦点·自然共生",
+            name: "生态螺旋",
+            origin: "全域美学",
+            schoolTitle: "动态螺旋·自然生灵",
             domain: .animal,
-            philosophy: "以眼神为绝对焦点，带入草木、水面或栖息地前景，呈现生机勃勃的国家地理自然张力。",
-            shootingTip: "国家地理法：切 2x 聚焦动物眼神，前景带入少量草木增加层次",
-            baseRule: .ruleOfThirds,
-            overlayGeometry: .standard(.ruleOfThirds),
-            preferredAspectRatio: .wide16x9,
-            tonePreset: .coastalVivid,
+            philosophy: "顺着动物奔跑、栖息或回眸的肢体弧线构建黄金螺旋，让画面充满自然生命力。",
+            shootingTip: "把动物眼睛或头部锚定在黄金焦点，留出运动方向空间",
+            baseRule: .goldenSpiral,
+            overlayGeometry: .standard(.goldenSpiral),
+            preferredAspectRatio: .leica3x2,
+            tonePreset: .kodachrome,
             preferredAnchor: nil,
-            triggerElementIDs: ["bird", "wildlife", "pet", "flower"]
+            triggerElementIDs: ["animal", "bird", "wildlife", "cat", "dog"]
         ),
 
-        // MARK: - 7. 拍物体与静物（Still Life）
+        // MARK: - 7. 静物器物（Still Life）
         MasterStyle(
             id: "giorgio_morandi",
-            name: "乔治·莫兰迪",
-            origin: "意大利",
-            schoolTitle: "黄金三角·静物极简秩序",
+            name: "黄金三角",
+            origin: "全域美学",
+            schoolTitle: "黄金三角·静物秩序",
             domain: .stillLife,
-            philosophy: "将器物、杯盏或花卉排布成稳固的黄金三角形，边缘零杂物，以柔和低饱和色调沉淀静谧。",
-            shootingTip: "莫兰迪法：把物体重心稳放于黄金三角内，清空四周杂物边缘",
+            philosophy: "以柔和自然光勾勒器物轮廓，让主次物体构成稳固的黄金三角关系，静谧耐看。",
+            shootingTip: "将核心器物置于三角重心，清理画面边缘杂物干扰",
             baseRule: .ruleOfThirds,
             overlayGeometry: .goldenTriangle,
             preferredAspectRatio: .full,
             tonePreset: .morandiMuted,
-            preferredAnchor: CGPoint(x: 0.5, y: 0.54),
-            triggerElementIDs: ["coffee", "food", "dessert", "flower", "book", "device", "instrument"]
+            preferredAnchor: CGPoint(x: 0.5, y: 0.56),
+            triggerElementIDs: ["food", "coffee", "flower", "object"]
         ),
         MasterStyle(
             id: "irving_penn",
-            name: "欧文·佩恩",
-            origin: "美国",
-            schoolTitle: "极简负空间·静物雕塑感",
+            name: "极简静物",
+            origin: "全域美学",
+            schoolTitle: "纯净留白·现代静物",
             domain: .stillLife,
-            philosophy: "剥离一切多余背景，让单一物体在极简空间中像雕塑般矗立，用纯净光影刻画材质纹理。",
-            shootingTip: "欧文·佩恩法：寻找纯色背景，物体偏黄金侧留出大片负空间",
+            philosophy: "剥离一切多余装饰，用干净背景与精准光线放大物体本身的材质肌理与形体雕塑感。",
+            shootingTip: "主体居中或居黄金点，保持四周背景极度干净",
             baseRule: .negativeSpace,
             overlayGeometry: .standard(.negativeSpace),
-            preferredAspectRatio: .full,
-            tonePreset: .warmFilm,
-            preferredAnchor: nil,
-            triggerElementIDs: ["flower", "coffee", "device", "book", "food"]
+            preferredAspectRatio: .square1x1,
+            tonePreset: .silverMinimal,
+            preferredAnchor: CGPoint(x: 0.5, y: 0.50),
+            triggerElementIDs: ["object", "flower", "food", "coffee"]
         ),
         MasterStyle(
             id: "swiss_flatlay",
-            name: "瑞士极简俯拍派",
-            origin: "瑞士/现代",
-            schoolTitle: "90° 垂直阵列·桌面美学",
+            name: "平面俯拍",
+            origin: "全域美学",
+            schoolTitle: "垂直俯拍·几何桌面",
             domain: .stillLife,
-            philosophy: "机身绝对垂直于桌面，让餐盘、咖啡与器物呈几何秩序排列，干净利落富有杂志排版感。",
-            shootingTip: "杂志俯拍法：手机纯平朝下对齐双十字，主体居中或对角陈列",
+            philosophy: "镜头垂直向下 90° 严密对准双十字靶心，让桌面器物与餐盘呈现出精准的平面几何美感。",
+            shootingTip: "保持手机完全水平俯拍，对准中央十字靶心",
             baseRule: .symmetry,
             overlayGeometry: .centerAxisStrict,
-            preferredAspectRatio: .full,
+            preferredAspectRatio: .square1x1,
             tonePreset: .natural,
-            preferredAnchor: CGPoint(x: 0.5, y: 0.5),
-            triggerElementIDs: ["food", "coffee", "dessert", "book", "device"]
+            preferredAnchor: CGPoint(x: 0.5, y: 0.50),
+            triggerElementIDs: ["food", "coffee", "object"]
         ),
 
-        // MARK: - 8. 拍建筑与空间（Architecture）
+        // MARK: - 8. 建筑空间（Architecture）
         MasterStyle(
             id: "wes_anderson",
-            name: "韦斯·安德森",
-            origin: "美国",
-            schoolTitle: "强迫症中轴·绝对对称电影",
+            name: "中轴对称",
+            origin: "全域美学",
+            schoolTitle: "绝对中轴·几何对称",
             domain: .architecture,
-            philosophy: "水平与垂直双轴零误差校准，建筑立面或人物死锁几何正中心，配以梦幻粉彩与宽银幕构图。",
-            shootingTip: "韦斯·安德森法：站正中，死锁 0° 水平，将主体精准卡入正中靶心",
+            philosophy: "正面平视对准建筑正中轴线，左右严丝合缝镜像平衡，呈现强烈的仪式感与空间秩序。",
+            shootingTip: "正对建筑中轴，保持 0° 水平并让主体落于中心十字",
             baseRule: .symmetry,
             overlayGeometry: .centerAxisStrict,
-            preferredAspectRatio: .cinema235,
+            preferredAspectRatio: .wide16x9,
             tonePreset: .wesPastel,
-            preferredAnchor: CGPoint(x: 0.5, y: 0.5),
-            triggerElementIDs: ["landmark", "architecture", "bridge", "street"]
+            preferredAnchor: CGPoint(x: 0.5, y: 0.50),
+            triggerElementIDs: ["landmark", "architecture"]
         ),
         MasterStyle(
             id: "andreas_gursky",
-            name: "格尔斯基",
-            origin: "德国",
-            schoolTitle: "包豪斯秩序·平行建筑网格",
+            name: "秩序网格",
+            origin: "全域美学",
+            schoolTitle: "平行网格·现代建筑",
             domain: .architecture,
-            philosophy: "以冷静克制的德味视角捕捉现代建筑立面、窗格与重复线条，让水平线与垂直线严格横平竖直。",
-            shootingTip: "格尔斯基法：让建筑纵横线条严密贴合秩序网格，消除歪斜透视",
+            philosophy: "以冷静克制的视角捕捉建筑立面、窗格与重复线条，让横竖结构严格横平竖直。",
+            shootingTip: "让建筑纵横线条贴合秩序网格，消除画面歪斜透视",
             baseRule: .leadingLines,
             overlayGeometry: .architecturalGrid,
             preferredAspectRatio: .wide16x9,
             tonePreset: .nordicEpic,
-            preferredAnchor: CGPoint(x: 0.5, y: 0.5),
+            preferredAnchor: CGPoint(x: 0.5, y: 0.50),
             triggerElementIDs: ["architecture", "landmark", "street", "night", "neon"]
         ),
         MasterStyle(
             id: "mies_geometric",
-            name: "极简几何仰拍派",
-            origin: "德国/现代",
-            schoolTitle: "对角线切割·建筑与天空",
+            name: "仰拍对角",
+            origin: "全域美学",
+            schoolTitle: "对角线切割·建筑天际",
             domain: .architecture,
-            philosophy: "低角度仰拍让摩天楼棱角沿对角线凌厉刺入天空，用强对比几何块面构筑当代视觉张力。",
-            shootingTip: "几何仰拍法：贴近建筑底部仰拍，让建筑屋脊紧贴对角线切割蓝天",
+            philosophy: "低角度仰拍让建筑棱角沿对角线凌厉刺入天空，用强对比几何块面构筑视觉张力。",
+            shootingTip: "贴近建筑底部仰拍，让建筑边缘沿对角线切割天空",
             baseRule: .diagonal,
             overlayGeometry: .standard(.diagonal),
             preferredAspectRatio: .full,
@@ -498,7 +500,7 @@ enum MasterPhotographyLibrary {
         )
     ]
 
-    static let defaultMaster: MasterStyle = allMasters[0]
+    static let defaultMaster: MasterStyle = allMasters[12] // 默认：决定瞬间（黄金螺旋）
 
     static func master(by id: String) -> MasterStyle? {
         allMasters.first { $0.id == id }
@@ -508,25 +510,27 @@ enum MasterPhotographyLibrary {
         allMasters.filter { $0.domain == domain }
     }
 
-    /// AI 导演核心：根据实时画面元素、场景、视线、门窗框景、光影与俯拍姿态，自动匹配世界最契合的摄影大师
+    /// GS 全域美学大脑核心路由：融合实时主体、语义、千类场景模型（AestheticSceneNet）、视线、门窗框景、光影与姿态，无声调度最优构图语法
     static func matchBestMaster(
         scene: SceneCategory,
         elements: [SemanticTag],
         gaze: GazeDirection,
         frameBox: CGRect?,
         lighting: LightingDiagnosis,
-        isTopDown: Bool
+        isTopDown: Bool,
+        aestheticDiagnosis: AestheticSceneDiagnosis = .empty
     ) -> MasterStyle {
         let ids = Set(elements.map(\.id))
         let groups = Set(elements.map(\.group))
+        let sceneLUT = aestheticDiagnosis.topConfidence > 0.28 ? aestheticDiagnosis.recommendedLUTID : ""
 
-        // 1. 俯拍桌面/美食 → 瑞士极简俯拍派
+        // 1. 垂直俯拍桌面/静物 → 平面俯拍
         if isTopDown {
             return master(by: "swiss_flatlay") ?? defaultMaster
         }
 
-        // 2. 宠物/动物优先（VNRecognizeAnimalsRequest 或动物语义）
-        if scene == .pet || groups.contains(.animal) {
+        // 2. 生态萌宠优先
+        if scene == .pet || groups.contains(.animal) || sceneLUT == "kodak_ektar_100" {
             if ids.contains("cat") || ids.contains("dog") || ids.contains("pet") {
                 return master(by: "mitsuaki_iwago") ?? defaultMaster
             }
@@ -536,7 +540,7 @@ enum MasterPhotographyLibrary {
             return master(by: "frans_lanting") ?? defaultMaster
         }
 
-        // 3. 人像 / 街拍人物
+        // 3. 情绪人像 / 街拍人物
         if scene == .portrait {
             if frameBox != nil || lighting.isBacklit {
                 return master(by: "fan_ho") ?? defaultMaster
@@ -553,8 +557,8 @@ enum MasterPhotographyLibrary {
             return master(by: "rembrandt_vermeer") ?? defaultMaster
         }
 
-        // 4. 拍山（含云雾水墨 / 史诗广角 / 宏伟山岳）
-        if groups.contains(.mountain) || ids.contains("mountain") || ids.contains("snow_mountain") {
+        // 4. 山岳风光
+        if groups.contains(.mountain) || ids.contains("mountain") || ids.contains("snow_mountain") || sceneLUT == "nordic_epic" {
             if ids.contains("fog") || ids.contains("cloud") {
                 return master(by: "lang_jingshan") ?? defaultMaster
             }
@@ -564,8 +568,8 @@ enum MasterPhotographyLibrary {
             return master(by: "ansel_adams") ?? defaultMaster
         }
 
-        // 5. 拍水与海
-        if groups.contains(.water) || ids.contains("sea") || ids.contains("lake") || ids.contains("river") {
+        // 5. 水与海
+        if groups.contains(.water) || ids.contains("sea") || ids.contains("lake") || ids.contains("river") || sceneLUT == "coastal_vivid" {
             if ids.contains("sea") && lighting.backgroundCleanliness > 0.58 {
                 return master(by: "hiroshi_sugimoto") ?? defaultMaster
             }
@@ -575,7 +579,7 @@ enum MasterPhotographyLibrary {
             return master(by: "peter_lik") ?? defaultMaster
         }
 
-        // 6. 拍天与云
+        // 6. 天与云
         if groups.contains(.sky) || groups.contains(.cloudFog) || ids.contains("sunset") {
             if ids.contains("sunset") || ids.contains("sunlight") {
                 return master(by: "jmw_turner") ?? defaultMaster
@@ -586,11 +590,11 @@ enum MasterPhotographyLibrary {
             return master(by: "alfred_stieglitz") ?? defaultMaster
         }
 
-        // 7. 街拍 / 夜景 / 框景
+        // 7. 纪实街拍 / 夜景 / 框景
         if frameBox != nil {
             return master(by: "fan_ho") ?? defaultMaster
         }
-        if scene == .night || ids.contains("neon") || ids.contains("night") {
+        if scene == .night || ids.contains("neon") || ids.contains("night") || sceneLUT == "cinestill_800t" {
             return master(by: "saul_leiter") ?? defaultMaster
         }
         if ids.contains("street") || ids.contains("bridge") || ids.contains("vehicle") {
@@ -598,7 +602,7 @@ enum MasterPhotographyLibrary {
         }
 
         // 8. 建筑空间
-        if scene == .architecture || groups.contains(.urban) {
+        if scene == .architecture || groups.contains(.urban) || sceneLUT == "leica_chrome" {
             if ids.contains("landmark") {
                 return master(by: "wes_anderson") ?? defaultMaster
             }
@@ -608,19 +612,15 @@ enum MasterPhotographyLibrary {
             return master(by: "andreas_gursky") ?? defaultMaster
         }
 
-        // 9. 静物 / 美食 / 花卉 / 物体
-        if scene == .stillLife || groups.contains(.food) || groups.contains(.object) || ids.contains("flower") {
+        // 9. 静物 / 美食 / 花卉
+        if scene == .stillLife || groups.contains(.food) || groups.contains(.object) || ids.contains("flower") || sceneLUT == "kodak_portra_400" || sceneLUT == "fuji_pro_400h" {
             if lighting.backgroundCleanliness > 0.70 {
                 return master(by: "irving_penn") ?? defaultMaster
             }
             return master(by: "giorgio_morandi") ?? defaultMaster
         }
 
-        // 默认回退：布列松黄金螺旋
-        return master(by: "cartier_bresson") ?? defaultMaster
+        // 默认回退：黄金螺旋（决定瞬间）
+        return defaultMaster
     }
-}
-
-private extension MasterTonePreset {
-    static var KennaMistCompat: MasterTonePreset { .kennaMist }
 }

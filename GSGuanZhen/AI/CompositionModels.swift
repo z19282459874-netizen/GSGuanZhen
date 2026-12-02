@@ -304,6 +304,7 @@ struct VisionFrameResult {
     let visionHorizonDegrees: Double?
     let classifications: [(identifier: String, confidence: Float)]
     let lighting: LightingDiagnosis
+    let aestheticDiagnosis: AestheticSceneDiagnosis
 }
 
 /// 大师模式选择状态
@@ -373,6 +374,7 @@ struct CompositionFeedback: Equatable {
     let subjectLabel: String?
     let primaryHint: String
     let secondaryHint: String?
+    let aestheticDiagnosis: AestheticSceneDiagnosis
 
     static let initial = CompositionFeedback(
         scene: .scanning,
@@ -396,7 +398,8 @@ struct CompositionFeedback: Equatable {
         isTargetLocked: false,
         lockedTargetLabel: nil,
         subjectLabel: nil,
-        primaryHint: LocalizationManager.shared.t("世界大师观帧引擎已就绪，对准主体", en: "AI Composition Director Ready", ja: "AI構図ディレクター待機中"),
-        secondaryHint: nil
+        primaryHint: LocalizationManager.shared.t("GS 全域美学引擎已就绪，对准主体", en: "GS Universal Aesthetic Ready", ja: "GS 美学エンジン待機中"),
+        secondaryHint: nil,
+        aestheticDiagnosis: .empty
     )
 }

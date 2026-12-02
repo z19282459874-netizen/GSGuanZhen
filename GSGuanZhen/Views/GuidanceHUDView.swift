@@ -58,7 +58,7 @@ struct GuidanceHUDView: View {
 
                 Spacer(minLength: 4)
 
-                // 中央品牌与大师灵感库直达浮岛
+                // 中央品牌与构图/配方快捷浮岛
                 Button(action: onOpenMasterLibrary) {
                     HStack(spacing: 5.5) {
                         Circle()
@@ -79,7 +79,7 @@ struct GuidanceHUDView: View {
                     .padding(.horizontal, 12)
                     .frame(height: 32)
                 }
-                .gsLiquidGlassCapsule(highlighted: !camera.masterSelection.isAuto)
+                .gsLiquidGlassCapsule(highlighted: camera.preferredRule != .auto || camera.isAutoFilmLookEnabled)
 
                 Spacer(minLength: 4)
 
@@ -141,10 +141,11 @@ struct GuidanceHUDView: View {
                 VStack(spacing: 6) {
                     HStack(spacing: 8) {
                         Button(action: onOpenMasterLibrary) {
+                            let grammarLabel = camera.preferredRule == .auto ? master.name : camera.preferredRule.shortLabel
                             HStack(spacing: 4) {
-                                Image(systemName: fb.isMasterAutoMatched ? "sparkles" : master.domain.symbolName)
+                                Image(systemName: camera.preferredRule == .auto ? "sparkles" : "viewfinder")
                                     .font(.system(size: 9.5, weight: .semibold))
-                                Text(master.name)
+                                Text(grammarLabel)
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .lineLimit(1)
                             }

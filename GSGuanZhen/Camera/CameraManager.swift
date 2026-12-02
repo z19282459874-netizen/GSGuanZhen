@@ -21,8 +21,11 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var isAEAFLocked: Bool = false
     @Published var feedback: CompositionFeedback = .initial {
         didSet {
-            if feedback.activeMaster.tonePreset != oldValue.activeMaster.tonePreset {
-                syncMetalLook()
+            if isAutoFilmLookEnabled && selectedLUTID == nil {
+                if feedback.aestheticDiagnosis.recommendedLUTID != oldValue.aestheticDiagnosis.recommendedLUTID ||
+                    feedback.activeMaster.tonePreset != oldValue.activeMaster.tonePreset {
+                    syncMetalLook()
+                }
             }
         }
     }
@@ -46,7 +49,14 @@ final class CameraManager: NSObject, ObservableObject {
             syncMetalLook()
         }
     }
-    /// 手动选择的 3D LUT ID（nil 表示自动跟随当前世界大师专属影调）
+    /// 可选「AI 自动配片」开关（默认关闭：构图与色彩彻底解耦，保持原片自然；开启后由千类场景模型智能推荐 3D LUT）
+    @Published var isAutoFilmLookEnabled: Bool = false {
+        didSet {
+            AppSettingsStore.shared.savedAutoFilmLookEnabled = isAutoFilmLookEnabled
+            syncMetalLook()
+        }
+    }
+    /// 手动选择的 3D LUT ID（nil 表示未指定手工胶片：默认原片自然，或开启 AI 自动配片时智能匹配）
     @Published var selectedLUTID: String? = nil {
         didSet {
             AppSettingsStore.shared.savedLUTID = selectedLUTID
@@ -244,7 +254,30 @@ final class CameraManager: NSObject, ObservableObject {
     var isDeepLabLoaded: Bool { visionAnalyzer.isDeepLabActive }
 
     var shouldUseMetalLUTOverlay: Bool {
-        AppSettingsStore.shared.isMetalLUTPreviewEnabled && metalRenderer.isSupported && isMasterToneEnabled
+        let resolved = resolvedEffectiveLook()
+        return AppSettingsStore.shared.isMetalLUTPreviewEnabled && metalRenderer.isSupported && resolved.isColorActive
+    }
+
+    /// 统一解析当前有效胶片色彩（构图与色彩彻底解耦：手工选 LUT > AI 自动配片 > 默认原片自然）
+    func resolvedEffectiveLook() -> (lutID: String?, fallbackPreset: MasterTonePreset, isColorActive: Bool) {
+        guard isMasterToneEnabled else {
+            return (FilmLUTLibrary.naturalID, .natural, false)
+        }
+        if let id = selectedLUTID {
+            let isNatural = (id == FilmLUTLibrary.naturalID)
+            return (id, .natural, !isNatural)
+        }
+        if isAutoFilmLookEnabled {
+            let diag = feedback.aestheticDiagnosis
+            if diag.topConfidence > 0.25, !diag.recommendedLUTID.isEmpty, FilmLUTLibrary.lut(by: diag.recommendedLUTID) != nil {
+                return (diag.recommendedLUTID, feedback.activeMaster.tonePreset, true)
+            }
+            if let fallbackID = FilmLUTLibrary.lutID(for: feedback.activeMaster.tonePreset) {
+                return (fallbackID, feedback.activeMaster.tonePreset, true)
+            }
+            return (nil, feedback.activeMaster.tonePreset, feedback.activeMaster.tonePreset != .natural)
+        }
+        return (FilmLUTLibrary.naturalID, .natural, false)
     }
 
     override init() {
@@ -253,6 +286,7 @@ final class CameraManager: NSObject, ObservableObject {
         self.aspectRatioMode = settings.savedAspectRatio
         self.selectedLUTID = settings.savedLUTID
         self.isMasterToneEnabled = settings.savedMasterToneEnabled
+        self.isAutoFilmLookEnabled = settings.savedAutoFilmLookEnabled
         self.watermarkStyle = settings.savedWatermarkStyle
         self.shutterSound = settings.savedShutterSound
         self.isGridVisible = settings.savedGridVisible
@@ -313,16 +347,17 @@ final class CameraManager: NSObject, ObservableObject {
 
     private func syncMetalLook() {
         let settings = AppSettingsStore.shared
-        let active = settings.isMetalLUTPreviewEnabled && metalRenderer.isSupported && isMasterToneEnabled
+        let resolved = resolvedEffectiveLook()
+        let active = settings.isMetalLUTPreviewEnabled && metalRenderer.isSupported && resolved.isColorActive
         stateLock.lock()
         lockedMetalLUTActive = active
         stateLock.unlock()
 
         metalRenderer.updateLook(
-            lutID: selectedLUTID,
-            fallbackPreset: feedback.activeMaster.tonePreset,
+            lutID: resolved.lutID,
+            fallbackPreset: resolved.fallbackPreset,
             optics: filmOptics,
-            isEnabled: isMasterToneEnabled,
+            isEnabled: resolved.isColorActive,
             isMirroredFront: cameraPosition == .front && settings.mirrorFrontCamera
         )
     }
@@ -353,14 +388,11 @@ final class CameraManager: NSObject, ObservableObject {
     }
 
     var activeLUTDisplayName: String {
-        if let id = selectedLUTID, let lut = FilmLUTLibrary.lut(by: id) {
+        let resolved = resolvedEffectiveLook()
+        if resolved.isColorActive, let id = resolved.lutID, let lut = FilmLUTLibrary.lut(by: id) {
             return lut.localizedName
         }
-        if let autoID = FilmLUTLibrary.lutID(for: feedback.activeMaster.tonePreset),
-           let lut = FilmLUTLibrary.lut(by: autoID) {
-            return lut.localizedName
-        }
-        return LocalizationManager.shared.t("自然原色", en: "Natural", ja: "ナチュラル")
+        return LocalizationManager.shared.t("原片自然", en: "Natural", ja: "ナチュラル")
     }
 
     // MARK: - 权限与会话初始化
@@ -507,29 +539,27 @@ final class CameraManager: NSObject, ObservableObject {
             }
         }
 
-        // 3. 轻按两下切换 2：世界摄影大师流派滚轮
-        let masterNames = [LocalizationManager.shared.t("AI 自动大师", en: "AI Auto Master", ja: "AI 自動巨匠")] +
-            MasterPhotographyLibrary.allMasters.map(\.name)
-        let masterPicker = AVCaptureIndexPicker(
-            LocalizationManager.shared.t("大师流派", en: "Master Style", ja: "巨匠スタイル"),
-            symbolName: "sparkles",
-            localizedIndexTitles: masterNames
+        // 3. 轻按两下切换 2：GS 构图法则滚轮（无个人署名，纯粹摄影几何）
+        let ruleNames = CompositionRule.allCases.map(\.rawValue)
+        let rulePicker = AVCaptureIndexPicker(
+            LocalizationManager.shared.t("构图法则", en: "Composition", ja: "構図ルール"),
+            symbolName: "viewfinder",
+            localizedIndexTitles: ruleNames
         )
-        masterPicker.setActionQueue(DispatchQueue.main) { [weak self] index in
-            guard let self else { return }
-            if index == 0 {
-                self.selectMaster(nil)
-            } else if index - 1 < MasterPhotographyLibrary.allMasters.count {
-                self.selectMaster(MasterPhotographyLibrary.allMasters[index - 1])
-            }
+        rulePicker.setActionQueue(DispatchQueue.main) { [weak self] index in
+            guard let self, index < CompositionRule.allCases.count else { return }
+            self.masterSelection = .auto
+            self.preferredRule = CompositionRule.allCases[index]
             AcousticHapticEngine.shared.playDialTick()
         }
 
-        // 4. 轻按两下切换 3：32 套电影 3D LUT 色彩滚轮
-        let lutNames = [LocalizationManager.shared.t("跟随大师", en: "Follow Master", ja: "巨匠連動")] +
-            FilmLUTLibrary.allLUTs.map(\.localizedName)
+        // 4. 轻按两下切换 3：48 套电影 3D LUT 色彩滚轮（原片自然 / AI 自动配片 / 全系列胶片）
+        let lutNames = [
+            LocalizationManager.shared.t("原片自然", en: "Natural", ja: "ナチュラル"),
+            LocalizationManager.shared.t("AI 自动配片", en: "AI Auto Film", ja: "AI 自動配片")
+        ] + FilmLUTLibrary.allLUTs.map(\.localizedName)
         let lutPicker = AVCaptureIndexPicker(
-            LocalizationManager.shared.t("电影 LUT", en: "3D LUT", ja: "シネマLUT"),
+            LocalizationManager.shared.t("电影胶片", en: "Film LUT", ja: "シネマLUT"),
             symbolName: "camera.filters",
             localizedIndexTitles: lutNames
         )
@@ -537,14 +567,20 @@ final class CameraManager: NSObject, ObservableObject {
             guard let self else { return }
             if index == 0 {
                 self.selectedLUTID = nil
-            } else if index - 1 < FilmLUTLibrary.allLUTs.count {
-                self.selectedLUTID = FilmLUTLibrary.allLUTs[index - 1].id
+                self.isAutoFilmLookEnabled = false
+            } else if index == 1 {
+                self.selectedLUTID = nil
+                self.isAutoFilmLookEnabled = true
+                self.isMasterToneEnabled = true
+            } else if index - 2 < FilmLUTLibrary.allLUTs.count {
+                self.selectedLUTID = FilmLUTLibrary.allLUTs[index - 2].id
+                self.isAutoFilmLookEnabled = false
                 self.isMasterToneEnabled = true
             }
             AcousticHapticEngine.shared.playDialTick()
         }
 
-        let controls: [AVCaptureControl] = [zoomSlider, evSlider, masterPicker, lutPicker]
+        let controls: [AVCaptureControl] = [zoomSlider, evSlider, rulePicker, lutPicker]
         for control in controls where session.canAddControl(control) {
             session.addControl(control)
         }
@@ -658,17 +694,11 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    /// 一键套用完整摄影配方（Recipe）
+    /// 一键套用完整摄影配方（Recipe）——构图始终保持 GS 全域美学自动引擎，仅应用胶片 LUT 与光学参数
     func applyRecipe(_ recipe: PhotographyRecipe) {
-        if let masterID = recipe.masterID,
-           let master = MasterPhotographyLibrary.allMasters.first(where: { $0.id == masterID }) {
-            masterSelection = .manual(master)
-            preferredRule = master.baseRule
-        } else {
-            masterSelection = .auto
-            preferredRule = .auto
-        }
+        masterSelection = .auto
         selectedLUTID = recipe.lutID
+        isAutoFilmLookEnabled = false
         isMasterToneEnabled = true
         filmOptics = recipe.optics
         aspectRatioMode = recipe.aspectRatio
@@ -1458,9 +1488,11 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         customToast: String? = nil
     ) {
         let currentRatio = aspectRatioMode
-        let applyTone = isMasterToneEnabled
+        let resolvedLook = resolvedEffectiveLook()
+        let applyTone = resolvedLook.isColorActive
         let activeMaster = feedback.activeMaster
-        let lutID = selectedLUTID
+        let lutID = resolvedLook.lutID
+        let fallbackPreset = resolvedLook.fallbackPreset
         let optics = filmOptics
         let frameStyle = watermarkStyle
         let score = scoreOverride ?? feedback.score
@@ -1497,7 +1529,7 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
             let gradedImage = MasterToneProcessor.processCapturedImage(
                 workingImage,
                 lutID: lutID,
-                fallbackPreset: activeMaster.tonePreset,
+                fallbackPreset: fallbackPreset,
                 optics: optics,
                 aspectRatio: currentRatio,
                 isColorEnabled: applyTone

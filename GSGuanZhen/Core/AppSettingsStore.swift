@@ -202,6 +202,7 @@ final class AppSettingsStore: ObservableObject {
         static let aspectRatio = "gs_v42_aspect_ratio"
         static let selectedLUTID = "gs_v42_selected_lut"
         static let isMasterToneEnabled = "gs_v42_master_tone_enabled"
+        static let isAutoFilmLookEnabled = "gs_v51_auto_film_look_enabled"
         static let watermarkStyle = "gs_v42_watermark_style"
         static let shutterSound = "gs_v42_shutter_sound"
         static let isGridVisible = "gs_v42_grid_visible"
@@ -263,6 +264,11 @@ final class AppSettingsStore: ObservableObject {
     var savedMasterToneEnabled: Bool {
         get { defaults.object(forKey: Keys.isMasterToneEnabled) == nil ? true : defaults.bool(forKey: Keys.isMasterToneEnabled) }
         set { defaults.set(newValue, forKey: Keys.isMasterToneEnabled) }
+    }
+
+    var savedAutoFilmLookEnabled: Bool {
+        get { defaults.bool(forKey: Keys.isAutoFilmLookEnabled) }
+        set { defaults.set(newValue, forKey: Keys.isAutoFilmLookEnabled) }
     }
 
     var savedWatermarkStyle: WatermarkFrameStyle {

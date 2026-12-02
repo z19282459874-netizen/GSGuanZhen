@@ -56,7 +56,7 @@ final class RecipeManager: ObservableObject {
             name: "东京夜雨 800T",
             author: "GS Studio",
             lutID: "cinestill_800t",
-            masterID: "saul_leiter",
+            masterID: nil,
             aspectRatio: .xpan65x24,
             watermarkStyle: .xpanCinema,
             optics: FilmOpticsSettings(lutIntensity: 0.92, grainAmount: 0.24, halationAmount: 0.42, vignetteAmount: 0.24, warmthShift: -0.10),
@@ -64,10 +64,10 @@ final class RecipeManager: ObservableObject {
         ),
         PhotographyRecipe(
             id: "builtin_leica_street",
-            name: "徕卡街头高反差黑白",
+            name: "高反差银盐黑白",
             author: "GS Studio",
             lutID: "leica_mono_hc",
-            masterID: "cartier_bresson",
+            masterID: nil,
             aspectRatio: .leica3x2,
             watermarkStyle: .swissWhite,
             optics: FilmOpticsSettings(lutIntensity: 1.0, grainAmount: 0.30, halationAmount: 0.05, vignetteAmount: 0.22, warmthShift: 0.0),
@@ -75,10 +75,10 @@ final class RecipeManager: ObservableObject {
         ),
         PhotographyRecipe(
             id: "builtin_kyoto_airy",
-            name: "京都日系空气感",
+            name: "空气感日系胶片",
             author: "GS Studio",
             lutID: "japanese_airy",
-            masterID: "rinko_kawauchi",
+            masterID: nil,
             aspectRatio: .full,
             watermarkStyle: .polaroidClassic,
             optics: FilmOpticsSettings(lutIntensity: 0.85, grainAmount: 0.14, halationAmount: 0.18, vignetteAmount: 0.08, warmthShift: -0.05),
@@ -86,10 +86,10 @@ final class RecipeManager: ObservableObject {
         ),
         PhotographyRecipe(
             id: "builtin_fuji_chrome",
-            name: "富士 Classic Chrome 纪实",
+            name: "经典纪实正片",
             author: "GS Studio",
             lutID: "fuji_classic_chrome",
-            masterID: "fan_ho",
+            masterID: nil,
             aspectRatio: .leica3x2,
             watermarkStyle: .darkroomBlack,
             optics: FilmOpticsSettings(lutIntensity: 0.94, grainAmount: 0.20, halationAmount: 0.12, vignetteAmount: 0.18, warmthShift: 0.04),
@@ -97,10 +97,10 @@ final class RecipeManager: ObservableObject {
         ),
         PhotographyRecipe(
             id: "builtin_wong_hk",
-            name: "重庆森林青绿电影",
+            name: "港风霓虹青绿电影",
             author: "GS Studio",
             lutID: "wong_kar_wai",
-            masterID: "fan_ho",
+            masterID: nil,
             aspectRatio: .cinema239,
             watermarkStyle: .xpanCinema,
             optics: FilmOpticsSettings(lutIntensity: 0.92, grainAmount: 0.26, halationAmount: 0.35, vignetteAmount: 0.28, warmthShift: -0.08),
@@ -111,7 +111,7 @@ final class RecipeManager: ObservableObject {
             name: "GS 冰川极简建筑",
             author: "GS Studio",
             lutID: "glacier_swiss_blue",
-            masterID: "andreas_gursky",
+            masterID: nil,
             aspectRatio: .square1x1,
             watermarkStyle: .swissWhite,
             optics: FilmOpticsSettings(lutIntensity: 0.90, grainAmount: 0.08, halationAmount: 0.06, vignetteAmount: 0.12, warmthShift: -0.08),
@@ -186,9 +186,7 @@ final class RecipeManager: ObservableObject {
         let hairline = UIColor(red: 0.88, green: 0.90, blue: 0.93, alpha: 1.0)
 
         let lutName = FilmLUTLibrary.lut(by: recipe.lutID)?.localizedName ?? recipe.lutID
-        let masterName = recipe.masterID.flatMap { id in
-            MasterPhotographyLibrary.allMasters.first(where: { $0.id == id })?.name
-        } ?? "AI Auto Master"
+        let aestheticEngineName = "GS Universal Aesthetic"
 
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             let cg = ctx.cgContext
@@ -245,7 +243,7 @@ final class RecipeManager: ObservableObject {
             // 参数明细表格
             let rows: [(String, String)] = [
                 ("3D LUT", lutName),
-                ("MASTER", masterName),
+                ("AESTHETIC", aestheticEngineName),
                 ("FRAME", recipe.watermarkStyle.localizedName),
                 ("LUT STRENGTH", "\(Int((recipe.optics.lutIntensity * 100).rounded()))%"),
                 ("SILVER GRAIN", "\(Int((recipe.optics.grainAmount * 100).rounded()))%"),

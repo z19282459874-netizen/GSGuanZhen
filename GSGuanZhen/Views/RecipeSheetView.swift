@@ -110,15 +110,14 @@ struct RecipeSheetView: View {
                 Button {
                     let clean = newRecipeName.trimmingCharacters(in: .whitespacesAndNewlines)
                     let name = clean.isEmpty ? "\(camera.activeLUTDisplayName) Custom" : clean
-                    let lutID = camera.selectedLUTID
-                        ?? FilmLUTLibrary.lutID(for: camera.feedback.activeMaster.tonePreset)
+                    let lutID = camera.resolvedEffectiveLook().lutID
                         ?? "glacier_swiss_blue"
                     let recipe = PhotographyRecipe(
                         id: "usr_\(UUID().uuidString.prefix(8))",
                         name: name,
                         author: DeviceCapabilityManager.shared.marketingName,
                         lutID: lutID,
-                        masterID: camera.masterSelection.manualMaster?.id,
+                        masterID: nil,
                         aspectRatio: camera.aspectRatioMode,
                         watermarkStyle: camera.watermarkStyle,
                         optics: camera.filmOptics,
