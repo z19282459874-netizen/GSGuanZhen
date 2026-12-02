@@ -128,6 +128,24 @@ PRESETS = {
     "ricoh_gr_positive": lambda c: film_grade(c, contrast=0.32, lift=0.01, gain=1.0, sat=1.16, temp=0.06, tint=-0.04, shadow_tint=(-0.04, 0.02, 0.06), highlight_tint=(0.06, 0.04, -0.01), split_strength=0.16),
     "ilford_hp5": lambda c: film_grade(c, contrast=0.24, lift=0.05, gain=0.98, bw=True, bw_weights=(0.32, 0.54, 0.14), shadow_tint=(0.01, 0.01, 0.02), highlight_tint=(0.03, 0.03, 0.02), split_strength=0.06),
     "glacier_swiss_blue": lambda c: film_grade(c, contrast=0.18, lift=0.02, gain=1.01, sat=0.92, temp=-0.34, tint=-0.02, shadow_tint=(-0.06, 0.04, 0.12), highlight_tint=(0.02, 0.06, 0.08), split_strength=0.18),
+
+    # --- 16 New v5.0 World Cinema, Analog Stock & Master LUTs (Total 48 LUTs) ---
+    "kodak_portra_800": lambda c: film_grade(c, contrast=0.12, lift=0.03, gain=1.01, sat=1.06, temp=0.30, tint=0.06, shadow_tint=(0.03, 0.01, -0.02), highlight_tint=(0.11, 0.06, -0.02), split_strength=0.18),
+    "kodak_ektar_100": lambda c: film_grade(c, contrast=0.26, lift=0.0, gain=1.02, sat=1.30, temp=0.18, tint=0.04, shadow_tint=(-0.03, 0.01, 0.05), highlight_tint=(0.10, 0.05, -0.02), split_strength=0.15, matrix=[[1.05, -0.02, -0.03], [-0.01, 1.03, -0.02], [-0.02, 0.01, 1.01]]),
+    "fuji_pro_400h": lambda c: film_grade(c, contrast=0.02, lift=0.05, gain=1.01, sat=0.90, temp=-0.16, tint=-0.12, shadow_tint=(-0.03, 0.06, 0.05), highlight_tint=(0.05, 0.05, 0.02), split_strength=0.16),
+    "fuji_acros_100": lambda c: film_grade(c, contrast=0.32, lift=0.01, gain=1.01, bw=True, bw_weights=(0.26, 0.60, 0.14), shadow_tint=(-0.02, 0.0, 0.03), highlight_tint=(0.02, 0.02, 0.02), split_strength=0.07),
+    "agfa_vista_400": lambda c: film_grade(c, contrast=0.20, lift=0.02, gain=1.0, sat=1.18, temp=0.16, tint=0.10, shadow_tint=(-0.02, 0.04, 0.03), highlight_tint=(0.10, 0.04, 0.02), split_strength=0.17),
+    "polaroid_sx70": lambda c: film_grade(c, contrast=0.10, lift=0.07, gain=0.95, sat=0.84, temp=0.22, tint=-0.06, shadow_tint=(0.04, 0.06, -0.02), highlight_tint=(0.08, 0.07, 0.0), split_strength=0.20),
+    "blade_runner_2049": lambda c: film_grade(c, contrast=0.30, lift=0.02, gain=0.99, sat=1.08, temp=0.34, tint=-0.04, shadow_tint=(-0.12, 0.05, 0.12), highlight_tint=(0.16, 0.08, -0.08), split_strength=0.26),
+    "dune_desert_gold": lambda c: film_grade(c, contrast=0.24, lift=0.03, gain=0.98, sat=0.88, temp=0.48, tint=0.02, shadow_tint=(0.04, 0.01, -0.05), highlight_tint=(0.14, 0.09, -0.04), split_strength=0.22),
+    "oppenheimer_imax": lambda c: film_grade(c, contrast=0.34, lift=0.01, gain=1.0, sat=0.86, temp=0.20, tint=-0.03, shadow_tint=(-0.08, -0.02, 0.06), highlight_tint=(0.14, 0.06, -0.05), split_strength=0.20),
+    "amelie_paris": lambda c: film_grade(c, contrast=0.22, lift=0.02, gain=1.0, sat=1.22, temp=0.32, tint=-0.16, shadow_tint=(-0.06, 0.10, -0.02), highlight_tint=(0.14, 0.08, -0.06), split_strength=0.22),
+    "leica_q_bw_selenium": lambda c: film_grade(c, contrast=0.36, lift=0.01, gain=1.01, bw=True, bw_weights=(0.35, 0.50, 0.15), shadow_tint=(0.03, -0.01, 0.05), highlight_tint=(0.04, 0.02, 0.02), split_strength=0.14),
+    "moriyama_daido_grain": lambda c: film_grade(c, contrast=0.58, lift=-0.02, gain=1.05, bw=True, bw_weights=(0.40, 0.45, 0.15), shadow_tint=(0.0, 0.0, 0.0), highlight_tint=(0.02, 0.02, 0.01), split_strength=0.04),
+    "saul_leiter_rain": lambda c: film_grade(c, contrast=0.18, lift=0.04, gain=0.96, sat=0.92, temp=0.14, tint=-0.08, shadow_tint=(-0.06, 0.05, 0.07), highlight_tint=(0.11, 0.04, -0.03), split_strength=0.20),
+    "eggleton_americana": lambda c: film_grade(c, contrast=0.24, lift=0.02, gain=1.01, sat=1.24, temp=0.26, tint=0.06, shadow_tint=(0.02, 0.01, -0.04), highlight_tint=(0.10, 0.05, -0.02), split_strength=0.16),
+    "vivian_maier_street": lambda c: film_grade(c, contrast=0.26, lift=0.02, gain=0.99, sat=0.90, temp=0.08, tint=-0.04, shadow_tint=(-0.03, 0.02, 0.04), highlight_tint=(0.06, 0.04, 0.0), split_strength=0.15),
+    "steve_mccurry_vivid": lambda c: film_grade(c, contrast=0.28, lift=0.01, gain=1.02, sat=1.28, temp=0.22, tint=0.04, shadow_tint=(-0.04, 0.01, 0.04), highlight_tint=(0.10, 0.06, -0.03), split_strength=0.18, matrix=[[1.06, -0.02, -0.04], [-0.01, 1.03, -0.02], [-0.02, 0.01, 1.01]]),
 }
 
 

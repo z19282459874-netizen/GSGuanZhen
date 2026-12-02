@@ -30,6 +30,22 @@ struct AIDarkroomView: View {
     @State private var isProcessing: Bool = false
     @State private var toastMsg: String? = nil
 
+    // v5.0 旗舰离线暗房状态：3D 连续景深重对焦 + Real-ESRGAN 2× 超清 + 千类美学智能配片
+    @State private var enable3DBokeh: Bool = false
+    @State private var showDepthHeatmap: Bool = false
+    @State private var depthFStop: Double = 1.8
+    @State private var focusPoint: CGPoint = CGPoint(x: 0.5, y: 0.5)
+    @State private var cachedDepthMap: DepthMapResult? = nil
+    @State private var cachedDepthHeatmap: UIImage? = nil
+    @State private var isComputingDepth: Bool = false
+
+    @State private var enableSuperRes: Bool = false
+    @State private var superResImage: UIImage? = nil
+    @State private var isRunningSuperRes: Bool = false
+    @State private var superResProgress: Double = 0.0
+
+    @State private var sceneDiagnosis: AestheticSceneDiagnosis = .empty
+
     private let iceBlue = GSTheme.lakePrimary
     private let deepInk = GSTheme.deepInk
 
@@ -95,6 +111,11 @@ struct AIDarkroomView: View {
                     loadNewImage(initial)
                 }
             }
+            .onDisappear {
+                // v5.0 内存守护：离开暗房立即卸载 3D 景深与超分大模型，将内存全量归还给 60fps 取景器
+                DepthAnythingEngine.shared.unloadModel()
+                DarkroomSuperResEngine.shared.unloadModel()
+            }
             .onChange(of: pickerItem) { item in
                 guard let item else { return }
                 Task {
@@ -116,11 +137,40 @@ struct AIDarkroomView: View {
         ZStack {
             if let orig = originalImage, let proc = processedImage ?? originalImage {
                 GeometryReader { geo in
+                    let displayedImg = (showDepthHeatmap && cachedDepthHeatmap != nil) ? cachedDepthHeatmap! : proc
+                    let fittedRect = Self.aspectFitRect(imageSize: displayedImg.size, in: geo.size)
+
                     ZStack {
-                        Image(uiImage: proc)
+                        Image(uiImage: displayedImg)
                             .resizable()
                             .scaledToFit()
                             .frame(width: geo.size.width, height: geo.size.height)
+                            .contentShape(Rectangle())
+                            .onTapGesture { location in
+                                guard enable3DBokeh, !showBeforeAfter, fittedRect.contains(location) else { return }
+                                let nx = max(0.02, min(0.98, (location.x - fittedRect.minX) / max(1, fittedRect.width)))
+                                let ny = max(0.02, min(0.98, (location.y - fittedRect.minY) / max(1, fittedRect.height)))
+                                focusPoint = CGPoint(x: nx, y: ny)
+                                AcousticHapticEngine.shared.playFocusLock()
+                                reprocess()
+                            }
+
+                        // 3D 景深重对焦光学对焦环指示器
+                        if enable3DBokeh && !showBeforeAfter {
+                            let fx = fittedRect.minX + focusPoint.x * fittedRect.width
+                            let fy = fittedRect.minY + focusPoint.y * fittedRect.height
+                            ZStack {
+                                Circle()
+                                    .stroke(GSTheme.lakeGradient, lineWidth: 2)
+                                    .frame(width: 44, height: 44)
+                                    .shadow(color: GSTheme.lakePrimary.opacity(0.7), radius: 6)
+                                Circle()
+                                    .fill(GSTheme.lakePrimary)
+                                    .frame(width: 6, height: 6)
+                            }
+                            .position(x: fx, y: fy)
+                            .allowsHitTesting(false)
+                        }
 
                         if showBeforeAfter {
                             Image(uiImage: orig)
@@ -166,12 +216,59 @@ struct AIDarkroomView: View {
                 }
                 .padding(14)
 
-                if isProcessing {
-                    ProgressView()
-                        .tint(iceBlue)
-                        .padding(12)
+                // 顶部离线美学氛围智能诊断条（EfficientNet-V2-M）
+                if !sceneDiagnosis.atmosphereTitle.isEmpty {
+                    VStack {
+                        HStack(spacing: 8) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(iceBlue)
+                            Text("\(sceneDiagnosis.atmosphereTitle) · \(loc.t("美学", en: "Score", ja: "美学")) \(sceneDiagnosis.aestheticScore)")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white.opacity(0.92))
+                            if selectedLUTID != sceneDiagnosis.recommendedLUTID,
+                               let recLUT = FilmLUTLibrary.lut(by: sceneDiagnosis.recommendedLUTID) {
+                                Button {
+                                    selectedLUTID = recLUT.id
+                                    reprocess()
+                                } label: {
+                                    Text(loc.t("配片: \(recLUT.localizedName)", en: "Apply \(recLUT.localizedName)", ja: "\(recLUT.localizedName)"))
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundColor(deepInk)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 3)
+                                        .background(iceBlue)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
                         .background(.ultraThinMaterial)
-                        .clipShape(Circle())
+                        .clipShape(Capsule())
+                        .padding(.top, 6)
+                        Spacer()
+                    }
+                }
+
+                if isProcessing || isComputingDepth || isRunningSuperRes {
+                    VStack(spacing: 8) {
+                        ProgressView()
+                            .tint(iceBlue)
+                        if isRunningSuperRes {
+                            Text(loc.t("AI 超清重建 \(Int(superResProgress * 100))%", en: "AI Super-Res \(Int(superResProgress * 100))%", ja: "AI 超解像 \(Int(superResProgress * 100))%"))
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white)
+                        } else if isComputingDepth {
+                            Text(loc.t("Depth Anything V2 3D 建模中…", en: "3D Depth Modeling…", ja: "3D 深度解析中…"))
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .background(.ultraThinMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
             } else {
                 VStack(spacing: 14) {
@@ -198,58 +295,114 @@ struct AIDarkroomView: View {
     // MARK: - AI 智能重构图工具条
 
     private var aiRescueToolbar: some View {
-        HStack(spacing: 8) {
-            Button {
-                aiAutoStraighten.toggle()
-                reprocess()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "level")
-                    Text(aiAutoStraighten
-                         ? loc.t("已拉直 \(String(format: "%.1f°", detectedTiltDegrees))", en: "Level \(String(format: "%.1f°", detectedTiltDegrees))", ja: "水平 \(String(format: "%.1f°", detectedTiltDegrees))")
-                         : loc.t("AI 水平拉直", en: "AI Straighten", ja: "AI 水平補正"))
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                // v5.0 Depth Anything V2 真 3D 连续景深重对焦
+                Button {
+                    toggle3DBokeh()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "camera.aperture")
+                        Text(enable3DBokeh
+                             ? loc.t("3D景深 f/\(String(format: "%.1f", depthFStop))", en: "3D f/\(String(format: "%.1f", depthFStop))", ja: "3D f/\(String(format: "%.1f", depthFStop))")
+                             : loc.t("3D 景深", en: "3D Depth", ja: "3D 深度"))
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(enable3DBokeh ? deepInk : .white.opacity(0.9))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(enable3DBokeh ? iceBlue : Color.white.opacity(0.10))
+                    .clipShape(Capsule())
                 }
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(aiAutoStraighten ? deepInk : .white.opacity(0.88))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(aiAutoStraighten ? iceBlue : Color.white.opacity(0.10))
-                .clipShape(Capsule())
-            }
 
-            Button {
-                aiSmartMasterCrop.toggle()
-                reprocess()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "crop.rotate")
-                    Text(loc.t("AI 大师重构图", en: "AI Re-Crop", ja: "AI 再構図"))
+                if enable3DBokeh && cachedDepthHeatmap != nil {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showDepthHeatmap.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "cube.transparent")
+                            Text(loc.t("深度图", en: "Map", ja: "深度図"))
+                        }
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(showDepthHeatmap ? deepInk : iceBlue)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(showDepthHeatmap ? iceBlue : iceBlue.opacity(0.14))
+                        .clipShape(Capsule())
+                    }
                 }
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(aiSmartMasterCrop ? deepInk : .white.opacity(0.88))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(aiSmartMasterCrop ? iceBlue : Color.white.opacity(0.10))
-                .clipShape(Capsule())
-            }
 
-            Spacer()
+                // v5.0 Real-ESRGAN x2+ 一键 AI 超清降噪
+                Button {
+                    toggleSuperRes()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkle.magnifyingglass")
+                        Text(enableSuperRes
+                             ? loc.t("AI超清 2× ✓", en: "AI 2× ✓", ja: "AI 2× ✓")
+                             : loc.t("AI 超清 2×", en: "AI 2× HD", ja: "AI 超解像"))
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(enableSuperRes ? deepInk : .white.opacity(0.9))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(enableSuperRes ? iceBlue : Color.white.opacity(0.10))
+                    .clipShape(Capsule())
+                }
+                .disabled(isRunningSuperRes)
 
-            Button {
-                withAnimation(.easeInOut(duration: 0.18)) {
-                    showBeforeAfter.toggle()
+                Button {
+                    aiAutoStraighten.toggle()
+                    reprocess()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "level")
+                        Text(aiAutoStraighten
+                             ? loc.t("已拉直 \(String(format: "%.1f°", detectedTiltDegrees))", en: "Level \(String(format: "%.1f°", detectedTiltDegrees))", ja: "水平 \(String(format: "%.1f°", detectedTiltDegrees))")
+                             : loc.t("AI 拉直", en: "Straighten", ja: "水平補正"))
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(aiAutoStraighten ? deepInk : .white.opacity(0.88))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(aiAutoStraighten ? iceBlue : Color.white.opacity(0.10))
+                    .clipShape(Capsule())
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "rectangle.split.2x1")
-                    Text(loc.t("对比", en: "Split", ja: "比較"))
+
+                Button {
+                    aiSmartMasterCrop.toggle()
+                    reprocess()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "crop.rotate")
+                        Text(loc.t("大师裁切", en: "Re-Crop", ja: "再構図"))
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(aiSmartMasterCrop ? deepInk : .white.opacity(0.88))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(aiSmartMasterCrop ? iceBlue : Color.white.opacity(0.10))
+                    .clipShape(Capsule())
                 }
-                .font(.system(size: 11.5, weight: .semibold))
-                .foregroundColor(showBeforeAfter ? deepInk : iceBlue)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(showBeforeAfter ? iceBlue : iceBlue.opacity(0.14))
-                .clipShape(Capsule())
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        showBeforeAfter.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "rectangle.split.2x1")
+                        Text(loc.t("对比", en: "Split", ja: "比較"))
+                    }
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(showBeforeAfter ? deepInk : iceBlue)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(showBeforeAfter ? iceBlue : iceBlue.opacity(0.14))
+                    .clipShape(Capsule())
+                }
             }
         }
     }
@@ -281,6 +434,30 @@ struct AIDarkroomView: View {
                             .clipShape(Capsule())
                         }
                     }
+                }
+                .padding(.horizontal, 16)
+            }
+
+            // 3D 景深连续光圈滑轨（开启 3D 景深时展开，支持轻点画面任意位置重选对焦点）
+            if enable3DBokeh {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack {
+                        Text(loc.t("3D 光学光圈（轻点照片可重选对焦点）", en: "3D Aperture (Tap photo to refocus)", ja: "3D 絞り（タップで再合焦）"))
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundColor(GSTheme.lakeMist)
+                        Spacer()
+                        Text("f/\(String(format: "%.1f", depthFStop))")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
+                            .foregroundColor(iceBlue)
+                    }
+                    GSOpticalSlider(
+                        value: $depthFStop,
+                        range: 1.0...11.0,
+                        tickCount: 11,
+                        onEditingChanged: { editing in
+                            if !editing { reprocess() }
+                        }
+                    )
                 }
                 .padding(.horizontal, 16)
             }
@@ -366,8 +543,105 @@ struct AIDarkroomView: View {
     private func loadNewImage(_ img: UIImage) {
         let norm = MasterToneProcessor.normalizeOrientation(img)
         originalImage = norm
+        cachedDepthMap = nil
+        cachedDepthHeatmap = nil
+        superResImage = nil
+        enable3DBokeh = false
+        showDepthHeatmap = false
+        enableSuperRes = false
+        focusPoint = CGPoint(x: 0.5, y: 0.5)
+        sceneDiagnosis = .empty
         analyzePhotoForAIRescue(norm)
         reprocess()
+    }
+
+    private func toggle3DBokeh() {
+        guard let orig = originalImage else { return }
+        if enable3DBokeh {
+            enable3DBokeh = false
+            showDepthHeatmap = false
+            reprocess()
+            return
+        }
+        if cachedDepthMap != nil {
+            enable3DBokeh = true
+            reprocess()
+            return
+        }
+        isComputingDepth = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let depth = DepthAnythingEngine.shared.estimateDepth(for: orig)
+            let heatmap = depth?.generateHeatmapImage()
+            DispatchQueue.main.async {
+                self.isComputingDepth = false
+                if let depth {
+                    self.cachedDepthMap = depth
+                    self.cachedDepthHeatmap = heatmap
+                    self.enable3DBokeh = true
+                    self.reprocess()
+                } else {
+                    self.showToast(self.loc.t("3D 景深模型未就绪", en: "3D Depth model unavailable", ja: "3D 深度モデル未対応"))
+                }
+            }
+        }
+    }
+
+    private func toggleSuperRes() {
+        guard let orig = originalImage else { return }
+        if enableSuperRes {
+            enableSuperRes = false
+            reprocess()
+            return
+        }
+        if superResImage != nil {
+            enableSuperRes = true
+            reprocess()
+            return
+        }
+        isRunningSuperRes = true
+        superResProgress = 0.0
+        DispatchQueue.global(qos: .userInitiated).async {
+            let enhanced = DarkroomSuperResEngine.shared.enhancePhoto(orig) { progress in
+                DispatchQueue.main.async {
+                    self.superResProgress = progress
+                }
+            }
+            DispatchQueue.main.async {
+                self.isRunningSuperRes = false
+                if let enhanced {
+                    self.superResImage = enhanced
+                    self.enableSuperRes = true
+                    self.showToast(self.loc.t("AI 2× 超清与夜景降噪完成", en: "AI 2× Super-Res Complete", ja: "AI 2× 超解像完了"))
+                    self.reprocess()
+                } else {
+                    self.showToast(self.loc.t("AI 超清模型未就绪", en: "AI Super-Res unavailable", ja: "AI 超解像モデル未対応"))
+                }
+            }
+        }
+    }
+
+    private func showToast(_ msg: String) {
+        withAnimation { toastMsg = msg }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            if toastMsg == msg { withAnimation { toastMsg = nil } }
+        }
+    }
+
+    private static func aspectFitRect(imageSize: CGSize, in container: CGSize) -> CGRect {
+        guard imageSize.width > 0, imageSize.height > 0, container.width > 0, container.height > 0 else {
+            return CGRect(origin: .zero, size: container)
+        }
+        let imgAspect = imageSize.width / imageSize.height
+        let boxAspect = container.width / container.height
+        if imgAspect > boxAspect {
+            let w = container.width
+            let h = w / imgAspect
+            return CGRect(x: 0, y: (container.height - h) * 0.5, width: w, height: h)
+        } else {
+            let h = container.height
+            let w = h * imgAspect
+            return CGRect(x: (container.width - w) * 0.5, y: 0, width: w, height: h)
+        }
     }
 
     private func analyzePhotoForAIRescue(_ image: UIImage) {
@@ -396,9 +670,12 @@ struct AIDarkroomView: View {
                 box = nil
             }
 
+            let diagnosis = AestheticSceneAnalyzer.shared.analyze(image: image)
+
             DispatchQueue.main.async {
                 self.detectedTiltDegrees = tilt
                 self.detectedSubjectBox = box
+                self.sceneDiagnosis = diagnosis
             }
         }
     }
@@ -415,9 +692,23 @@ struct AIDarkroomView: View {
         let smartCrop = aiSmartMasterCrop
         let tiltDeg = detectedTiltDegrees
         let subjBox = detectedSubjectBox
+        let use3DBokeh = enable3DBokeh
+        let depthMap = cachedDepthMap
+        let fStop = depthFStop
+        let fPoint = focusPoint
+        let baseImg = (enableSuperRes ? (superResImage ?? orig) : orig)
+        let diagScore = sceneDiagnosis.aestheticScore
 
         DispatchQueue.global(qos: .userInitiated).async {
-            var working = orig
+            var working = baseImg
+            if use3DBokeh, let depthMap {
+                working = DepthAnythingEngine.shared.renderContinuousBokeh(
+                    image: working,
+                    depth: depthMap,
+                    focusPoint: fPoint,
+                    apertureFStop: fStop
+                )
+            }
             if straighten && abs(tiltDeg) > 0.3 {
                 working = Self.straightenImage(working, degrees: -tiltDeg)
             }
@@ -438,12 +729,12 @@ struct AIDarkroomView: View {
             let meta = CapturedPhotoMetadata(
                 deviceName: DeviceCapabilityManager.shared.watermarkDeviceName,
                 focalLengthMM: 35,
-                aperture: "f/1.8",
+                aperture: use3DBokeh ? "f/\(String(format: "%.1f", fStop))" : "f/1.8",
                 shutterSpeed: "1/125s",
                 iso: 100,
-                masterName: smartCrop ? "AI Master Crop" : "AI Darkroom",
+                masterName: use3DBokeh ? "3D Optical Darkroom" : (smartCrop ? "AI Master Crop" : "AI Darkroom"),
                 lutName: lutName,
-                compositionScore: 94,
+                compositionScore: diagScore > 0 ? diagScore : 94,
                 masterCritique: "",
                 aspectRatio: aspect,
                 timestamp: Date()

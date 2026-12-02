@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
 """
-GS Frame / GS 观帧 v4.0 — Offline CoreML Dual-Engine Model Exporter
+GS Frame / GS 观帧 v5.0 — Offline CoreML 5-Engine Flagship Model Exporter
 Exports:
-  1. YOLO11m.mlpackage (FP16 + built-in NMS, 80 COCO classes, ~40 MB)
-  2. DeepLabV3.mlpackage (ResNet50 semantic segmentation FP16, ~75 MB)
+  1. YOLO11m.mlpackage            (FP16 + NMS, 80 COCO classes, ~36 MB)
+  2. DeepLabV3.mlpackage          (ResNet50 semantic segmentation FP16, ~70 MB)
+  3. DepthAnythingV2.mlpackage    (Depth Anything V2 Small FP16 monocular 3D depth, ~48 MB)
+  4. AestheticSceneNet.mlpackage  (EfficientNet-V2-M FP16 1000-class scene & atmosphere net, ~102 MB)
+  5. DarkroomSuperRes.mlpackage   (Real-ESRGAN x2plus RRDBNet FP16 2x AI super-res & denoise, ~32 MB)
 into GSGuanZhen/Resources/Models/ for Xcode coremlc compilation into the IPA.
 """
 import os
 import shutil
 import sys
+import urllib.request
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 import torchvision
 import coremltools as ct
 from ultralytics import YOLO
@@ -22,34 +27,37 @@ OUT_DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
 os.makedirs(OUT_DIR, exist_ok=True)
 
 
+# ---------------------------------------------------------------------------
+# 1. YOLO11m (Existing Real-time 80-Class Object Detector)
+# ---------------------------------------------------------------------------
 def export_yolo11m():
     dst = os.path.join(OUT_DIR, "YOLO11m.mlpackage")
     if os.path.exists(dst):
         print(f"[Cache Hit] {dst} already exists, skipping YOLO11m export.")
         return
 
-    print("[1/2] Exporting YOLO11m FP16 + NMS CoreML package...")
+    print("[1/5] Exporting YOLO11m FP16 + NMS CoreML package...")
     model = YOLO("yolo11m.pt")
-    exported_path = model.export(format="coreml", nms=True, half=True, imgsz=640)
-    exported_path = str(exported_path)
+    exported_path = str(model.export(format="coreml", nms=True, half=True, imgsz=640))
     if os.path.exists(dst):
         shutil.rmtree(dst)
     shutil.move(exported_path, dst)
     print(f"[OK] Saved {dst}")
 
 
+# ---------------------------------------------------------------------------
+# 2. DeepLabV3 ResNet50 (Existing Semantic Segmentation)
+# ---------------------------------------------------------------------------
 class DeepLabArgmaxWrapper(nn.Module):
     def __init__(self, backbone):
         super().__init__()
         self.backbone = backbone
 
     def forward(self, x):
-        # Normalize ImageNet mean/std inside graph so Vision ImageType scale=1/255 works directly
         mean = torch.tensor([0.485, 0.456, 0.406], dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
         std = torch.tensor([0.229, 0.224, 0.225], dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
         normed = (x - mean) / std
         logits = self.backbone(normed)["out"]
-        # Output 2D class index map [H, W] as Int32 for lightweight MLMultiArray parsing on iPhone
         seg = torch.argmax(logits, dim=1).squeeze(0).to(torch.int32)
         return seg
 
@@ -60,7 +68,7 @@ def export_deeplabv3():
         print(f"[Cache Hit] {dst} already exists, skipping DeepLabV3 export.")
         return
 
-    print("[2/2] Exporting DeepLabV3 ResNet50 FP16 CoreML package...")
+    print("[2/5] Exporting DeepLabV3 ResNet50 FP16 CoreML package...")
     weights = torchvision.models.segmentation.DeepLabV3_ResNet50_Weights.DEFAULT
     base = torchvision.models.segmentation.deeplabv3_resnet50(weights=weights).eval()
     wrapper = DeepLabArgmaxWrapper(base).eval()
@@ -89,16 +97,261 @@ def export_deeplabv3():
     print(f"[OK] Saved {dst}")
 
 
+# ---------------------------------------------------------------------------
+# 3. Depth Anything V2 Small (NEW True 3D Monocular Depth Estimation)
+# ---------------------------------------------------------------------------
+class DepthAnythingV2Wrapper(nn.Module):
+    def __init__(self, hf_model):
+        super().__init__()
+        self.model = hf_model
+
+    def forward(self, x):
+        # Input x: [1, 3, 392, 392] in [0, 1]
+        mean = torch.tensor([0.485, 0.456, 0.406], dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
+        std = torch.tensor([0.229, 0.224, 0.225], dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
+        normed = (x - mean) / std
+        out = self.model(pixel_values=normed, return_dict=False)
+        depth = out[0]  # [1, 392, 392], higher = closer
+        # Min-max normalize to [0, 1] inside graph so Swift gets a clean relative depth map
+        d_min = depth.amin(dim=(1, 2), keepdim=True)
+        d_max = depth.amax(dim=(1, 2), keepdim=True)
+        norm_depth = (depth - d_min) / (d_max - d_min + 1e-5)
+        return norm_depth.squeeze(0)  # [392, 392]
+
+
+def export_depth_anything_v2():
+    dst = os.path.join(OUT_DIR, "DepthAnythingV2.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping DepthAnythingV2 export.")
+        return
+
+    print("[3/5] Exporting Depth Anything V2 Small FP16 CoreML package...")
+    from transformers import AutoModelForDepthEstimation
+
+    hf_model = AutoModelForDepthEstimation.from_pretrained(
+        "depth-anything/Depth-Anything-V2-Small-hf",
+        attn_implementation="eager",
+    ).eval()
+    wrapper = DepthAnythingV2Wrapper(hf_model).eval()
+
+    # 392 = 28 * 14 (exact ViT-14 patch multiple, crisp depth map + fast ANE inference)
+    example_input = torch.rand(1, 3, 392, 392)
+    with torch.no_grad():
+        traced = torch.jit.trace(wrapper, example_input)
+
+    mlmodel = ct.convert(
+        traced,
+        inputs=[
+            ct.ImageType(
+                name="image",
+                shape=example_input.shape,
+                scale=1.0 / 255.0,
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        outputs=[ct.TensorType(name="depthMap")],
+        compute_precision=ct.precision.FLOAT16,
+        minimum_deployment_target=ct.target.iOS16,
+    )
+    mlmodel.author = "GS Frame Studio"
+    mlmodel.short_description = "Depth Anything V2 Small Monocular 3D Depth Map (FP16)"
+    mlmodel.save(dst)
+    print(f"[OK] Saved {dst}")
+
+
+# ---------------------------------------------------------------------------
+# 4. AestheticSceneNet (NEW EfficientNet-V2-M 1000-Class Scene & Atmosphere)
+# ---------------------------------------------------------------------------
+class AestheticSceneWrapper(nn.Module):
+    def __init__(self, backbone):
+        super().__init__()
+        self.backbone = backbone
+
+    def forward(self, x):
+        mean = torch.tensor([0.485, 0.456, 0.406], dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
+        std = torch.tensor([0.229, 0.224, 0.225], dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
+        normed = (x - mean) / std
+        logits = self.backbone(normed)
+        probs = F.softmax(logits, dim=1).squeeze(0)  # [1000]
+        return probs
+
+
+def export_aesthetic_scene_net():
+    dst = os.path.join(OUT_DIR, "AestheticSceneNet.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping AestheticSceneNet export.")
+        return
+
+    print("[4/5] Exporting AestheticSceneNet (EfficientNet-V2-M FP16) CoreML package...")
+    weights = torchvision.models.EfficientNet_V2_M_Weights.DEFAULT
+    base = torchvision.models.efficientnet_v2_m(weights=weights).eval()
+    wrapper = AestheticSceneWrapper(base).eval()
+
+    example_input = torch.rand(1, 3, 384, 384)
+    with torch.no_grad():
+        traced = torch.jit.trace(wrapper, example_input)
+
+    mlmodel = ct.convert(
+        traced,
+        inputs=[
+            ct.ImageType(
+                name="image",
+                shape=example_input.shape,
+                scale=1.0 / 255.0,
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        outputs=[ct.TensorType(name="sceneProbs")],
+        compute_precision=ct.precision.FLOAT16,
+        minimum_deployment_target=ct.target.iOS16,
+    )
+    mlmodel.author = "GS Frame Studio"
+    mlmodel.short_description = "EfficientNet-V2-M 1000-Class Scene & Aesthetic Atmosphere Recognizer (FP16)"
+    mlmodel.save(dst)
+    print(f"[OK] Saved {dst}")
+
+
+# ---------------------------------------------------------------------------
+# 5. DarkroomSuperRes (NEW Real-ESRGAN x2plus RRDBNet 2x AI Super-Res & Denoise)
+# ---------------------------------------------------------------------------
+class ResidualDenseBlock(nn.Module):
+    def __init__(self, num_feat=64, num_grow_ch=32):
+        super().__init__()
+        self.conv1 = nn.Conv2d(num_feat, num_grow_ch, 3, 1, 1)
+        self.conv2 = nn.Conv2d(num_feat + num_grow_ch, num_grow_ch, 3, 1, 1)
+        self.conv3 = nn.Conv2d(num_feat + 2 * num_grow_ch, num_grow_ch, 3, 1, 1)
+        self.conv4 = nn.Conv2d(num_feat + 3 * num_grow_ch, num_grow_ch, 3, 1, 1)
+        self.conv5 = nn.Conv2d(num_feat + 4 * num_grow_ch, num_feat, 3, 1, 1)
+        self.lrelu = nn.LeakyReLU(negative_slope=0.2, inplace=True)
+
+    def forward(self, x):
+        x1 = self.lrelu(self.conv1(x))
+        x2 = self.lrelu(self.conv2(torch.cat((x, x1), 1)))
+        x3 = self.lrelu(self.conv3(torch.cat((x, x1, x2), 1)))
+        x4 = self.lrelu(self.conv4(torch.cat((x, x1, x2, x3), 1)))
+        x5 = self.conv5(torch.cat((x, x1, x2, x3, x4), 1))
+        return x5 * 0.2 + x
+
+
+class RRDB(nn.Module):
+    def __init__(self, num_feat, num_grow_ch=32):
+        super().__init__()
+        self.rdb1 = ResidualDenseBlock(num_feat, num_grow_ch)
+        self.rdb2 = ResidualDenseBlock(num_feat, num_grow_ch)
+        self.rdb3 = ResidualDenseBlock(num_feat, num_grow_ch)
+
+    def forward(self, x):
+        out = self.rdb1(x)
+        out = self.rdb2(out)
+        out = self.rdb3(out)
+        return out * 0.2 + x
+
+
+class RealESRGANx2Net(nn.Module):
+    """Exact pure-PyTorch RRDBNet matching official RealESRGAN_x2plus.pth weights."""
+    def __init__(self, num_in_ch=3, num_out_ch=3, num_feat=64, num_block=23, num_grow_ch=32):
+        super().__init__()
+        # RealESRGAN x2plus applies 2x pixel_unshuffle before conv_first (3 -> 12 channels)
+        self.conv_first = nn.Conv2d(num_in_ch * 4, num_feat, 3, 1, 1)
+        self.body = nn.Sequential(*[RRDB(num_feat=num_feat, num_grow_ch=num_grow_ch) for _ in range(num_block)])
+        self.conv_body = nn.Conv2d(num_feat, num_feat, 3, 1, 1)
+        self.conv_up1 = nn.Conv2d(num_feat, num_feat, 3, 1, 1)
+        self.conv_up2 = nn.Conv2d(num_feat, num_feat, 3, 1, 1)
+        self.conv_hr = nn.Conv2d(num_feat, num_feat, 3, 1, 1)
+        self.conv_last = nn.Conv2d(num_feat, num_out_ch, 3, 1, 1)
+        self.lrelu = nn.LeakyReLU(negative_slope=0.2, inplace=True)
+
+    def forward(self, x):
+        # Input [1, 3, 256, 256] in [0, 1] -> pixel_unshuffle(2) -> [1, 12, 128, 128]
+        b, c, h, w = x.shape
+        feat_in = x.view(b, c, h // 2, 2, w // 2, 2).permute(0, 1, 3, 5, 2, 4).reshape(b, c * 4, h // 2, w // 2)
+        feat = self.conv_first(feat_in)
+        body_feat = self.conv_body(self.body(feat))
+        feat = feat + body_feat
+        # 2x upsample (128 -> 256)
+        feat = self.lrelu(self.conv_up1(F.interpolate(feat, scale_factor=2.0, mode="nearest")))
+        # 2x upsample (256 -> 512)
+        feat = self.lrelu(self.conv_up2(F.interpolate(feat, scale_factor=2.0, mode="nearest")))
+        out = self.conv_last(self.lrelu(self.conv_hr(feat)))
+        # Clamp to [0, 255] for CoreML ImageType output
+        return torch.clamp(out, 0.0, 1.0) * 255.0
+
+
+def export_darkroom_super_res():
+    dst = os.path.join(OUT_DIR, "DarkroomSuperRes.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping DarkroomSuperRes export.")
+        return
+
+    print("[5/5] Exporting DarkroomSuperRes (Real-ESRGAN x2plus FP16) CoreML package...")
+    weights_path = os.path.join(OUT_DIR, "_realesrgan_x2plus.pth")
+    if not os.path.exists(weights_path):
+        url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth"
+        print(f"Downloading {url}...")
+        urllib.request.urlretrieve(url, weights_path)
+
+    ckpt = torch.load(weights_path, map_location="cpu")
+    state_dict = ckpt.get("params_ema", ckpt.get("params", ckpt))
+    net = RealESRGANx2Net().eval()
+    net.load_state_dict(state_dict, strict=True)
+
+    example_input = torch.rand(1, 3, 256, 256)
+    with torch.no_grad():
+        traced = torch.jit.trace(net, example_input)
+
+    mlmodel = ct.convert(
+        traced,
+        inputs=[
+            ct.ImageType(
+                name="image",
+                shape=example_input.shape,
+                scale=1.0 / 255.0,
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        outputs=[
+            ct.ImageType(
+                name="enhancedImage",
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        compute_precision=ct.precision.FLOAT16,
+        minimum_deployment_target=ct.target.iOS16,
+    )
+    mlmodel.author = "GS Frame Studio"
+    mlmodel.short_description = "Real-ESRGAN x2plus Offline AI Darkroom 2x Super-Resolution & Denoise (FP16)"
+    mlmodel.save(dst)
+
+    if os.path.exists(weights_path):
+        os.remove(weights_path)
+    print(f"[OK] Saved {dst}")
+
+
 def main():
     export_yolo11m()
     export_deeplabv3()
-    for name in ["YOLO11m.mlpackage", "DeepLabV3.mlpackage"]:
+    export_depth_anything_v2()
+    export_aesthetic_scene_net()
+    export_darkroom_super_res()
+
+    grand_total = 0
+    for name in [
+        "YOLO11m.mlpackage",
+        "DeepLabV3.mlpackage",
+        "DepthAnythingV2.mlpackage",
+        "AestheticSceneNet.mlpackage",
+        "DarkroomSuperRes.mlpackage",
+    ]:
         p = os.path.join(OUT_DIR, name)
+        if not os.path.exists(p):
+            continue
         total = 0
         for root, _, files in os.walk(p):
             for f in files:
                 total += os.path.getsize(os.path.join(root, f))
-        print(f"Model bundle: {name} -> {total / (1024 * 1024):.2f} MB")
+        grand_total += total
+        print(f"Model bundle: {name:30s} -> {total / (1024 * 1024):6.2f} MB")
+    print(f"Total CoreML models size: {grand_total / (1024 * 1024):.2f} MB")
 
 
 if __name__ == "__main__":

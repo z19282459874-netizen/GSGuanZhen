@@ -55,9 +55,10 @@ enum MasterToneProcessor {
                 ciImage = applyHalation(to: ciImage, extent: extent, amount: Float(optics.halationAmount))
             }
 
-            // 真实银盐胶片颗粒（Silver Halide Grain）
+            // 真实银盐胶片颗粒（v5.0 优先采用 2048×2048 物理级银盐光学纹理贴图，按 LUT 风格智能匹配胶片基底）
             if optics.grainAmount > 0.02 {
-                ciImage = applyFilmGrain(to: ciImage, extent: extent, amount: Float(optics.grainAmount))
+                let grainStock = recommendedGrainTextureName(for: resolvedLUTID)
+                ciImage = applyFilmGrain(to: ciImage, extent: extent, amount: Float(optics.grainAmount), stockName: grainStock)
             }
 
             // 光学镜头暗角（Vignette）
@@ -215,23 +216,65 @@ enum MasterToneProcessor {
         return screen.outputImage?.cropped(to: extent) ?? image
     }
 
-    private static func applyFilmGrain(to image: CIImage, extent: CGRect, amount: Float) -> CIImage {
-        guard let noise = CIFilter.randomGenerator().outputImage else { return image }
-        // 单色化颗粒并缩放至自然 35mm 银盐颗粒尺度
-        let scale = max(1.0, min(extent.width, extent.height) / 1400.0)
-        let scaledNoise = noise
-            .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-            .cropped(to: extent)
+    private static let grainTextureCache = NSCache<NSString, CIImage>()
 
-        let mono = CIFilter.colorControls()
-        mono.inputImage = scaledNoise
-        mono.saturation = 0.0
-        mono.contrast = 1.15
-        guard let monoGrain = mono.outputImage else { return image }
+    private static func recommendedGrainTextureName(for lutID: String?) -> String {
+        guard let id = lutID else { return "grain_portra_400" }
+        if id.contains("cinestill") || id.contains("blade_runner") || id.contains("wong_kar_wai") || id.contains("teal_orange") {
+            return "grain_cinestill_800t"
+        }
+        if id.contains("tri_x") || id.contains("moriyama") || id.contains("leica_mono") || id.contains("fan_ho") || id.contains("adams") {
+            return "grain_trix_400"
+        }
+        if id.contains("hp5") || id.contains("acros") || id.contains("silver") || id.contains("selenium") {
+            return "grain_ilford_hp5"
+        }
+        return "grain_portra_400"
+    }
 
-        let opacity = CGFloat(min(0.26, amount * 0.24))
+    private static func loadPhysicalGrainTexture(named name: String) -> CIImage? {
+        if let cached = grainTextureCache.object(forKey: name as NSString) {
+            return cached
+        }
+        let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "FilmTextures")
+            ?? Bundle.main.url(forResource: name, withExtension: "png")
+        guard let url, let ci = CIImage(contentsOf: url) else { return nil }
+        grainTextureCache.setObject(ci, forKey: name as NSString)
+        return ci
+    }
+
+    private static func applyFilmGrain(to image: CIImage, extent: CGRect, amount: Float, stockName: String = "grain_portra_400") -> CIImage {
+        let grainSource: CIImage
+        if let physicalTex = loadPhysicalGrainTexture(named: stockName) {
+            // 无缝平铺 2048×2048 物理银盐胶片纹理并按输出画幅自然缩放
+            let scale = max(0.75, min(1.85, max(extent.width, extent.height) / 2200.0))
+            let tiled = physicalTex
+                .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                .clampedToExtent()
+            if let affineTile = CIFilter(name: "CIAffineTile") {
+                affineTile.setValue(physicalTex, forKey: kCIInputImageKey)
+                affineTile.setValue(NSValue(cgAffineTransform: CGAffineTransform(scaleX: scale, y: scale)), forKey: kCIInputTransformKey)
+                grainSource = (affineTile.outputImage ?? tiled).cropped(to: extent)
+            } else {
+                grainSource = tiled.cropped(to: extent)
+            }
+        } else {
+            guard let noise = CIFilter.randomGenerator().outputImage else { return image }
+            let scale = max(1.0, min(extent.width, extent.height) / 1400.0)
+            let scaledNoise = noise
+                .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+                .cropped(to: extent)
+            let mono = CIFilter.colorControls()
+            mono.inputImage = scaledNoise
+            mono.saturation = 0.0
+            mono.contrast = 1.15
+            guard let monoGrain = mono.outputImage else { return image }
+            grainSource = monoGrain
+        }
+
+        let opacity = CGFloat(min(0.42, amount * 0.38))
         let alphaFilter = CIFilter.colorMatrix()
-        alphaFilter.inputImage = monoGrain
+        alphaFilter.inputImage = grainSource
         alphaFilter.aVector = CIVector(x: 0, y: 0, z: 0, w: opacity)
         guard let softGrain = alphaFilter.outputImage,
               let blend = CIFilter(name: "CISoftLightBlendMode") else { return image }

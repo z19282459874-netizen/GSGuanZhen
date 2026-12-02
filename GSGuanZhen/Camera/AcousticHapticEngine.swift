@@ -3,11 +3,14 @@ import CoreHaptics
 import Foundation
 import UIKit
 
-/// 4 款高保真程序化机械快门声学预设
+/// 7 款机械快门声学预设（v5.0 优先加载 6 款 48kHz 无损立体声物理建模快门音库 + 纯净静音）
 enum ShutterSoundProfile: String, CaseIterable, Identifiable, Codable {
     case leicaM = "leica_m"
     case hasselblad = "hasselblad"
     case contax = "contax"
+    case nikonFM2 = "nikon_fm2"
+    case rolleiflex = "rolleiflex"
+    case pentax67 = "pentax_67"
     case silent = "silent"
 
     var id: String { rawValue }
@@ -15,10 +18,25 @@ enum ShutterSoundProfile: String, CaseIterable, Identifiable, Codable {
     var localizedName: String {
         let loc = LocalizationManager.shared
         switch self {
-        case .leicaM: return loc.t("徕卡 M 布帘", en: "Leica M Cloth", ja: "ライカ M 幕")
-        case .hasselblad: return loc.t("哈苏镜间", en: "Hasselblad Leaf", ja: "ハッセル レンズ")
-        case .contax: return loc.t("康泰时清脆", en: "Contax Crisp", ja: "コンタックス")
+        case .leicaM: return loc.t("徕卡 M6 布帘", en: "Leica M6 Cloth", ja: "ライカ M6 幕")
+        case .hasselblad: return loc.t("哈苏 500C/M", en: "Hasselblad 500C/M", ja: "ハッセル 500C/M")
+        case .contax: return loc.t("康泰时 T2", en: "Contax T2 Crisp", ja: "コンタックス T2")
+        case .nikonFM2: return loc.t("尼康 FM2 钛帘", en: "Nikon FM2 Titanium", ja: "ニコン FM2")
+        case .rolleiflex: return loc.t("禄来 2.8F 镜间", en: "Rolleiflex 2.8F", ja: "ローライ 2.8F")
+        case .pentax67: return loc.t("宾得 67 轰鸣", en: "Pentax 67 Slap", ja: "ペンタックス 67")
         case .silent: return loc.t("纯净静音", en: "Silent", ja: "サイレント")
+        }
+    }
+
+    var bundledWavName: String? {
+        switch self {
+        case .leicaM: return "shutter_leica_m6"
+        case .hasselblad: return "shutter_hasselblad_500cm"
+        case .contax: return "shutter_contax_t2"
+        case .nikonFM2: return "shutter_nikon_fm2"
+        case .rolleiflex: return "shutter_rolleiflex_28f"
+        case .pentax67: return "shutter_pentax_67"
+        case .silent: return nil
         }
     }
 
@@ -79,7 +97,16 @@ final class AcousticHapticEngine {
         } catch {}
 
         var built: [ShutterSoundProfile: AVAudioPlayer] = [:]
-        for profile in [ShutterSoundProfile.leicaM, .hasselblad, .contax] {
+        for profile in ShutterSoundProfile.allCases where profile != .silent {
+            if let wavName = profile.bundledWavName,
+               let url = Bundle.main.url(forResource: wavName, withExtension: "wav", subdirectory: "Sounds")
+                ?? Bundle.main.url(forResource: wavName, withExtension: "wav"),
+               let player = try? AVAudioPlayer(contentsOf: url) {
+                player.prepareToPlay()
+                player.volume = 0.86
+                built[profile] = player
+                continue
+            }
             let wavData = synthesizeMechanicalShutterWAV(profile: profile)
             if let player = try? AVAudioPlayer(data: wavData) {
                 player.prepareToPlay()
@@ -161,9 +188,9 @@ final class AcousticHapticEngine {
         let sampleRate = 44100
         let duration: Double
         switch profile {
-        case .leicaM: duration = 0.095
-        case .hasselblad: duration = 0.135
-        case .contax: duration = 0.085
+        case .leicaM, .rolleiflex: duration = 0.095
+        case .hasselblad, .pentax67: duration = 0.135
+        case .contax, .nikonFM2: duration = 0.085
         case .silent: duration = 0.01
         }
 
@@ -184,8 +211,8 @@ final class AcousticHapticEngine {
             var sig = 0.0
 
             switch profile {
-            case .leicaM:
-                // 徕卡布帘快门：沉稳丝滑、低频温暖双音节（前帘 0ms + 后帘 32ms）
+            case .leicaM, .rolleiflex:
+                // 徕卡布帘 / 禄来镜间快门：沉稳丝滑、低频温暖双音节（前帘 0ms + 后帘 32ms）
                 let env1 = exp(-t * 145.0)
                 let env2 = t > 0.032 ? exp(-(t - 0.032) * 120.0) * 0.72 : 0.0
                 lp1 = lp1 * 0.78 + n * 0.22
@@ -193,8 +220,8 @@ final class AcousticHapticEngine {
                 let cloth = lp1 * (env1 * 0.65 + env2 * 0.55)
                 sig = (body + cloth) * 0.92
 
-            case .hasselblad:
-                // 哈苏中画幅镜间快门 + 反光板：厚重金属机械腔体共鸣
+            case .hasselblad, .pentax67:
+                // 哈苏 / 宾得 67 中画幅反光板与机械腔体共鸣
                 let env1 = exp(-t * 85.0)
                 let env2 = t > 0.048 ? exp(-(t - 0.048) * 95.0) * 0.85 : 0.0
                 lp1 = lp1 * 0.65 + n * 0.35
@@ -202,8 +229,8 @@ final class AcousticHapticEngine {
                 let metallic = sin(2.0 * .pi * 1420.0 * t) * exp(-t * 210.0) * 0.16
                 sig = (thump + metallic + lp1 * (env1 * 0.50 + env2 * 0.48)) * 0.92
 
-            case .contax:
-                // 康泰时旁轴钛金属快门：极短、利落、微清脆高频
+            case .contax, .nikonFM2:
+                // 康泰时 / 尼康 FM2 钛金属快门：极短、利落、清脆高频
                 let env1 = exp(-t * 195.0)
                 let env2 = t > 0.022 ? exp(-(t - 0.022) * 180.0) * 0.78 : 0.0
                 lp1 = lp1 * 0.48 + n * 0.52
