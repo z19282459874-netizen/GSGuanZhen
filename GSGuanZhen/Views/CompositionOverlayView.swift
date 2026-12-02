@@ -116,7 +116,7 @@ struct CompositionOverlayView: View {
                                     }
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 2.5)
-                                    .gsLiquidGlassCapsule(tintOpacity: 0.44, highlighted: store.isOptimal, shadowRadius: 5)
+                                    .gsLiquidGlassCapsule(highlighted: store.isOptimal, tintOpacity: 0.44, shadowRadius: 5)
                                     .offset(y: -21)
                                 }
                             }
