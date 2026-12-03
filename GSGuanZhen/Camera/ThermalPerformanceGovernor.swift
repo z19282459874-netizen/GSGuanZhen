@@ -55,18 +55,18 @@ final class ThermalPerformanceGovernor: ObservableObject {
     @Published private(set) var isIdleCruising: Bool = false
 
     private let lock = NSLock()
-    private var _userMode: PerformanceMode = .balanced
-    private var _thermalState: ProcessInfo.ThermalState
-    private var _isLowPowerMode: Bool
-    private var _isIdleCruising: Bool = false
-    private var _policy: ThermalPolicy
+    private var lockedUserMode: PerformanceMode = .balanced
+    private var lockedThermalState: ProcessInfo.ThermalState
+    private var lockedLowPowerMode: Bool
+    private var lockedIdleCruising: Bool = false
+    private var lockedPolicy: ThermalPolicy
     private var lastActivityTime: CFTimeInterval = CACurrentMediaTime()
 
     private init() {
         let thermal = ProcessInfo.processInfo.thermalState
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-        self._thermalState = thermal
-        self._isLowPowerMode = lowPower
+        self.lockedThermalState = thermal
+        self.lockedLowPowerMode = lowPower
         self.thermalState = thermal
         self.isLowPowerMode = lowPower
         let initialPolicy = Self.computePolicy(
@@ -75,7 +75,7 @@ final class ThermalPerformanceGovernor: ObservableObject {
             lowPower: lowPower,
             idle: false
         )
-        self._policy = initialPolicy
+        self.lockedPolicy = initialPolicy
         self.activePolicy = initialPolicy
 
         NotificationCenter.default.addObserver(
@@ -101,21 +101,21 @@ final class ThermalPerformanceGovernor: ObservableObject {
     /// 供高频视频流/渲染线程零开销读取的当前策略快照
     var currentPolicySnapshot: ThermalPolicy {
         lock.lock()
-        let p = _policy
+        let p = lockedPolicy
         lock.unlock()
         return p
     }
 
     func updateUserMode(_ mode: PerformanceMode) {
         lock.lock()
-        _userMode = mode
+        lockedUserMode = mode
         let newPolicy = Self.computePolicy(
-            mode: _userMode,
-            thermal: _thermalState,
-            lowPower: _isLowPowerMode,
-            idle: _isIdleCruising
+            mode: lockedUserMode,
+            thermal: lockedThermalState,
+            lowPower: lockedLowPowerMode,
+            idle: lockedIdleCruising
         )
-        _policy = newPolicy
+        lockedPolicy = newPolicy
         lock.unlock()
 
         DispatchQueue.main.async {
@@ -128,16 +128,16 @@ final class ThermalPerformanceGovernor: ObservableObject {
     func wakeUp(timestamp: CFTimeInterval = CACurrentMediaTime()) {
         lock.lock()
         lastActivityTime = timestamp
-        let wasIdle = _isIdleCruising
+        let wasIdle = lockedIdleCruising
         if wasIdle {
-            _isIdleCruising = false
+            lockedIdleCruising = false
             let newPolicy = Self.computePolicy(
-                mode: _userMode,
-                thermal: _thermalState,
-                lowPower: _isLowPowerMode,
+                mode: lockedUserMode,
+                thermal: lockedThermalState,
+                lowPower: lockedLowPowerMode,
                 idle: false
             )
-            _policy = newPolicy
+            lockedPolicy = newPolicy
             lock.unlock()
             DispatchQueue.main.async {
                 self.isIdleCruising = false
@@ -162,15 +162,15 @@ final class ThermalPerformanceGovernor: ObservableObject {
         lock.lock()
         if isActive {
             lastActivityTime = timestamp
-            if _isIdleCruising {
-                _isIdleCruising = false
+            if lockedIdleCruising {
+                lockedIdleCruising = false
                 let newPolicy = Self.computePolicy(
-                    mode: _userMode,
-                    thermal: _thermalState,
-                    lowPower: _isLowPowerMode,
+                    mode: lockedUserMode,
+                    thermal: lockedThermalState,
+                    lowPower: lockedLowPowerMode,
                     idle: false
                 )
-                _policy = newPolicy
+                lockedPolicy = newPolicy
                 lock.unlock()
                 DispatchQueue.main.async {
                     self.isIdleCruising = false
@@ -184,15 +184,15 @@ final class ThermalPerformanceGovernor: ObservableObject {
 
         // 极致模式下不进入静止降频，保证三脚架/静物极致响应
         let idleThreshold: CFTimeInterval = hasUserLockedTarget ? 3.8 : 2.6
-        if _userMode != .extreme && !_isIdleCruising && (timestamp - lastActivityTime) >= idleThreshold {
-            _isIdleCruising = true
+        if lockedUserMode != .extreme && !lockedIdleCruising && (timestamp - lastActivityTime) >= idleThreshold {
+            lockedIdleCruising = true
             let newPolicy = Self.computePolicy(
-                mode: _userMode,
-                thermal: _thermalState,
-                lowPower: _isLowPowerMode,
+                mode: lockedUserMode,
+                thermal: lockedThermalState,
+                lowPower: lockedLowPowerMode,
                 idle: true
             )
-            _policy = newPolicy
+            lockedPolicy = newPolicy
             lock.unlock()
             DispatchQueue.main.async {
                 self.isIdleCruising = true
@@ -220,15 +220,15 @@ final class ThermalPerformanceGovernor: ObservableObject {
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
         lock.lock()
-        _thermalState = thermal
-        _isLowPowerMode = lowPower
+        lockedThermalState = thermal
+        lockedLowPowerMode = lowPower
         let newPolicy = Self.computePolicy(
-            mode: _userMode,
+            mode: lockedUserMode,
             thermal: thermal,
             lowPower: lowPower,
-            idle: _isIdleCruising
+            idle: lockedIdleCruising
         )
-        _policy = newPolicy
+        lockedPolicy = newPolicy
         lock.unlock()
 
         DispatchQueue.main.async {
