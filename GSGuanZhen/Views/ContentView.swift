@@ -24,6 +24,10 @@ struct ContentView: View {
     @State private var showLaunchCurtain = true
     @State private var isResumingFromBackground = false
 
+    private var isAnyOverlayOpen: Bool {
+        showFilmRollSheet || showDarkroomSheet || showMasterLibrary || showRecipeSheet || showSettingsSheet
+    }
+
     var body: some View {
         ZStack {
             // 与 LaunchBackground (#071018) 完全一致，杜绝任何黑屏跳变
@@ -79,6 +83,9 @@ struct ContentView: View {
                 }
             }
         }
+        .onChange(of: isAnyOverlayOpen) { open in
+            camera.setOverlayPaused(open)
+        }
         .sheet(isPresented: $showFilmRollSheet) {
             FilmRollGalleryView { selectedImage in
                 darkroomInitialImage = selectedImage ?? camera.lastCapturedImage
@@ -111,6 +118,7 @@ struct ContentView: View {
                 cameraPosition: camera.cameraPosition,
                 overlayStore: camera.overlayStore,
                 onTapToFocus: { viewPoint, devicePoint in
+                    ThermalPerformanceGovernor.shared.wakeUp()
                     camera.focusOnly(at: devicePoint)
                     triggerFocusIndicator(at: viewPoint, keepPersistent: false)
                 },

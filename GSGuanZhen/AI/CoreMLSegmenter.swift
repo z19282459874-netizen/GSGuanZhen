@@ -9,52 +9,121 @@ import Vision
 /// 计算天空 / 人物 / 植物 / 水陆地平线位置，为山海与留白构图提供像素级依据
 final class CoreMLSegmenter {
     private let modelLock = NSLock()
-    private var visionModel: VNCoreMLModel?
-    private var _isLoaded: Bool = false
+    private var proModel: VNCoreMLModel?
+    private var liteModel: VNCoreMLModel?
+    private var isLoadingPro: Bool = false
+    private var isLoadingLite: Bool = false
 
     var isLoaded: Bool {
         modelLock.lock()
         defer { modelLock.unlock() }
-        return _isLoaded
+        return proModel != nil || liteModel != nil
     }
 
     init() {
-        loadModelAsync()
+        let initialTrack = ThermalPerformanceGovernor.shared.currentPolicySnapshot.segmenterTrack
+        loadTrackAsync(initialTrack, delay: 0.35)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleMemoryRelief),
+            name: ThermalPerformanceGovernor.memoryReliefNotification,
+            object: nil
+        )
     }
 
-    private func loadModelAsync() {
-        // 稍微延后 0.35s 在后台加载 DeepLabV3，优先把 CPU/ANE 与 I/O 带宽留给相机首帧与 YOLO11m
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self else { return }
-            let modelURL = Bundle.main.url(forResource: "DeepLabV3", withExtension: "mlmodelc", subdirectory: "Models")
-                ?? Bundle.main.url(forResource: "DeepLabV3", withExtension: "mlmodelc")
-            guard let modelURL else { return }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
 
-            do {
-                let config = MLModelConfiguration()
-                config.computeUnits = .all
-                let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
-                let vnModel = try VNCoreMLModel(for: mlModel)
-                self.modelLock.lock()
-                self.visionModel = vnModel
-                self._isLoaded = true
-                self.modelLock.unlock()
-            } catch {
-                self.modelLock.lock()
-                self._isLoaded = false
-                self.modelLock.unlock()
+    @objc private func handleMemoryRelief() {
+        let preferred = ThermalPerformanceGovernor.shared.currentPolicySnapshot.segmenterTrack
+        modelLock.lock()
+        if preferred == .lite && liteModel != nil {
+            proModel = nil
+        } else if preferred == .pro && proModel != nil {
+            liteModel = nil
+        }
+        modelLock.unlock()
+    }
+
+    private func loadTrackAsync(_ track: AIModelTrack, delay: TimeInterval = 0) {
+        modelLock.lock()
+        if track == .pro {
+            if proModel != nil || isLoadingPro {
+                modelLock.unlock()
+                return
             }
+            isLoadingPro = true
+        } else {
+            if liteModel != nil || isLoadingLite {
+                modelLock.unlock()
+                return
+            }
+            isLoadingLite = true
+        }
+        modelLock.unlock()
+
+        let resourceName = (track == .pro) ? "DeepLabV3" : "DeepLabV3Lite"
+        let work = { [weak self] in
+            guard let self else { return }
+            let modelURL = Bundle.main.url(forResource: resourceName, withExtension: "mlmodelc", subdirectory: "Models")
+                ?? Bundle.main.url(forResource: resourceName, withExtension: "mlmodelc")
+
+            var loaded: VNCoreMLModel? = nil
+            if let modelURL {
+                do {
+                    let config = MLModelConfiguration()
+                    config.computeUnits = .all
+                    let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
+                    loaded = try VNCoreMLModel(for: mlModel)
+                } catch {
+                    loaded = nil
+                }
+            }
+
+            self.modelLock.lock()
+            if track == .pro {
+                self.proModel = loaded
+                self.isLoadingPro = false
+            } else {
+                self.liteModel = loaded
+                self.isLoadingLite = false
+            }
+            self.modelLock.unlock()
+
+            if loaded == nil && track == .lite {
+                self.loadTrackAsync(.pro)
+            }
+        }
+
+        if delay > 0 {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: work)
+        } else {
+            DispatchQueue.global(qos: .utility).async(execute: work)
         }
     }
 
     func segment(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
-        visibleVisionROI: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        visibleVisionROI: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1),
+        preferredTrack: AIModelTrack = .lite
     ) -> SemanticSegmentationSummary {
         modelLock.lock()
-        let activeModel = visionModel
+        let activeModel: VNCoreMLModel?
+        let needsLoadPreferred: Bool
+        if preferredTrack == .pro {
+            activeModel = proModel ?? liteModel
+            needsLoadPreferred = (proModel == nil && !isLoadingPro)
+        } else {
+            activeModel = liteModel ?? proModel
+            needsLoadPreferred = (liteModel == nil && !isLoadingLite)
+        }
         modelLock.unlock()
+
+        if needsLoadPreferred {
+            loadTrackAsync(preferredTrack)
+        }
         guard let activeModel else { return .empty }
 
         let request = VNCoreMLRequest(model: activeModel)

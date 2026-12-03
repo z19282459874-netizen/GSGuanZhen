@@ -28,57 +28,105 @@ final class AestheticSceneAnalyzer {
     static let shared = AestheticSceneAnalyzer()
 
     private let modelLock = NSLock()
-    private var visionModel: VNCoreMLModel?
-    private var _isLoaded: Bool = false
+    private var proModel: VNCoreMLModel?
+    private var liteModel: VNCoreMLModel?
+    private var isLoadingPro: Bool = false
+    private var isLoadingLite: Bool = false
 
     var isLoaded: Bool {
         modelLock.lock()
         defer { modelLock.unlock() }
-        return _isLoaded
+        return proModel != nil || liteModel != nil
     }
 
     private init() {
-        preloadAsync()
+        let initialTrack = ThermalPerformanceGovernor.shared.currentPolicySnapshot.aestheticTrack
+        preloadAsync(track: initialTrack)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleMemoryRelief),
+            name: ThermalPerformanceGovernor.memoryReliefNotification,
+            object: nil
+        )
     }
 
-    private func locateModelURL() -> URL? {
-        Bundle.main.url(forResource: "AestheticSceneNet", withExtension: "mlmodelc", subdirectory: "Models")
-            ?? Bundle.main.url(forResource: "AestheticSceneNet", withExtension: "mlmodelc")
+    @objc private func handleMemoryRelief() {
+        let preferred = ThermalPerformanceGovernor.shared.currentPolicySnapshot.aestheticTrack
+        modelLock.lock()
+        // 内存紧张或升温时优先卸载 102 MB 重轨模型，保留 11 MB 轻轨
+        if preferred == .lite && liteModel != nil {
+            proModel = nil
+        } else if preferred == .pro && proModel != nil {
+            liteModel = nil
+        }
+        modelLock.unlock()
     }
 
-    func preloadAsync() {
+    private func locateModelURL(for track: AIModelTrack) -> URL? {
+        let name = (track == .pro) ? "AestheticSceneNet" : "AestheticSceneNetLite"
+        return Bundle.main.url(forResource: name, withExtension: "mlmodelc", subdirectory: "Models")
+            ?? Bundle.main.url(forResource: name, withExtension: "mlmodelc")
+    }
+
+    func preloadAsync(track: AIModelTrack = .lite) {
+        modelLock.lock()
+        if track == .pro {
+            if proModel != nil || isLoadingPro {
+                modelLock.unlock()
+                return
+            }
+            isLoadingPro = true
+        } else {
+            if liteModel != nil || isLoadingLite {
+                modelLock.unlock()
+                return
+            }
+            isLoadingLite = true
+        }
+        modelLock.unlock()
+
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
-            self.modelLock.lock()
-            let already = self.visionModel != nil
-            self.modelLock.unlock()
-            if already { return }
+            var loaded: VNCoreMLModel? = nil
+            if let url = self.locateModelURL(for: track) {
+                do {
+                    let config = MLModelConfiguration()
+                    config.computeUnits = .all
+                    let mlModel = try MLModel(contentsOf: url, configuration: config)
+                    loaded = try VNCoreMLModel(for: mlModel)
+                } catch {
+                    loaded = nil
+                }
+            }
 
-            guard let url = self.locateModelURL() else { return }
-            do {
-                let config = MLModelConfiguration()
-                config.computeUnits = .all
-                let mlModel = try MLModel(contentsOf: url, configuration: config)
-                let vnModel = try VNCoreMLModel(for: mlModel)
-                self.modelLock.lock()
-                self.visionModel = vnModel
-                self._isLoaded = true
-                self.modelLock.unlock()
-            } catch {
-                self.modelLock.lock()
-                self._isLoaded = false
-                self.modelLock.unlock()
+            self.modelLock.lock()
+            if track == .pro {
+                self.proModel = loaded
+                self.isLoadingPro = false
+            } else {
+                self.liteModel = loaded
+                self.isLoadingLite = false
+            }
+            self.modelLock.unlock()
+
+            if loaded == nil && track == .lite {
+                self.preloadAsync(track: .pro)
             }
         }
     }
 
-    /// 离线分析静态照片的场景氛围与推荐电影 LUT（用于 AI 暗房智能配片）
+    /// 离线分析静态照片的场景氛围与推荐电影 LUT（暗房优先采用旗舰重轨 EfficientNet-V2-M，未就绪时由轻轨无缝兜底）
     func analyze(image: UIImage) -> AestheticSceneDiagnosis {
         modelLock.lock()
-        let activeModel = visionModel
+        let activeModel = proModel ?? liteModel
+        let shouldLoadPro = (proModel == nil && !isLoadingPro)
         modelLock.unlock()
+
+        if shouldLoadPro {
+            preloadAsync(track: .pro)
+        }
         guard let activeModel else {
-            preloadAsync()
+            preloadAsync(track: .lite)
             return .empty
         }
         guard let cg = MasterToneProcessor.normalizeOrientation(image).cgImage else { return .empty }
@@ -94,11 +142,27 @@ final class AestheticSceneAnalyzer {
         return decodeSceneProbs(probs)
     }
 
-    /// 低频后台分析取景帧（由 VisionAnalyzer 错峰调用，零阻塞）
-    func analyze(pixelBuffer: CVPixelBuffer, orientation: CGImagePropertyOrientation) -> AestheticSceneDiagnosis {
+    /// 低频后台分析取景帧（按温控策略自动选择清凉轻轨或旗舰重轨，零阻塞）
+    func analyze(
+        pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        preferredTrack: AIModelTrack = .lite
+    ) -> AestheticSceneDiagnosis {
         modelLock.lock()
-        let activeModel = visionModel
+        let activeModel: VNCoreMLModel?
+        let needsLoadPreferred: Bool
+        if preferredTrack == .pro {
+            activeModel = proModel ?? liteModel
+            needsLoadPreferred = (proModel == nil && !isLoadingPro)
+        } else {
+            activeModel = liteModel ?? proModel
+            needsLoadPreferred = (liteModel == nil && !isLoadingLite)
+        }
         modelLock.unlock()
+
+        if needsLoadPreferred {
+            preloadAsync(track: preferredTrack)
+        }
         guard let activeModel else { return .empty }
 
         let request = VNCoreMLRequest(model: activeModel)

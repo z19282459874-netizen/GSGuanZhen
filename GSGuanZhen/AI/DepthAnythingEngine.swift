@@ -108,7 +108,18 @@ final class DepthAnythingEngine {
         .cacheIntermediates: false
     ])
 
-    private init() {}
+    private init() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleMemoryRelief),
+            name: ThermalPerformanceGovernor.memoryReliefNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleMemoryRelief() {
+        unloadModel()
+    }
 
     var isModelAvailableOnDisk: Bool {
         locateModelURL() != nil

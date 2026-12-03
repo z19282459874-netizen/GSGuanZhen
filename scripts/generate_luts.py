@@ -9,17 +9,22 @@ import sys
 import numpy as np
 
 SIZE = 33
+CINEMA_SIZE = 65
 OUT_DIR = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "GSGuanZhen", "Resources", "LUTs"
 )
 os.makedirs(OUT_DIR, exist_ok=True)
 
-# Build base 33x33x33 grid in CIColorCube order:
-# Blue varies slowest, Green middle, Red fastest: index = (b * N + g) * N + r
-lin = np.linspace(0.0, 1.0, SIZE, dtype=np.float32)
-b_grid, g_grid, r_grid = np.meshgrid(lin, lin, lin, indexing="ij")
-BASE_RGB = np.stack([r_grid, g_grid, b_grid], axis=-1).reshape(-1, 3)
+# Build base 33x33x33 grid (real-time 60fps Metal preview) and 65x65x65 grid (cinema capture export)
+# CIColorCube order: Blue varies slowest, Green middle, Red fastest: index = (b * N + g) * N + r
+def build_grid(dim):
+    lin = np.linspace(0.0, 1.0, dim, dtype=np.float32)
+    b_grid, g_grid, r_grid = np.meshgrid(lin, lin, lin, indexing="ij")
+    return np.stack([r_grid, g_grid, b_grid], axis=-1).reshape(-1, 3)
+
+BASE_RGB = build_grid(SIZE)
+BASE_RGB_65 = build_grid(CINEMA_SIZE)
 
 
 def clamp01(x):
@@ -156,15 +161,26 @@ def save_gslut(name, rgb_out):
     rgba.tofile(path)
 
 
+def save_gslut65(name, rgb_out):
+    rgba = np.full((rgb_out.shape[0], 4), 255, dtype=np.uint8)
+    rgba[:, :3] = np.clip(np.rint(rgb_out * 255.0), 0, 255).astype(np.uint8)
+    path = os.path.join(OUT_DIR, f"{name}.gslut65")
+    rgba.tofile(path)
+
+
 def main():
     for name, fn in PRESETS.items():
-        out = fn(BASE_RGB)
-        save_gslut(name, out)
-    total_mb = sum(
+        save_gslut(name, fn(BASE_RGB))
+        save_gslut65(name, fn(BASE_RGB_65))
+    mb_33 = sum(
         os.path.getsize(os.path.join(OUT_DIR, f"{n}.gslut"))
         for n in PRESETS
     ) / (1024 * 1024)
-    print(f"Generated {len(PRESETS)} 33x33x33 3D LUTs in {OUT_DIR} ({total_mb:.2f} MB)")
+    mb_65 = sum(
+        os.path.getsize(os.path.join(OUT_DIR, f"{n}.gslut65"))
+        for n in PRESETS
+    ) / (1024 * 1024)
+    print(f"Generated {len(PRESETS)} LUTs: 33^3 ({mb_33:.2f} MB) + 65^3 Cinema ({mb_65:.2f} MB) in {OUT_DIR}")
 
 
 if __name__ == "__main__":

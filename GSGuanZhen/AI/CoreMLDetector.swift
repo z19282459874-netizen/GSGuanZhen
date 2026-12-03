@@ -14,13 +14,15 @@ import Vision
 /// 4. 全 80 类 COCO 中英日多语言标签 + 背景大件家具降权策略，避免桌椅抢走前景主体焦点
 final class CoreMLDetector {
     private let modelLock = NSLock()
-    private var visionModel: VNCoreMLModel?
-    private var _isLoaded: Bool = false
+    private var proModel: VNCoreMLModel?
+    private var liteModel: VNCoreMLModel?
+    private var isLoadingPro: Bool = false
+    private var isLoadingLite: Bool = false
 
     var isLoaded: Bool {
         modelLock.lock()
         defer { modelLock.unlock() }
-        return _isLoaded
+        return proModel != nil || liteModel != nil
     }
 
     private lazy var ciContext = CIContext(options: [
@@ -32,42 +34,105 @@ final class CoreMLDetector {
     private let padColor = CIColor(red: 114.0 / 255.0, green: 114.0 / 255.0, blue: 114.0 / 255.0, alpha: 1.0)
 
     init() {
-        loadModelAsync()
+        let initialTrack = ThermalPerformanceGovernor.shared.currentPolicySnapshot.detectorTrack
+        loadTrackAsync(initialTrack)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleMemoryRelief),
+            name: ThermalPerformanceGovernor.memoryReliefNotification,
+            object: nil
+        )
     }
 
-    private func loadModelAsync() {
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleMemoryRelief() {
+        let preferred = ThermalPerformanceGovernor.shared.currentPolicySnapshot.detectorTrack
+        modelLock.lock()
+        if preferred == .lite && liteModel != nil {
+            proModel = nil
+        } else if preferred == .pro && proModel != nil {
+            liteModel = nil
+        }
+        modelLock.unlock()
+    }
+
+    private func loadTrackAsync(_ track: AIModelTrack) {
+        modelLock.lock()
+        if track == .pro {
+            if proModel != nil || isLoadingPro {
+                modelLock.unlock()
+                return
+            }
+            isLoadingPro = true
+        } else {
+            if liteModel != nil || isLoadingLite {
+                modelLock.unlock()
+                return
+            }
+            isLoadingLite = true
+        }
+        modelLock.unlock()
+
+        let resourceName = (track == .pro) ? "YOLO11m" : "YOLO11n"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
-            let modelURL = Bundle.main.url(forResource: "YOLO11m", withExtension: "mlmodelc", subdirectory: "Models")
-                ?? Bundle.main.url(forResource: "YOLO11m", withExtension: "mlmodelc")
-            guard let modelURL else { return }
+            let modelURL = Bundle.main.url(forResource: resourceName, withExtension: "mlmodelc", subdirectory: "Models")
+                ?? Bundle.main.url(forResource: resourceName, withExtension: "mlmodelc")
 
-            do {
-                let config = MLModelConfiguration()
-                config.computeUnits = .all
-                let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
-                let vnModel = try VNCoreMLModel(for: mlModel)
-                self.modelLock.lock()
-                self.visionModel = vnModel
-                self._isLoaded = true
-                self.modelLock.unlock()
-            } catch {
-                self.modelLock.lock()
-                self._isLoaded = false
-                self.modelLock.unlock()
+            var loaded: VNCoreMLModel? = nil
+            if let modelURL {
+                do {
+                    let config = MLModelConfiguration()
+                    config.computeUnits = .all
+                    let mlModel = try MLModel(contentsOf: modelURL, configuration: config)
+                    loaded = try VNCoreMLModel(for: mlModel)
+                } catch {
+                    loaded = nil
+                }
+            }
+
+            self.modelLock.lock()
+            if track == .pro {
+                self.proModel = loaded
+                self.isLoadingPro = false
+            } else {
+                self.liteModel = loaded
+                self.isLoadingLite = false
+            }
+            self.modelLock.unlock()
+
+            // 若当前请求的是轻轨但包内无轻轨（兜底旧包），自动回退加载重轨
+            if loaded == nil && track == .lite {
+                self.loadTrackAsync(.pro)
             }
         }
     }
 
-    /// 在屏幕真实可见区域内执行零畸变 Letterbox YOLO11m 推理，返回屏幕可见归一化坐标 [0, 1]×[0, 1]
+    /// 在屏幕真实可见区域内执行零畸变 Letterbox 双轨 YOLO 推理，返回屏幕可见归一化坐标 [0, 1]×[0, 1]
     func detect(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
-        visibleSensorRect: CGRect
+        visibleSensorRect: CGRect,
+        preferredTrack: AIModelTrack = .lite
     ) -> [DetectedObject] {
         modelLock.lock()
-        let activeModel = visionModel
+        let activeModel: VNCoreMLModel?
+        let needsLoadPreferred: Bool
+        if preferredTrack == .pro {
+            activeModel = proModel ?? liteModel
+            needsLoadPreferred = (proModel == nil && !isLoadingPro)
+        } else {
+            activeModel = liteModel ?? proModel
+            needsLoadPreferred = (liteModel == nil && !isLoadingLite)
+        }
         modelLock.unlock()
+
+        if needsLoadPreferred {
+            loadTrackAsync(preferredTrack)
+        }
         guard let activeModel else { return [] }
 
         guard let prepared = prepareLetterboxBuffer(

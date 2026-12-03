@@ -243,6 +243,7 @@ final class CameraManager: NSObject, ObservableObject {
     private var lockedFocusPeaking: Bool = false
     private var lockedZebra: Bool = false
     private var lockedMetalLUTActive: Bool = true
+    private var lockedOverlayPaused: Bool = false
     private var lockedLiveScore: Int = 82
 
     /// 实时曝光读数缓存（用于 EXIF 与水印）
@@ -252,6 +253,17 @@ final class CameraManager: NSObject, ObservableObject {
 
     var isYOLOLoaded: Bool { visionAnalyzer.isYOLOActive }
     var isDeepLabLoaded: Bool { visionAnalyzer.isDeepLabActive }
+
+    /// 弹窗覆盖取景器（相册/暗房/设置/配方）时暂停后台 AI 推理与 Metal 渲染，零无效功耗发热
+    func setOverlayPaused(_ paused: Bool) {
+        stateLock.lock()
+        lockedOverlayPaused = paused
+        stateLock.unlock()
+        metalRenderer.setPaused(paused)
+        if !paused {
+            ThermalPerformanceGovernor.shared.wakeUp()
+        }
+    }
 
     var shouldUseMetalLUTOverlay: Bool {
         let resolved = resolvedEffectiveLook()
@@ -1267,6 +1279,7 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         let ratioMode = lockedAspectRatioMode
         let currentZoom = lockedDisplayZoomFactor
         let metalActive = lockedMetalLUTActive
+        let overlayPaused = lockedOverlayPaused
         let currentLiveScore = lockedLiveScore
         stateLock.unlock()
 
@@ -1278,6 +1291,11 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             DispatchQueue.main.async { [weak self] in
                 self?.isFirstFrameReady = true
             }
+        }
+
+        // 弹窗覆盖取景器期间立即跳过实时 AI 与 Metal 滤镜渲染，零后台发热耗电
+        if overlayPaused {
+            return
         }
 
         let now = CACurrentMediaTime()
@@ -1307,16 +1325,16 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             return
         }
 
-        // 1. 零阻塞异步 AI 调度门控：若后台 visionQueue 正在推理，立即跳过本帧，绝不卡死取景器！
-        let tier = DeviceCapabilityManager.shared.performanceTier
+        // 1. 零阻塞异步 AI 调度门控：由冰芯温控中枢动态调节高频步进间隔，绝不卡死取景器！
+        let policy = ThermalPerformanceGovernor.shared.currentPolicySnapshot
         let needProAssist = (wantPeaking || wantZebra) && (now - lastProAssistTime >= 0.10)
         guard aiActive || needProAssist else { return }
 
         aiBusyLock.lock()
-        let canDispatchAI = !isAnalyzingFrame && ((now - lastFrameProcessTime) >= tier.trackingInterval || needProAssist)
+        let canDispatchAI = !isAnalyzingFrame && ((now - lastFrameProcessTime) >= policy.trackingInterval || needProAssist)
         if canDispatchAI {
             isAnalyzingFrame = true
-            if aiActive && (now - lastFrameProcessTime) >= tier.trackingInterval {
+            if aiActive && (now - lastFrameProcessTime) >= policy.trackingInterval {
                 lastFrameProcessTime = now
             }
             if needProAssist {

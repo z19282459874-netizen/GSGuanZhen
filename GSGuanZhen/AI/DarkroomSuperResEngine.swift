@@ -23,7 +23,18 @@ final class DarkroomSuperResEngine {
     private let tileOutSize = 512
     private let tileOverlap = 24
 
-    private init() {}
+    private init() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleMemoryRelief),
+            name: ThermalPerformanceGovernor.memoryReliefNotification,
+            object: nil
+        )
+    }
+
+    @objc private func handleMemoryRelief() {
+        unloadModel()
+    }
 
     var isModelAvailableOnDisk: Bool {
         locateModelURL() != nil

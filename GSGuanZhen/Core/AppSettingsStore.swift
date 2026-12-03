@@ -199,6 +199,7 @@ final class AppSettingsStore: ObservableObject {
         static let captureFormat = "gs_v42_capture_format"
         static let hapticsEnabled = "gs_v42_haptics_enabled"
         static let aiSensitivity = "gs_v42_ai_sensitivity"
+        static let performanceMode = "gs_v52_performance_mode"
         static let aspectRatio = "gs_v42_aspect_ratio"
         static let selectedLUTID = "gs_v42_selected_lut"
         static let isMasterToneEnabled = "gs_v42_master_tone_enabled"
@@ -242,6 +243,13 @@ final class AppSettingsStore: ObservableObject {
 
     @Published var aiSensitivity: AITrackingSensitivity {
         didSet { defaults.set(aiSensitivity.rawValue, forKey: Keys.aiSensitivity) }
+    }
+
+    @Published var performanceMode: PerformanceMode {
+        didSet {
+            defaults.set(performanceMode.rawValue, forKey: Keys.performanceMode)
+            ThermalPerformanceGovernor.shared.updateUserMode(performanceMode)
+        }
     }
 
     // 拍摄记忆属性
@@ -361,7 +369,39 @@ final class AppSettingsStore: ObservableObject {
         self.captureFormat = PhotoCaptureFormat(rawValue: defaults.string(forKey: Keys.captureFormat) ?? "") ?? .heif
         self.hapticsEnabled = hapticDefault
         self.aiSensitivity = AITrackingSensitivity(rawValue: defaults.string(forKey: Keys.aiSensitivity) ?? "") ?? .balanced
+        self.performanceMode = PerformanceMode(rawValue: defaults.string(forKey: Keys.performanceMode) ?? "") ?? .balanced
 
         AcousticHapticEngine.shared.isHapticsEnabled = hapticDefault
+        ThermalPerformanceGovernor.shared.updateUserMode(self.performanceMode)
+    }
+}
+
+/// 性能与温控模式（v5.2 冰芯双轨调度）
+enum PerformanceMode: String, CaseIterable, Identifiable, Codable {
+    case extreme = "extreme"
+    case balanced = "balanced"
+    case cool = "cool"
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .extreme: return loc.t("极致", en: "Extreme", ja: "最高性能")
+        case .balanced: return loc.t("均衡", en: "Balanced", ja: "バランス")
+        case .cool: return loc.t("冷静省电", en: "Cool", ja: "省電力")
+        }
+    }
+
+    var localizedSubtitle: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .extreme:
+            return loc.t("优先全旗舰重轨模型与 60fps 渲染，机身过热时仍自动护航", en: "Prioritizes flagship Pro models & 60fps; auto-protects on overheat", ja: "高精度モデルと60fps優先、発熱時は自動保護")
+        case .balanced:
+            return loc.t("推荐：日常采用清凉高速轻轨 + 60fps 原生 Metal 渲染，静止智能巡航", en: "Recommended: cool Lite AI track + 60fps native Metal + idle cruise", ja: "推奨：軽量高速AI＋60fps Metal＋静止省電力")
+        case .cool:
+            return loc.t("全程清凉轻轨 + 30fps 滤镜渲染，续航与温控表现最佳", en: "Full-time Lite AI track + 30fps LUT preview for maximum battery & coolness", ja: "常時軽量AI＋30fps描画で発熱・消費電力を最小化")
+        }
     }
 }

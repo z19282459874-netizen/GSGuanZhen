@@ -1,4 +1,4 @@
-name: Build Unsigned IPA (GS 观帧 / GS Frame v5.0)
+name: Build Unsigned IPA (GS 观帧 / GS Frame v5.2)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ipa:
-    name: Build iOS Unsigned IPA (5-Engine CoreML + 48 LUTs + 2K Film Pack)
+    name: Build iOS Unsigned IPA (8-Engine Dual-Track CoreML + 48x 33³/65³ LUTs)
     runs-on: macos-15-intel
 
     steps:
@@ -33,7 +33,10 @@ jobs:
             GSGuanZhen/Resources/LUTs
             GSGuanZhen/Resources/FilmTextures
             GSGuanZhen/Resources/Sounds
-          key: gs-frame-v5-assets-${{ hashFiles('scripts/export_coreml_models.py', 'scripts/generate_luts.py', 'scripts/generate_film_assets.py') }}
+          key: gs-frame-v52-assets-${{ hashFiles('scripts/export_coreml_models.py', 'scripts/generate_luts.py', 'scripts/generate_film_assets.py') }}
+          restore-keys: |
+            gs-frame-v52-assets-
+            gs-frame-v5-assets-
 
       - name: Generate 48 3D LUTs, 2K Film Grain, 6 Shutter Packs & Export 5 CoreML Models
         if: steps.cache-ai-assets.outputs.cache-hit != 'true'

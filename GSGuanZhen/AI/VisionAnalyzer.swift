@@ -24,6 +24,7 @@ final class VisionAnalyzer {
     private var lastLowTierTime: CFTimeInterval = 0
     private var lastAestheticTime: CFTimeInterval = 0
     private var midTierTickCounter: Int = 0
+    private var lastPrimaryAnchor: CGPoint? = nil
 
     // 千类场景美学模型（AestheticSceneNet）独立后台低频异步调度，零阻塞 60fps 取景
     private let aestheticQueue = DispatchQueue(label: "com.gs.guanzhen.aesthetic.live", qos: .utility)
@@ -108,7 +109,7 @@ final class VisionAnalyzer {
         zoomFactor: CGFloat
     ) -> VisionFrameResult {
         let now = CACurrentMediaTime()
-        let tier = DeviceCapabilityManager.shared.performanceTier
+        let policy = ThermalPerformanceGovernor.shared.currentPolicySnapshot
         let safeVis = Self.sanitizedVisibleRect(visibleSensorRect)
         let visionROI = Self.uiKitToVisionRect(safeVis)
 
@@ -188,9 +189,9 @@ final class VisionAnalyzer {
             }
         }
 
-        // 2. 中频层与低频层严格错峰（同一帧绝不叠加跑 YOLO + DeepLab，彻底杜绝单帧尖峰卡顿！）
+        // 2. 中频层与低频层严格错峰（由冰芯温控中枢动态调度频率与轻重双轨模型，彻底杜绝单帧尖峰卡顿与过热！）
         var isDetectorTick = false
-        if now - lastMidTierTime >= tier.detectorInterval {
+        if now - lastMidTierTime >= policy.detectorInterval {
             lastMidTierTime = now
             isDetectorTick = true
             midTierTickCounter += 1
@@ -199,7 +200,8 @@ final class VisionAnalyzer {
                 orientation: orientation,
                 visibleSensorRect: safeVis,
                 visibleVisionROI: visionROI,
-                now: now
+                now: now,
+                detectorTrack: policy.detectorTrack
             )
         }
 
@@ -210,6 +212,27 @@ final class VisionAnalyzer {
             opticalFlowSignature: opticalFlowSignature,
             motion: motion,
             zoomFactor: zoomFactor
+        )
+
+        // 3b. 向冰芯温控中枢喂入机身角速度与画面主体位移，驱动「静止巡航 + 16ms 瞬时唤醒」
+        let angularSpeed = hypot(motion.pitchRate, motion.yawRate)
+        let subjectDisp: Double
+        if let anchor = primarySubject?.anchor {
+            if let prev = lastPrimaryAnchor {
+                subjectDisp = hypot(Double(anchor.x - prev.x), Double(anchor.y - prev.y))
+            } else {
+                subjectDisp = 0.02
+            }
+            lastPrimaryAnchor = anchor
+        } else {
+            lastPrimaryAnchor = nil
+            subjectDisp = 0.0
+        }
+        ThermalPerformanceGovernor.shared.updateMotionActivity(
+            angularSpeed: angularSpeed,
+            subjectDisplacement: subjectDisp,
+            hasUserLockedTarget: subjectTracker.hasUserLock,
+            timestamp: now
         )
 
         if invalidateFlow {
@@ -228,20 +251,24 @@ final class VisionAnalyzer {
             }
         }
 
-        // 4. 低频层（~0.6–0.9fps，与中频严格错峰：仅在非检测帧执行）
-        if !isDetectorTick, now - lastLowTierTime >= tier.segmenterInterval {
+        // 4. 低频层（与中频严格错峰：仅在非检测帧执行，动态双轨 DeepLabV3 / DeepLabV3Lite）
+        if !isDetectorTick, now - lastLowTierTime >= policy.segmenterInterval {
             lastLowTierTime = now
             runLowTier(
                 pixelBuffer: pixelBuffer,
                 orientation: orientation,
                 visibleSensorRect: safeVis,
                 visibleVisionROI: visionROI,
-                primaryScreenBox: primarySubject?.boundingBox
+                primaryScreenBox: primarySubject?.boundingBox,
+                segmenterTrack: policy.segmenterTrack
             )
         }
 
-        // 5. 超低频后台千类场景美学感知（~0.6fps，完全异步不阻塞采集队列）
-        if !isDetectorTick, now - lastAestheticTime >= 1.6, AestheticSceneAnalyzer.shared.isLoaded {
+        // 5. 超低频后台千类场景美学感知（按温控策略自动走 MobileNetV3Lite 或 EfficientNet-V2-M，零阻塞）
+        if policy.enableAestheticLive,
+           !isDetectorTick,
+           now - lastAestheticTime >= policy.aestheticInterval,
+           AestheticSceneAnalyzer.shared.isLoaded {
             aestheticLock.lock()
             let canRun = !isAestheticRunning
             if canRun {
@@ -251,8 +278,13 @@ final class VisionAnalyzer {
             aestheticLock.unlock()
 
             if canRun {
+                let aesTrack = policy.aestheticTrack
                 aestheticQueue.async { [weak self] in
-                    let diag = AestheticSceneAnalyzer.shared.analyze(pixelBuffer: pixelBuffer, orientation: orientation)
+                    let diag = AestheticSceneAnalyzer.shared.analyze(
+                        pixelBuffer: pixelBuffer,
+                        orientation: orientation,
+                        preferredTrack: aesTrack
+                    )
                     guard let self else { return }
                     self.aestheticLock.lock()
                     if !diag.atmosphereTitle.isEmpty {
@@ -310,14 +342,16 @@ final class VisionAnalyzer {
         orientation: CGImagePropertyOrientation,
         visibleSensorRect: CGRect,
         visibleVisionROI: CGRect,
-        now: CFTimeInterval
+        now: CFTimeInterval,
+        detectorTrack: AIModelTrack
     ) {
-        // 2a. 可见画幅无畸变 114 灰边 Letterbox YOLO11m（直接返回屏幕可见坐标 [0,1]）
+        // 2a. 可见画幅无畸变 114 灰边 Letterbox 双轨 YOLO（直接返回屏幕可见坐标 [0,1]）
         if yoloDetector.isLoaded {
             cachedYoloObjects = yoloDetector.detect(
                 pixelBuffer: pixelBuffer,
                 orientation: orientation,
-                visibleSensorRect: visibleSensorRect
+                visibleSensorRect: visibleSensorRect,
+                preferredTrack: detectorTrack
             )
         }
 
@@ -541,13 +575,15 @@ final class VisionAnalyzer {
         orientation: CGImagePropertyOrientation,
         visibleSensorRect: CGRect,
         visibleVisionROI: CGRect,
-        primaryScreenBox: CGRect?
+        primaryScreenBox: CGRect?,
+        segmenterTrack: AIModelTrack
     ) {
         if deepLabSegmenter.isLoaded {
             cachedSegmentation = deepLabSegmenter.segment(
                 pixelBuffer: pixelBuffer,
                 orientation: orientation,
-                visibleVisionROI: visibleVisionROI
+                visibleVisionROI: visibleVisionROI,
+                preferredTrack: segmenterTrack
             )
         }
 

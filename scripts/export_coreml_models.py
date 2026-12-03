@@ -340,19 +340,119 @@ def export_darkroom_super_res():
     print(f"[OK] Saved {dst}")
 
 
+# ---------------------------------------------------------------------------
+# 6. YOLO11n (v5.2 Cool Lite Track: Ultra-Fast Low-Power 80-Class Detector)
+# ---------------------------------------------------------------------------
+def export_yolo11n():
+    dst = os.path.join(OUT_DIR, "YOLO11n.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping YOLO11n export.")
+        return
+
+    print("[6/8] Exporting YOLO11n FP16 + NMS CoreML package (Cool Lite Track)...")
+    model = YOLO("yolo11n.pt")
+    exported_path = str(model.export(format="coreml", nms=True, half=True, imgsz=640))
+    if os.path.exists(dst):
+        shutil.rmtree(dst)
+    shutil.move(exported_path, dst)
+    print(f"[OK] Saved {dst}")
+
+
+# ---------------------------------------------------------------------------
+# 7. DeepLabV3Lite (v5.2 Cool Lite Track: MobileNetV3-Large Semantic Seg)
+# ---------------------------------------------------------------------------
+def export_deeplabv3_lite():
+    dst = os.path.join(OUT_DIR, "DeepLabV3Lite.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping DeepLabV3Lite export.")
+        return
+
+    print("[7/8] Exporting DeepLabV3-MobileNetV3-Large FP16 CoreML package (Cool Lite Track)...")
+    weights = torchvision.models.segmentation.DeepLabV3_MobileNet_V3_Large_Weights.DEFAULT
+    base = torchvision.models.segmentation.deeplabv3_mobilenet_v3_large(weights=weights).eval()
+    wrapper = DeepLabArgmaxWrapper(base).eval()
+
+    example_input = torch.rand(1, 3, 320, 320)
+    with torch.no_grad():
+        traced = torch.jit.trace(wrapper, example_input)
+
+    mlmodel = ct.convert(
+        traced,
+        inputs=[
+            ct.ImageType(
+                name="image",
+                shape=example_input.shape,
+                scale=1.0 / 255.0,
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        outputs=[ct.TensorType(name="semanticPredictions")],
+        compute_precision=ct.precision.FLOAT16,
+        minimum_deployment_target=ct.target.iOS16,
+    )
+    mlmodel.author = "GS Frame Studio"
+    mlmodel.short_description = "DeepLabV3 MobileNetV3-Large Low-Power Semantic Segmentation (FP16)"
+    mlmodel.save(dst)
+    print(f"[OK] Saved {dst}")
+
+
+# ---------------------------------------------------------------------------
+# 8. AestheticSceneNetLite (v5.2 Cool Lite Track: MobileNetV3-Large 1000-Class)
+# ---------------------------------------------------------------------------
+def export_aesthetic_scene_net_lite():
+    dst = os.path.join(OUT_DIR, "AestheticSceneNetLite.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping AestheticSceneNetLite export.")
+        return
+
+    print("[8/8] Exporting AestheticSceneNetLite (MobileNetV3-Large FP16) CoreML package...")
+    weights = torchvision.models.MobileNet_V3_Large_Weights.DEFAULT
+    base = torchvision.models.mobilenet_v3_large(weights=weights).eval()
+    wrapper = AestheticSceneWrapper(base).eval()
+
+    example_input = torch.rand(1, 3, 224, 224)
+    with torch.no_grad():
+        traced = torch.jit.trace(wrapper, example_input)
+
+    mlmodel = ct.convert(
+        traced,
+        inputs=[
+            ct.ImageType(
+                name="image",
+                shape=example_input.shape,
+                scale=1.0 / 255.0,
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        outputs=[ct.TensorType(name="sceneProbs")],
+        compute_precision=ct.precision.FLOAT16,
+        minimum_deployment_target=ct.target.iOS16,
+    )
+    mlmodel.author = "GS Frame Studio"
+    mlmodel.short_description = "MobileNetV3-Large Low-Power 1000-Class Scene & Aesthetic Recognizer (FP16)"
+    mlmodel.save(dst)
+    print(f"[OK] Saved {dst}")
+
+
 def main():
     export_yolo11m()
     export_deeplabv3()
     export_depth_anything_v2()
     export_aesthetic_scene_net()
     export_darkroom_super_res()
+    export_yolo11n()
+    export_deeplabv3_lite()
+    export_aesthetic_scene_net_lite()
 
     grand_total = 0
     for name in [
         "YOLO11m.mlpackage",
+        "YOLO11n.mlpackage",
         "DeepLabV3.mlpackage",
+        "DeepLabV3Lite.mlpackage",
         "DepthAnythingV2.mlpackage",
         "AestheticSceneNet.mlpackage",
+        "AestheticSceneNetLite.mlpackage",
         "DarkroomSuperRes.mlpackage",
     ]:
         p = os.path.join(OUT_DIR, name)

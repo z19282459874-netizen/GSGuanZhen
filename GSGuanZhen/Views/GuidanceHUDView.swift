@@ -6,6 +6,7 @@ import SwiftUI
 struct GuidanceHUDView: View {
     @ObservedObject var camera: CameraManager
     @ObservedObject private var loc = LocalizationManager.shared
+    @ObservedObject private var governor = ThermalPerformanceGovernor.shared
     var onOpenMasterLibrary: () -> Void
     var onOpenRecipes: () -> Void
     var onOpenSettings: () -> Void
@@ -131,6 +132,23 @@ struct GuidanceHUDView: View {
                 .gsLiquidGlassCapsule(highlighted: camera.isProDrawerOpen)
             }
             .padding(.horizontal, 16)
+
+            // 1b. 极简温控/省电护航微提示（仅在机身升温或低电量自动降频时浮现，零打扰）
+            if governor.activePolicy.isThrottled, let badge = governor.activePolicy.throttleBadgeText {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(governor.thermalState == .serious || governor.thermalState == .critical ? Color.orange : GSTheme.lakeMist)
+                        .frame(width: 5, height: 5)
+                    Text(badge)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.88))
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3.5)
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            }
 
             // 2. 单层灵动液态玻璃 AI 导演胶囊（大幅压缩纵向占用，把取景留给画面）
             if camera.isAIEnabled {

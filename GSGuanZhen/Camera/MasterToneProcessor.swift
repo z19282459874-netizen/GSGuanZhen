@@ -8,8 +8,20 @@ import UIKit
 enum MasterToneProcessor {
     private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
     private static let lutCache = NSCache<NSString, NSData>()
+    private static let lut65Cache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.countLimit = 4
+        return cache
+    }()
+    private static let lut33RGBA8Cache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.countLimit = 12
+        return cache
+    }()
     private static let lutDimension = 33
+    private static let lut65Dimension = 65
     private static let expectedByteCount = 33 * 33 * 33 * 4 * MemoryLayout<Float>.size
+    private static let expected65RGBA8ByteCount = 65 * 65 * 65 * 4
 
     /// 完整胶片光学成片管线（3D LUT + 强度混合 + 银盐颗粒 + 电影高光 Halation + 光学暗角）
     static func processCapturedImage(
@@ -30,8 +42,12 @@ enum MasterToneProcessor {
             let resolvedLUTID = lutID ?? FilmLUTLibrary.lutID(for: fallbackPreset)
             var graded = ciImage
 
-            if let id = resolvedLUTID, id != FilmLUTLibrary.naturalID, let lutData = loadLUTData(named: id) {
-                graded = apply3DLUT(to: ciImage, cubeData: lutData)
+            if let id = resolvedLUTID, id != FilmLUTLibrary.naturalID {
+                if let lut65Data = loadCinemaLUT65Data(named: id) {
+                    graded = apply3DLUT(to: ciImage, cubeData: lut65Data, dimension: lut65Dimension)
+                } else if let lutData = loadLUTData(named: id) {
+                    graded = apply3DLUT(to: ciImage, cubeData: lutData, dimension: lutDimension)
+                }
             } else if fallbackPreset != .natural {
                 graded = applyFallbackCIFilterChain(to: ciImage, preset: fallbackPreset)
             }
@@ -159,7 +175,7 @@ enum MasterToneProcessor {
         return UIImage(cgImage: cropped, scale: 1.0, orientation: .up)
     }
 
-    // MARK: - 33×33×33 原生 3D LUT 加载与硬解渲染
+    // MARK: - 33³ 实时预览 / 65³ 影院级成片 3D LUT 加载与硬解渲染
 
     private static func loadLUTData(named fileName: String) -> Data? {
         if let cached = lutCache.object(forKey: fileName as NSString) {
@@ -174,9 +190,54 @@ enum MasterToneProcessor {
         return data
     }
 
-    private static func apply3DLUT(to image: CIImage, cubeData: Data) -> CIImage {
+    /// 65×65×65 影院级高精度 LUT 加载（包内以紧凑 RGBA8 `.gslut65` 存储，仅在成片保存时按需解包，零色彩断层）
+    private static func loadCinemaLUT65Data(named fileName: String) -> Data? {
+        if let cached = lut65Cache.object(forKey: fileName as NSString) {
+            return cached as Data
+        }
+        let url = Bundle.main.url(forResource: fileName, withExtension: "gslut65", subdirectory: "LUTs")
+            ?? Bundle.main.url(forResource: fileName, withExtension: "gslut65")
+        guard let url, let raw = try? Data(contentsOf: url), raw.count == expected65RGBA8ByteCount else {
+            return nil
+        }
+
+        let count = expected65RGBA8ByteCount
+        var floats = [Float](repeating: 1.0, count: count)
+        let inv255: Float = 1.0 / 255.0
+        raw.withUnsafeBytes { rawBuf in
+            guard let bytes = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return }
+            for i in 0..<count {
+                floats[i] = Float(bytes[i]) * inv255
+            }
+        }
+        let cubeData = floats.withUnsafeBufferPointer { Data(buffer: $0) }
+        lut65Cache.setObject(cubeData as NSData, forKey: fileName as NSString)
+        return cubeData
+    }
+
+    /// 供原生 Metal 3D Texture Shader 使用的 33×33×33 RGBA8 紧凑体素数据（143 KB，GPU L2 缓存全命中）
+    static func loadLUT33CubeRGBA8(named fileName: String) -> Data? {
+        if let cached = lut33RGBA8Cache.object(forKey: fileName as NSString) {
+            return cached as Data
+        }
+        guard let floatData = loadLUTData(named: fileName) else { return nil }
+        let elementCount = 33 * 33 * 33 * 4
+        var rgba = [UInt8](repeating: 255, count: elementCount)
+        floatData.withUnsafeBytes { rawBuf in
+            guard let floats = rawBuf.bindMemory(to: Float.self).baseAddress else { return }
+            for i in 0..<elementCount {
+                let v = max(0.0, min(1.0, floats[i]))
+                rgba[i] = UInt8((v * 255.0).rounded())
+            }
+        }
+        let out = Data(rgba)
+        lut33RGBA8Cache.setObject(out as NSData, forKey: fileName as NSString)
+        return out
+    }
+
+    private static func apply3DLUT(to image: CIImage, cubeData: Data, dimension: Int = lutDimension) -> CIImage {
         guard let filter = CIFilter(name: "CIColorCubeWithColorSpace") else { return image }
-        filter.setValue(lutDimension, forKey: "inputCubeDimension")
+        filter.setValue(dimension, forKey: "inputCubeDimension")
         filter.setValue(cubeData, forKey: "inputCubeData")
         filter.setValue(CGColorSpaceCreateDeviceRGB(), forKey: "inputColorSpace")
         filter.setValue(image, forKey: kCIInputImageKey)

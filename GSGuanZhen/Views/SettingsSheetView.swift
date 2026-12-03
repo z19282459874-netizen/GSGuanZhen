@@ -5,6 +5,7 @@ struct SettingsSheetView: View {
     @ObservedObject var camera: CameraManager
     @ObservedObject private var settings = AppSettingsStore.shared
     @ObservedObject private var loc = LocalizationManager.shared
+    @ObservedObject private var governor = ThermalPerformanceGovernor.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -98,7 +99,47 @@ struct SettingsSheetView: View {
                             }
                         }
 
-                        // 3. AI 视觉与防抖引擎
+                        // 3. 冰芯性能与温控引擎
+                        settingsSection(title: loc.t("性能与温控平衡", en: "Performance & Thermal Balance", ja: "性能・温度バランス")) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Image(systemName: "thermometer.snowflake")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(GSTheme.lakeMist)
+                                    Text(loc.t("调度档位", en: "Performance Profile", ja: "パフォーマンス設定"))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.94))
+                                    Spacer()
+                                    Text(governor.localizedThermalTitle)
+                                        .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                                        .foregroundColor(governor.activePolicy.isThrottled ? .orange : GSTheme.lakeMist)
+                                }
+
+                                Picker("", selection: $settings.performanceMode) {
+                                    ForEach(PerformanceMode.allCases) { mode in
+                                        Text(mode.localizedName).tag(mode)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+
+                                Text(settings.performanceMode.localizedSubtitle)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white.opacity(0.62))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            dividerLine
+                            HStack(spacing: 8) {
+                                Label(governor.activePolicy.primaryTrack.localizedLabel, systemImage: "cpu")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(GSTheme.lakeMist)
+                                Spacer()
+                                Text("Metal \(Int(governor.activePolicy.metalTargetFPS))fps · \(Int(governor.activePolicy.metalResolutionScale * 100))%")
+                                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                                    .foregroundColor(.white.opacity(0.72))
+                            }
+                        }
+
+                        // 4. AI 视觉与防抖引擎
                         settingsSection(title: loc.t("AI 感知与追踪引擎", en: "AI Perception & Tracking", ja: "AI 認識・トラッキング")) {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack {
