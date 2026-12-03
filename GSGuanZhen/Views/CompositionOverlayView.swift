@@ -879,7 +879,19 @@ private struct HorizonIndicatorView: View {
                     .rotationEffect(.degrees(-horizon.rollDegrees))
                     .shadow(color: .black.opacity(0.45), radius: 2)
                     .animation(.easeOut(duration: 0.08), value: horizon.rollDegrees)
+
+                if !horizon.isLevel && abs(horizon.rollDegrees) < 28 {
+                    Text(String(format: "%.1f°", abs(horizon.rollDegrees)))
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.84))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.black.opacity(0.42), in: Capsule())
+                        .offset(y: -16)
+                }
             }
+            .rotationEffect(.degrees(horizon.orientation.uiRotationDegrees))
+            .animation(.spring(response: 0.34, dampingFraction: 0.82), value: horizon.orientation)
             .opacity(abs(horizon.rollDegrees) < 28 ? 0.9 : 0.0)
         }
     }

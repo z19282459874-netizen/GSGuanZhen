@@ -44,6 +44,20 @@ struct SettingsSheetView: View {
                                 subtitle: nil,
                                 isOn: $camera.isHistogramVisible
                             )
+                            dividerLine
+                            toggleRow(
+                                icon: "gauge.with.dots.needle.67percent",
+                                title: loc.t("实时光学遥测 HUD", en: "Pro Live Optical Telemetry", ja: "リアルタイム光学テレメトリ"),
+                                subtitle: loc.t("顶部实时显示等效焦距、ISO、快门、EV 与高光/防抖预警", en: "Shows live focal mm, ISO, shutter, EV & clip/shake alerts", ja: "焦点距離・ISO・シャッター・露出と警告を表示"),
+                                isOn: $settings.showOpticalTelemetry
+                            )
+                            dividerLine
+                            toggleRow(
+                                icon: "bolt.shield.fill",
+                                title: loc.t("AI 全托管高光保护", en: "AI Auto-Pilot EV Protection", ja: "AI オートパイロット露出保護"),
+                                subtitle: loc.t("自动压制逆光与高光过曝，智能守护暗部与防糊片", en: "Automatically protects highlights & balances backlit scenes", ja: "逆光・白飛びを自動で抑制"),
+                                isOn: $camera.isAIAutopilotEnabled
+                            )
                         }
 
                         // 2. 成片编码与相册存储

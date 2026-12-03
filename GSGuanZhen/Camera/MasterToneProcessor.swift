@@ -145,14 +145,15 @@ enum MasterToneProcessor {
         )
     }
 
-    /// 6 大经典画幅精准居中裁切
+    /// 6 大经典画幅精准居中裁切（自动感知横屏/竖屏成片方向，横屏 3:2 保持真横向比例）
     static func cropImageIfNeeded(_ image: UIImage, mode: AspectRatioMode) -> UIImage {
-        guard let targetRatio = mode.targetRatio else { return image }
         let normalized = normalizeOrientation(image)
         guard let cg = normalized.cgImage else { return image }
 
         let width = CGFloat(cg.width)
         let height = CGFloat(cg.height)
+        let isLandscape = width > height
+        guard let targetRatio = mode.targetRatio(isLandscape: isLandscape) else { return normalized }
         let currentRatio = width / max(1, height)
 
         let cropRect: CGRect

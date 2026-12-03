@@ -76,9 +76,29 @@ final class CameraManager: NSObject, ObservableObject {
         didSet { AppSettingsStore.shared.savedShutterSound = shutterSound }
     }
 
-    // MARK: - v4.2 四大旗舰拍摄模式状态
+    // MARK: - v4.2 / v6.0 五大旗舰拍摄模式 + 横屏零重载 + AI 智拍副驾状态
+    @Published var deviceOrientation: CaptureOrientation = .portrait
+    @Published var opticalTelemetry: OpticalTelemetry = .neutral
+    @Published var copilotRecommendation: AICopilotRecommendation? = nil
+    @Published var smartHDRProgressText: String? = nil
+    @Published var isAIAutopilotEnabled: Bool = false {
+        didSet {
+            AppSettingsStore.shared.savedAIAutopilotEnabled = isAIAutopilotEnabled
+            stateLock.lock()
+            lockedAIAutopilotEnabled = isAIAutopilotEnabled
+            stateLock.unlock()
+            if !isAIAutopilotEnabled && !isManualExposure && abs(exposureBias) > 0.05 {
+                setExposureBias(0.0)
+            }
+        }
+    }
     @Published var shootingMode: ShootingMode = .photo {
-        didSet { AppSettingsStore.shared.savedShootingMode = shootingMode }
+        didSet {
+            AppSettingsStore.shared.savedShootingMode = shootingMode
+            stateLock.lock()
+            lockedShootingMode = shootingMode
+            stateLock.unlock()
+        }
     }
     @Published var aperturePreset: AperturePreset = .f14 {
         didSet { AppSettingsStore.shared.savedAperturePreset = aperturePreset }
@@ -215,8 +235,12 @@ final class CameraManager: NSObject, ObservableObject {
     private let visionAnalyzer = VisionAnalyzer()
     private let compositionEngine = CompositionEngine()
     private let motionManager = MotionManager()
+    private let smartSuiteDirector = AISmartSuiteDirector()
     private let longExposureEngine = LongExposureEngine()
     private let burstSelectorEngine = BurstSelectorEngine()
+    private var hdrBracketImages: [UIImage] = []
+    private var hdrExpectedBracketCount: Int = 0
+    private var isSingleFrameSmartHDRCapture: Bool = false
     private var cancellables = Set<AnyCancellable>()
     private var hasReceivedFirstFrame = false
 
@@ -245,6 +269,10 @@ final class CameraManager: NSObject, ObservableObject {
     private var lockedMetalLUTActive: Bool = true
     private var lockedOverlayPaused: Bool = false
     private var lockedLiveScore: Int = 82
+    private var lockedAIAutopilotEnabled: Bool = false
+    private var lockedShootingMode: ShootingMode = .photo
+    private var lockedExposureBias: Float = 0.0
+    private var lockedIsManualExposure: Bool = false
 
     /// 实时曝光读数缓存（用于 EXIF 与水印）
     private var liveISO: Int = 100
@@ -308,6 +336,16 @@ final class CameraManager: NSObject, ObservableObject {
         self.filmOptics = settings.savedFilmOptics
         self.shootingMode = settings.savedShootingMode
         self.aperturePreset = settings.savedAperturePreset
+        self.isAIAutopilotEnabled = settings.savedAIAutopilotEnabled
+        self.lockedAIAutopilotEnabled = settings.savedAIAutopilotEnabled
+        self.lockedShootingMode = settings.savedShootingMode
+
+        self.motionManager.onOrientationChanged = { [weak self] newOrientation in
+            guard let self else { return }
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                self.deviceOrientation = newOrientation
+            }
+        }
         self.longExposureStyle = settings.savedLongExposureStyle
         self.longExposureDuration = settings.savedLongExposureDuration
         self.burstCount = settings.savedBurstCount
@@ -867,11 +905,56 @@ final class CameraManager: NSObject, ObservableObject {
         AcousticHapticEngine.shared.playDialTick()
     }
 
+    // MARK: - AI 智拍副驾一键采纳与关闭
+
+    func applyCopilotRecommendation(_ rec: AICopilotRecommendation) {
+        ThermalPerformanceGovernor.shared.wakeUp()
+        AcousticHapticEngine.shared.playOptimalCue()
+        smartSuiteDirector.markHandled(rec.id)
+        withAnimation(.easeOut(duration: 0.18)) {
+            copilotRecommendation = nil
+        }
+
+        switch rec.action {
+        case .switchMode(let mode):
+            withAnimation(.easeInOut(duration: 0.18)) {
+                shootingMode = mode
+            }
+            showToast(LocalizationManager.shared.t("AI 副驾已切至 \(mode.localizedTitle)", en: "Copilot → \(mode.localizedTitle)", ja: "Copilot → \(mode.localizedTitle)"))
+        case .setZoom(let factor):
+            setZoom(displayFactor: factor, ramp: true)
+            showToast(LocalizationManager.shared.t("AI 副驾已切至 \(String(format: "%.1f", factor))× 焦段", en: "Copilot → \(String(format: "%.1f", factor))×", ja: "Copilot → \(String(format: "%.1f", factor))×"))
+        case .adjustEV(let ev):
+            setExposureBias(ev)
+            showToast(LocalizationManager.shared.t(String(format: "AI 副驾已调整曝光 %+.1fEV", ev), en: String(format: "Copilot EV %+.1f", ev), ja: String(format: "Copilot EV %+.1f", ev)))
+        case .switchAspectRatio(let ratio):
+            withAnimation(.easeInOut(duration: 0.2)) {
+                aspectRatioMode = ratio
+            }
+            showToast(LocalizationManager.shared.t("AI 副驾已切至 \(ratio.rawValue) 电影画幅", en: "Copilot → \(ratio.rawValue)", ja: "Copilot → \(ratio.rawValue)"))
+        case .stabilizeHint:
+            break
+        }
+    }
+
+    func dismissCopilotRecommendation() {
+        if let rec = copilotRecommendation {
+            smartSuiteDirector.markHandled(rec.id)
+        }
+        withAnimation(.easeOut(duration: 0.16)) {
+            copilotRecommendation = nil
+        }
+    }
+
     // MARK: - PRO 专业手动 M 档控制（EV / ISO / 快门 / 手动对焦 MF / 色温 WB）
 
     func setExposureBias(_ bias: Float) {
         let clamped = max(-2.0, min(2.0, bias))
         exposureBias = clamped
+        stateLock.lock()
+        lockedExposureBias = clamped
+        lockedIsManualExposure = false
+        stateLock.unlock()
         sessionQueue.async { [weak self] in
             guard let device = self?.videoInput?.device else { return }
             do {
@@ -890,6 +973,9 @@ final class CameraManager: NSObject, ObservableObject {
         isManualExposure = true
         manualISO = iso
         manualShutterSeconds = shutterSeconds
+        stateLock.lock()
+        lockedIsManualExposure = true
+        stateLock.unlock()
         sessionQueue.async { [weak self] in
             guard let device = self?.videoInput?.device,
                   device.isExposureModeSupported(.custom) else { return }
@@ -1036,7 +1122,7 @@ final class CameraManager: NSObject, ObservableObject {
     func capturePhotoImmediate() {
         guard !isCapturing else { return }
 
-        // 分发至四大旗舰拍摄模式：慢门 / AI 连拍 / 大光圈 / 经典照片
+        // 分发至五大旗舰拍摄模式：慢门 / AI 连拍 / 智能 HDR 包围融合 / 大光圈 / 经典照片
         switch shootingMode {
         case .longExposure:
             startLongExposureCapture()
@@ -1044,9 +1130,14 @@ final class CameraManager: NSObject, ObservableObject {
         case .burst:
             startAIBurstCapture()
             return
+        case .smartHDR:
+            captureSmartHDRBracket()
+            return
         case .photo, .aperture:
             break
         }
+
+        let captureOrientation = motionManager.latestOrientation
 
         DispatchQueue.main.async {
             self.isCapturing = true
@@ -1062,6 +1153,10 @@ final class CameraManager: NSObject, ObservableObject {
 
         sessionQueue.async { [weak self] in
             guard let self else { return }
+
+            self.isSingleFrameSmartHDRCapture = false
+            self.hdrExpectedBracketCount = 0
+            self.hdrBracketImages.removeAll(keepingCapacity: true)
 
             // 抓取拍照瞬间的实时曝光参数用于水印与 AI 复盘卡片
             if let dev = self.videoInput?.device {
@@ -1102,20 +1197,79 @@ final class CameraManager: NSObject, ObservableObject {
                 settings.flashMode = currentFlash
             }
 
-            if let connection = self.photoOutput.connection(with: .video) {
-                if #available(iOS 17.0, *) {
-                    if connection.isVideoRotationAngleSupported(90) {
-                        connection.videoRotationAngle = 90
-                    }
-                } else if connection.isVideoOrientationSupported {
-                    connection.videoOrientation = .portrait
-                }
-                if self.cameraPosition == .front && connection.isVideoMirroringSupported {
-                    connection.isVideoMirrored = mirrorFront
-                }
-            }
+            self.applyCaptureOrientation(captureOrientation, mirrorFront: mirrorFront)
 
             self.photoOutput.capturePhoto(with: settings, delegate: self)
+        }
+    }
+
+    /// 将当前 60Hz 重力传感物理方向精确写入拍照连接，保证横屏成片 100% 为真横屏 EXIF 与像素矩阵
+    private func applyCaptureOrientation(_ captureOrientation: CaptureOrientation, mirrorFront: Bool) {
+        guard let connection = self.photoOutput.connection(with: .video) else { return }
+        let isFront = (self.cameraPosition == .front)
+        if #available(iOS 17.0, *) {
+            let angle = captureOrientation.videoRotationAngle(isFrontCamera: isFront)
+            if connection.isVideoRotationAngleSupported(angle) {
+                connection.videoRotationAngle = angle
+            }
+        } else if connection.isVideoOrientationSupported {
+            connection.videoOrientation = captureOrientation.avVideoOrientation
+        }
+        if isFront && connection.isVideoMirroringSupported {
+            connection.isVideoMirrored = mirrorFront
+        }
+    }
+
+    /// 第 5 大旗舰模式：智能 HDR 三帧包围曝光采集（-1.5EV / 0EV / +1.5EV），硬件不支持时自动单帧 HDR 兜底
+    private func captureSmartHDRBracket() {
+        let captureOrientation = motionManager.latestOrientation
+        let mirrorFront = AppSettingsStore.shared.mirrorFrontCamera
+
+        DispatchQueue.main.async {
+            self.isCapturing = true
+            self.smartHDRProgressText = "HDR 1 / 3"
+            self.onShutterFired?()
+            AcousticHapticEngine.shared.playShutter(profile: self.shutterSound)
+        }
+
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+
+            if let dev = self.videoInput?.device {
+                self.liveISO = Int(dev.iso.rounded())
+                let sec = CMTimeGetSeconds(dev.exposureDuration)
+                self.liveShutterLabel = (sec > 0 && sec < 0.5)
+                    ? "1/\(max(1, Int((1.0 / sec).rounded())))s"
+                    : String(format: "%.1fs", max(0.1, sec))
+                self.liveApertureLabel = String(format: "f/%.1f", dev.lensAperture)
+            }
+
+            self.applyCaptureOrientation(captureOrientation, mirrorFront: mirrorFront)
+            self.hdrBracketImages.removeAll(keepingCapacity: true)
+
+            if self.photoOutput.maxBracketedCapturePhotoCount >= 3 {
+                let evBiases: [Float] = [-1.5, 0.0, 1.5]
+                let bracketedSettings = evBiases.map {
+                    AVCaptureAutoExposureBracketedStillImageSettings.autoExposureSettings(exposureTargetBias: $0)
+                }
+                let bracket = AVCapturePhotoBracketSettings(
+                    rawPixelFormatType: 0,
+                    processedFormat: [AVVideoCodecKey: AVVideoCodecType.jpeg],
+                    bracketedSettings: bracketedSettings
+                )
+                self.hdrExpectedBracketCount = 3
+                self.isSingleFrameSmartHDRCapture = false
+                self.photoOutput.capturePhoto(with: bracket, delegate: self)
+            } else {
+                // 镜头不支持硬件包围曝光时自动优雅降级至单帧局部色调映射 HDR
+                self.hdrExpectedBracketCount = 0
+                self.isSingleFrameSmartHDRCapture = true
+                DispatchQueue.main.async {
+                    self.smartHDRProgressText = "HDR"
+                }
+                let fallback = AVCapturePhotoSettings()
+                self.photoOutput.capturePhoto(with: fallback, delegate: self)
+            }
         }
     }
 
@@ -1311,15 +1465,17 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             )
         }
 
-        // 0b. 手持流光慢门与 AI 优选连拍帧采集（采集期间跳过常规 AI 推理以保证满帧率流畅）
+        // 0b. 手持流光慢门与 AI 优选连拍帧采集（自动按当前物理横竖屏输出真方向成片）
         if longExposureEngine.isActive {
-            longExposureEngine.processFrame(pixelBuffer: pixelBuffer, orientation: orientation)
+            let streamOrientation = motionManager.latestOrientation.cgImageOrientation(isFrontCamera: currentCameraPositionForVision == .front)
+            longExposureEngine.processFrame(pixelBuffer: pixelBuffer, orientation: streamOrientation)
             return
         }
         if burstSelectorEngine.isActive {
+            let streamOrientation = motionManager.latestOrientation.cgImageOrientation(isFrontCamera: currentCameraPositionForVision == .front)
             burstSelectorEngine.processFrame(
                 pixelBuffer: pixelBuffer,
-                orientation: orientation,
+                orientation: streamOrientation,
                 liveCompositionScore: currentLiveScore
             )
             return
@@ -1436,6 +1592,65 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
 
                 if shouldPublishHUD {
                     self.feedback = result
+
+                    // 实时光学遥测 HUD（焦距 / ISO / 快门 / EV / 高光阴影预警 / 安全快门防抖）
+                    let focalMM = Int((24.0 * self.displayZoomFactor).rounded())
+                    var curISO = self.liveISO
+                    var curSec = self.manualShutterSeconds
+                    var curShutterText = self.liveShutterLabel
+                    var curApertureText = self.liveApertureLabel
+                    if let dev = self.videoInput?.device {
+                        curISO = Int(dev.iso.rounded())
+                        curSec = max(0.0001, CMTimeGetSeconds(dev.exposureDuration))
+                        curShutterText = (curSec < 0.5)
+                            ? "1/\(max(1, Int((1.0 / curSec).rounded())))s"
+                            : String(format: "%.1fs", curSec)
+                        curApertureText = String(format: "f/%.1f", dev.lensAperture)
+                    }
+                    let safeShutterLimit = 1.0 / max(24.0, Double(focalMM) * 1.35)
+                    let shakeWarn = (curSec > safeShutterLimit) && (motionSnapshot.handShakeRate > 0.22)
+
+                    let telemetry = OpticalTelemetry(
+                        equivalentFocalMM: focalMM,
+                        iso: curISO,
+                        shutterSeconds: curSec,
+                        shutterLabel: curShutterText,
+                        apertureLabel: curApertureText,
+                        exposureBias: self.exposureBias,
+                        highlightClipRatio: result.lighting.overexposedRatio,
+                        shadowCrushRatio: result.lighting.underexposedRatio,
+                        handShakeRate: motionSnapshot.handShakeRate,
+                        isShakeWarning: shakeWarn
+                    )
+                    self.opticalTelemetry = telemetry
+
+                    // AI 智拍副驾导演建议 + AI 全托管自动高光保护 EV 守护
+                    let rec = self.smartSuiteDirector.evaluate(
+                        feedback: result,
+                        telemetry: telemetry,
+                        shootingMode: self.shootingMode,
+                        aspectRatio: self.aspectRatioMode,
+                        displayZoom: self.displayZoomFactor,
+                        maxZoom: self.maxDisplayZoomFactor,
+                        isManualExposure: self.isManualExposure,
+                        isAutopilotEnabled: self.isAIAutopilotEnabled,
+                        now: publishTime
+                    )
+                    if rec != self.copilotRecommendation {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            self.copilotRecommendation = rec
+                        }
+                    }
+
+                    if let autoEV = self.smartSuiteDirector.computeAutopilotEVTarget(
+                        lighting: result.lighting,
+                        currentEV: self.exposureBias,
+                        isManualExposure: self.isManualExposure,
+                        isAutopilotEnabled: self.isAIAutopilotEnabled,
+                        now: publishTime
+                    ) {
+                        self.setExposureBias(autoEV)
+                    }
                 }
 
                 // 构图达标清脆触觉提示
@@ -1470,16 +1685,96 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
             return
         }
 
+        // 智能 HDR 三帧包围曝光收集与 GPU 融合
+        if hdrExpectedBracketCount > 0 {
+            if let data = photo.fileDataRepresentation(), let img = UIImage(data: data) {
+                hdrBracketImages.append(img)
+            }
+            let count = hdrBracketImages.count
+            let expected = hdrExpectedBracketCount
+            if count < expected {
+                DispatchQueue.main.async {
+                    self.smartHDRProgressText = "HDR \(count + 1) / \(expected)"
+                }
+                return
+            }
+
+            let frames = hdrBracketImages
+            hdrBracketImages.removeAll(keepingCapacity: true)
+            hdrExpectedBracketCount = 0
+
+            DispatchQueue.main.async {
+                self.smartHDRProgressText = LocalizationManager.shared.t("HDR 融合中...", en: "Fusing HDR...", ja: "HDR 合成中...")
+            }
+
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self else { return }
+                let fused: UIImage
+                if frames.count >= 3 {
+                    fused = SmartHDREngine.fuseBracketImages(
+                        underExposed: frames[0],
+                        normalExposed: frames[1],
+                        overExposed: frames[2]
+                    )
+                } else if let first = frames.first {
+                    fused = SmartHDREngine.enhanceSingleFrameHDR(first)
+                } else {
+                    DispatchQueue.main.async {
+                        self.isCapturing = false
+                        self.smartHDRProgressText = nil
+                    }
+                    return
+                }
+
+                DispatchQueue.main.async {
+                    self.isCapturing = false
+                    self.smartHDRProgressText = nil
+                }
+                let toast = LocalizationManager.shared.t("智能 HDR 三帧融合已保存", en: "Smart HDR Saved", ja: "スマートHDR 保存完了")
+                self.finalizeCapturedImage(
+                    fused,
+                    rawData: nil,
+                    modeOverride: .smartHDR,
+                    apertureOverride: nil,
+                    shutterOverride: "HDR 3×",
+                    scoreOverride: nil,
+                    customToast: toast
+                )
+            }
+            return
+        }
+
         DispatchQueue.main.async {
             self.isCapturing = false
+            self.smartHDRProgressText = nil
         }
 
         guard error == nil, let data = photo.fileDataRepresentation() else {
+            isSingleFrameSmartHDRCapture = false
             showToast(LocalizationManager.shared.t("拍摄失败，请重试", en: "Capture failed", ja: "撮影に失敗しました"))
             return
         }
 
         if let rawImage = UIImage(data: data) {
+            if isSingleFrameSmartHDRCapture {
+                isSingleFrameSmartHDRCapture = false
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    guard let self else { return }
+                    let enhanced = SmartHDREngine.enhanceSingleFrameHDR(rawImage)
+                    let toast = LocalizationManager.shared.t("智能 HDR 已保存", en: "Smart HDR Saved", ja: "スマートHDR 保存完了")
+                    self.finalizeCapturedImage(
+                        enhanced,
+                        rawData: nil,
+                        modeOverride: .smartHDR,
+                        apertureOverride: nil,
+                        shutterOverride: "HDR",
+                        scoreOverride: nil,
+                        customToast: toast
+                    )
+                }
+                return
+            }
+
             let appliedAperture: AperturePreset? = (shootingMode == .aperture) ? aperturePreset : nil
             finalizeCapturedImage(
                 rawImage,

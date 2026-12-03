@@ -205,6 +205,20 @@ struct ContentView: View {
                     .foregroundStyle(GSTheme.lakeGradient)
                     .shadow(color: GSTheme.lakePrimary.opacity(0.55), radius: 22)
                     .allowsHitTesting(false)
+            } else if let hdrText = camera.smartHDRProgressText {
+                HStack(spacing: 6) {
+                    Image(systemName: "sun.max.trianglebadge.exclamationmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundColor(GSTheme.lakeMist)
+                    Text(hdrText)
+                        .font(.system(size: 13, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.58, shadowRadius: 14)
+                .rotationEffect(.degrees(camera.deviceOrientation.uiRotationDegrees))
+                .allowsHitTesting(false)
             } else if let burstText = camera.burstProgressText {
                 HStack(spacing: 6) {
                     Image(systemName: "square.stack.3d.forward.dottedline")
@@ -418,6 +432,20 @@ struct ContentView: View {
         switch camera.shootingMode {
         case .photo:
             EmptyView()
+
+        case .smartHDR:
+            HStack(spacing: 8) {
+                Image(systemName: "sun.max.trianglebadge.exclamationmark")
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundColor(GSTheme.lakeMist)
+                Text(loc.t("三帧包围曝光融合 (-1.5 / 0 / +1.5 EV)", en: "3-Frame HDR Bracket (-1.5 / 0 / +1.5 EV)", ja: "3枚 HDR ブラケット (-1.5/0/+1.5 EV)"))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.90))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5.5)
+            .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.48, shadowRadius: 10)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
 
         case .aperture:
             HStack(spacing: 6) {
@@ -655,35 +683,40 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
             }
 
-            // 2. 快门上方极简水平四大拍摄模式条（照片 · 大光圈 · 慢门 · AI 连拍）
-            HStack(spacing: 20) {
-                ForEach(ShootingMode.allCases) { mode in
-                    let isSelected = camera.shootingMode == mode
-                    Button {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                            camera.shootingMode = mode
-                        }
-                        AcousticHapticEngine.shared.playDialTick()
-                    } label: {
-                        VStack(spacing: 4) {
-                            Text(mode.localizedTitle)
-                                .font(.system(size: 12, weight: isSelected ? .bold : .medium, design: .rounded))
-                                .tracking(0.6)
-                                .foregroundColor(isSelected ? GSTheme.lakeMist : .white.opacity(0.58))
-                                .shadow(color: isSelected ? GSTheme.lakePrimary.opacity(0.65) : .clear, radius: 6)
+            // 2. 快门上方极简水平五大拍摄模式条（照片 · 智能 HDR · 大光圈 · 慢门 · AI 连拍）
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 18) {
+                    ForEach(ShootingMode.allCases) { mode in
+                        let isSelected = camera.shootingMode == mode
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                camera.shootingMode = mode
+                            }
+                            AcousticHapticEngine.shared.playDialTick()
+                        } label: {
+                            VStack(spacing: 4) {
+                                Text(mode.localizedTitle)
+                                    .font(.system(size: 12, weight: isSelected ? .bold : .medium, design: .rounded))
+                                    .tracking(0.5)
+                                    .foregroundColor(isSelected ? GSTheme.lakeMist : .white.opacity(0.58))
+                                    .shadow(color: isSelected ? GSTheme.lakePrimary.opacity(0.65) : .clear, radius: 6)
 
-                            Circle()
-                                .fill(isSelected ? GSTheme.lakeMist : Color.clear)
-                                .frame(width: 4, height: 4)
-                                .shadow(color: GSTheme.lakeMist.opacity(0.85), radius: 3)
+                                Circle()
+                                    .fill(isSelected ? GSTheme.lakeMist : Color.clear)
+                                    .frame(width: 4, height: 4)
+                                    .shadow(color: GSTheme.lakeMist.opacity(0.85), radius: 3)
+                            }
                         }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
+                .padding(.horizontal, 20)
+                .frame(minWidth: UIScreen.main.bounds.width)
             }
             .padding(.top, 2)
 
-            // 3. 严格对称三件套：左（观帧胶卷相册 + AI 暗房） · 中（液态玻璃浅湖蓝快门） · 右（配方 + 翻转镜头）
+            // 3. 严格对称三件套（随 60Hz 横竖屏重力方向零重载丝滑旋转）：左（胶卷相册 + AI 暗房） · 中（液态快门） · 右（配方 + 翻转镜头）
+            let btnRot = Angle.degrees(camera.deviceOrientation.uiRotationDegrees)
             HStack(alignment: .center) {
                 // 左侧 96pt 固定宽度容器，保证快门绝对视觉居中
                 HStack(spacing: 10) {
@@ -709,6 +742,7 @@ struct ContentView: View {
                         }
                         .frame(width: 48, height: 48)
                         .gsLiquidGlassCard(cornerRadius: 13, highlighted: camera.lastCapturedImage != nil, tintOpacity: 0.45, shadowRadius: 8)
+                        .rotationEffect(btnRot)
                     }
 
                     Button {
@@ -719,6 +753,7 @@ struct ContentView: View {
                         Image(systemName: "wand.and.stars")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(GSTheme.lakeMist)
+                            .rotationEffect(btnRot)
                             .frame(width: 36, height: 36)
                             .gsLiquidGlassCircle(tintOpacity: 0.44)
                     }
@@ -737,6 +772,7 @@ struct ContentView: View {
                 ) {
                     camera.requestCapturePhoto()
                 }
+                .rotationEffect(btnRot)
 
                 Spacer()
 
@@ -749,6 +785,7 @@ struct ContentView: View {
                         Image(systemName: "camera.filters")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(camera.isMasterToneEnabled ? GSTheme.lakeMist : .white.opacity(0.75))
+                            .rotationEffect(btnRot)
                             .frame(width: 38, height: 38)
                             .gsLiquidGlassCircle(highlighted: camera.selectedLUTID != nil, tintOpacity: 0.44)
                     }
@@ -760,6 +797,7 @@ struct ContentView: View {
                         Image(systemName: "arrow.triangle.2.circlepath.camera")
                             .font(.system(size: 17, weight: .medium))
                             .foregroundColor(.white.opacity(0.94))
+                            .rotationEffect(btnRot)
                             .frame(width: 46, height: 46)
                             .gsLiquidGlassCircle(tintOpacity: 0.46)
                     }

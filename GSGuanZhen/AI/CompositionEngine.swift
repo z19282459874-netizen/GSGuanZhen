@@ -141,25 +141,31 @@ final class CompositionEngine {
             isAutoMaster = true
         }
 
-        // 5b. 构图流派：优先尊重手动大师自带流派，其次尊重手动规则
+        // 5b. 构图流派：优先尊重手动大师自带流派，其次尊重手动规则；横屏风光/建筑自动强化宽幅引导线与三分语法
         let appliedRule: CompositionRule
         if !isAutoMaster {
             appliedRule = activeMaster.baseRule
         } else if preferredRule != .auto {
             appliedRule = preferredRule
+        } else if horizon.orientation.isLandscape && (scene == .landscape || scene == .architecture || scene == .night) {
+            appliedRule = (activeMaster.baseRule == .goldenSpiral) ? .ruleOfThirds : activeMaster.baseRule
         } else {
             appliedRule = activeMaster.baseRule
         }
 
-        // 6. 融合视觉地平线与陀螺仪倾角
+        // 6. 融合视觉地平线与陀螺仪倾角（横屏直接使用 60Hz 全方向重力解算的 0.1° 水平仪）
         let effectiveHorizon: HorizonStatus
-        if (scene == .landscape || scene == .architecture), !horizon.isTopDown, let visionAngle = vision.visionHorizonDegrees {
+        if !horizon.orientation.isLandscape,
+           (scene == .landscape || scene == .architecture),
+           !horizon.isTopDown,
+           let visionAngle = vision.visionHorizonDegrees {
             let blended = visionAngle * 0.4 + horizon.rollDegrees * 0.6
             effectiveHorizon = HorizonStatus(
                 rollDegrees: blended,
-                isLevel: abs(blended) <= 2.2,
+                isLevel: abs(blended) <= 1.8,
                 isTopDown: false,
-                topDownOffset: .zero
+                topDownOffset: .zero,
+                orientation: horizon.orientation
             )
         } else {
             effectiveHorizon = horizon
@@ -238,10 +244,10 @@ final class CompositionEngine {
         let rawSpiral = chooseSpiralOrientation(subjectAnchor: localSubjectAnchor, scene: effectiveScene, gaze: gazeDirection)
         let spiralOrientation = stabilizeSpiral(candidate: rawSpiral, subjectAnchor: localSubjectAnchor)
 
-        // 10. 计算当前有效画幅内的目标构图锚点，再映回屏幕可见归一化坐标（与 subjectAnchor 100% 同坐标系！）
-        let anchorContextKey = "\(activeMaster.id)_\(appliedRule.rawValue)_\(Int((safeFrame.height * 100).rounded()))"
+        // 10. 计算当前有效画幅内的目标构图锚点，再映回屏幕可见归一化坐标（支持横竖屏自适应语法）
+        let anchorContextKey = "\(activeMaster.id)_\(appliedRule.rawValue)_\(effectiveHorizon.orientation.rawValue)_\(Int((safeFrame.height * 100).rounded()))"
         let rawLocalTarget: CGPoint
-        if let customAnchor = activeMaster.preferredAnchor, appliedRule != .negativeSpace, appliedRule != .frameInFrame {
+        if let customAnchor = activeMaster.preferredAnchor, appliedRule != .negativeSpace, appliedRule != .frameInFrame, !effectiveHorizon.orientation.isLandscape {
             rawLocalTarget = customAnchor
         } else {
             rawLocalTarget = computeTargetAnchor(
@@ -251,7 +257,8 @@ final class CompositionEngine {
                 gaze: gazeDirection,
                 spiral: spiralOrientation,
                 frameBox: smoothedBox,
-                activeFrameRect: safeFrame
+                activeFrameRect: safeFrame,
+                orientation: effectiveHorizon.orientation
             )
         }
 
@@ -479,13 +486,21 @@ final class CompositionEngine {
         gaze: GazeDirection,
         spiral: SpiralOrientation,
         frameBox: CGRect?,
-        activeFrameRect: CGRect
+        activeFrameRect: CGRect,
+        orientation: CaptureOrientation = .portrait
     ) -> CGPoint {
         switch rule {
         case .goldenSpiral, .auto:
             return spiral.focalPoint
 
         case .negativeSpace:
+            if orientation == .landscapeLeft {
+                let x: CGFloat = (scene == .portrait || scene == .pet) ? 0.36 : 0.50
+                return subjectAnchor.y < 0.5 ? CGPoint(x: x, y: 0.28) : CGPoint(x: x, y: 0.72)
+            } else if orientation == .landscapeRight {
+                let x: CGFloat = (scene == .portrait || scene == .pet) ? 0.64 : 0.50
+                return subjectAnchor.y < 0.5 ? CGPoint(x: x, y: 0.28) : CGPoint(x: x, y: 0.72)
+            }
             let y: CGFloat = (scene == .portrait || scene == .pet) ? 0.38 : 0.52
             switch gaze {
             case .right:
@@ -517,13 +532,35 @@ final class CompositionEngine {
             } ?? CGPoint(x: 0.33, y: 0.33)
 
         case .symmetry:
+            if orientation == .landscapeLeft {
+                return CGPoint(x: (scene == .portrait) ? 0.42 : 0.5, y: 0.5)
+            } else if orientation == .landscapeRight {
+                return CGPoint(x: (scene == .portrait) ? 0.58 : 0.5, y: 0.5)
+            }
             return CGPoint(x: 0.5, y: (scene == .portrait) ? 0.42 : 0.5)
 
         case .leadingLines:
+            if orientation == .landscapeLeft {
+                return CGPoint(x: 0.382, y: 0.5)
+            } else if orientation == .landscapeRight {
+                return CGPoint(x: 0.618, y: 0.5)
+            }
             return CGPoint(x: 0.5, y: 0.382)
 
         case .ruleOfThirds:
-            let candidates = (scene == .portrait || scene == .pet) ? portraitThirdPoints : thirdPoints
+            let candidates: [CGPoint]
+            if scene == .portrait || scene == .pet {
+                switch orientation {
+                case .landscapeLeft:
+                    candidates = [CGPoint(x: 1.0 / 3.0, y: 1.0 / 3.0), CGPoint(x: 1.0 / 3.0, y: 2.0 / 3.0)]
+                case .landscapeRight:
+                    candidates = [CGPoint(x: 2.0 / 3.0, y: 1.0 / 3.0), CGPoint(x: 2.0 / 3.0, y: 2.0 / 3.0)]
+                default:
+                    candidates = portraitThirdPoints
+                }
+            } else {
+                candidates = thirdPoints
+            }
             return candidates.min {
                 hypot($0.x - subjectAnchor.x, $0.y - subjectAnchor.y) <
                 hypot($1.x - subjectAnchor.x, $1.y - subjectAnchor.y)

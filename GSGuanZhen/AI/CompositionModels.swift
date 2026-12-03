@@ -1,5 +1,106 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
+
+/// 机身物理握持方向（60Hz CoreMotion 重力传感滞回判定，零重载驱动全链路横屏拍摄）
+enum CaptureOrientation: String, Equatable, Codable {
+    case portrait
+    case landscapeLeft      // 机身逆时针旋转90°（摄像头在左，充电口在右）
+    case landscapeRight     // 机身顺时针旋转90°（摄像头在右，充电口在左）
+    case portraitUpsideDown
+
+    var isLandscape: Bool {
+        self == .landscapeLeft || self == .landscapeRight
+    }
+
+    /// 竖屏锁定画布下，UI 按钮与 HUD 保持正向所需的 SwiftUI 旋转角度
+    var uiRotationDegrees: Double {
+        switch self {
+        case .portrait: return 0
+        case .landscapeLeft: return 90
+        case .landscapeRight: return -90
+        case .portraitUpsideDown: return 180
+        }
+    }
+
+    /// iOS 17+ AVCaptureConnection.videoRotationAngle（保证成片 EXIF 与像素方向为真横屏）
+    func videoRotationAngle(isFrontCamera: Bool) -> CGFloat {
+        switch self {
+        case .portrait:
+            return 90
+        case .portraitUpsideDown:
+            return 270
+        case .landscapeLeft:
+            return isFrontCamera ? 180 : 0
+        case .landscapeRight:
+            return isFrontCamera ? 0 : 180
+        }
+    }
+
+    /// iOS 16 兼容 AVCaptureVideoOrientation
+    var avVideoOrientation: AVCaptureVideoOrientation {
+        switch self {
+        case .portrait: return .portrait
+        case .portraitUpsideDown: return .portraitUpsideDown
+        case .landscapeLeft: return .landscapeRight
+        case .landscapeRight: return .landscapeLeft
+        }
+    }
+
+    /// 慢门/连拍等视频流转图像时的 CGImagePropertyOrientation
+    func cgImageOrientation(isFrontCamera: Bool) -> CGImagePropertyOrientation {
+        if isFrontCamera {
+            switch self {
+            case .portrait: return .leftMirrored
+            case .portraitUpsideDown: return .rightMirrored
+            case .landscapeLeft: return .downMirrored
+            case .landscapeRight: return .upMirrored
+            }
+        } else {
+            switch self {
+            case .portrait: return .right
+            case .portraitUpsideDown: return .left
+            case .landscapeLeft: return .up
+            case .landscapeRight: return .down
+            }
+        }
+    }
+
+    var shortBadge: String {
+        switch self {
+        case .portrait: return "竖"
+        case .landscapeLeft, .landscapeRight: return "横"
+        case .portraitUpsideDown: return "倒"
+        }
+    }
+}
+
+/// 实时光学测光与防抖遥测数据（驱动专业级顶部光学遥测 HUD 与 AI 副驾决策）
+struct OpticalTelemetry: Equatable {
+    let equivalentFocalMM: Int
+    let iso: Int
+    let shutterSeconds: Double
+    let shutterLabel: String
+    let apertureLabel: String
+    let exposureBias: Float
+    let highlightClipRatio: Double
+    let shadowCrushRatio: Double
+    let handShakeRate: Double
+    let isShakeWarning: Bool
+
+    static let neutral = OpticalTelemetry(
+        equivalentFocalMM: 24,
+        iso: 100,
+        shutterSeconds: 1.0 / 120.0,
+        shutterLabel: "1/120s",
+        apertureLabel: "f/1.8",
+        exposureBias: 0,
+        highlightClipRatio: 0,
+        shadowCrushRatio: 0,
+        handShakeRate: 0,
+        isShakeWarning: false
+    )
+}
 
 /// 自动识别的拍摄场景类别
 enum SceneCategory: String, CaseIterable {
@@ -55,11 +156,15 @@ enum AspectRatioMode: String, CaseIterable, Identifiable, Codable {
     /// 兼容旧代码别名（v3.x MasterPhotographyLibrary 使用 .cinema235）
     static var cinema235: AspectRatioMode { .cinema239 }
 
-    /// 目标裁切宽/高比（竖屏下 16:9 / 65:24 / 2.39:1 以电影宽幅横向遮幅展示与裁切；3:2 按 3:2 经典竖/横画幅裁切）
+    /// 目标裁切宽/高比（竖屏下 3:2 按 2:3 竖拍；横屏下 3:2 自动转为真横屏 3:2）
     var targetRatio: CGFloat? {
+        targetRatio(isLandscape: false)
+    }
+
+    func targetRatio(isLandscape: Bool) -> CGFloat? {
         switch self {
         case .full: return nil
-        case .leica3x2: return 2.0 / 3.0 // 竖拍 2:3（等效徕卡 3:2）
+        case .leica3x2: return isLandscape ? (3.0 / 2.0) : (2.0 / 3.0)
         case .wide16x9: return 16.0 / 9.0
         case .square1x1: return 1.0
         case .xpan65x24: return 65.0 / 24.0
@@ -272,12 +377,28 @@ struct HorizonStatus: Equatable {
     let isLevel: Bool
     let isTopDown: Bool
     let topDownOffset: CGPoint
+    let orientation: CaptureOrientation
+
+    init(
+        rollDegrees: Double,
+        isLevel: Bool,
+        isTopDown: Bool,
+        topDownOffset: CGPoint,
+        orientation: CaptureOrientation = .portrait
+    ) {
+        self.rollDegrees = rollDegrees
+        self.isLevel = isLevel
+        self.isTopDown = isTopDown
+        self.topDownOffset = topDownOffset
+        self.orientation = orientation
+    }
 
     static let neutral = HorizonStatus(
         rollDegrees: 0,
         isLevel: true,
         isTopDown: false,
-        topDownOffset: .zero
+        topDownOffset: .zero,
+        orientation: .portrait
     )
 }
 

@@ -7,9 +7,14 @@ struct GuidanceHUDView: View {
     @ObservedObject var camera: CameraManager
     @ObservedObject private var loc = LocalizationManager.shared
     @ObservedObject private var governor = ThermalPerformanceGovernor.shared
+    @ObservedObject private var settings = AppSettingsStore.shared
     var onOpenMasterLibrary: () -> Void
     var onOpenRecipes: () -> Void
     var onOpenSettings: () -> Void
+
+    private var iconRotation: Angle {
+        .degrees(camera.deviceOrientation.uiRotationDegrees)
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -21,6 +26,7 @@ struct GuidanceHUDView: View {
                         Image(systemName: "gearshape")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(.white.opacity(0.86))
+                            .rotationEffect(iconRotation)
                             .frame(width: 31, height: 32)
                     }
 
@@ -35,6 +41,7 @@ struct GuidanceHUDView: View {
                         Image(systemName: flashSymbolName)
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundColor(camera.flashMode == .on ? GSTheme.lakeMist : .white.opacity(0.86))
+                            .rotationEffect(iconRotation)
                             .frame(width: 32, height: 32)
                     }
 
@@ -72,6 +79,15 @@ struct GuidanceHUDView: View {
                             .tracking(0.8)
                             .foregroundColor(.white.opacity(0.95))
                             .lineLimit(1)
+
+                        if camera.deviceOrientation.isLandscape {
+                            Text(loc.t("横屏", en: "LAND", ja: "横"))
+                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                .foregroundColor(GSTheme.deepInk)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1.5)
+                                .background(GSTheme.lakeGradient, in: Capsule())
+                        }
 
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
@@ -190,11 +206,142 @@ struct GuidanceHUDView: View {
 
                     // 仅在关键状态（锁定解锁 / 穿帮或高光告警 / 人像导演）时按需显现精炼微标签
                     statusMicroPill(for: fb)
+
+                    // v6.0 专业实时光学遥测条（焦距 · ISO · 快门 · EV · 高光/阴影预警 · AI 全托管开关）
+                    if settings.showOpticalTelemetry {
+                        opticalTelemetryBar
+                    }
+
+                    // v6.0 AI 智拍副驾一键采纳导演胶囊（高置信度防抖，点一下秒切模式/焦段/曝光）
+                    if let rec = camera.copilotRecommendation {
+                        copilotActionPill(for: rec)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
                 }
                 .padding(.horizontal, 16)
                 .animation(.easeOut(duration: 0.2), value: fb.primaryHint)
+            } else if settings.showOpticalTelemetry {
+                opticalTelemetryBar
+                    .padding(.horizontal, 16)
             }
         }
+    }
+
+    /// 专业级实时光学遥测 HUD 条（极简液态玻璃 · 焦距/ISO/快门/EV + 高光暗部预警 + AI 全托管一键开关）
+    private var opticalTelemetryBar: some View {
+        let t = camera.opticalTelemetry
+        let hiWarn = t.highlightClipRatio > 0.14
+        let loWarn = t.shadowCrushRatio > 0.36
+
+        return HStack(spacing: 7) {
+            HStack(spacing: 6) {
+                Text("\(t.equivalentFocalMM)mm")
+                Text("·").foregroundColor(.white.opacity(0.32))
+                Text("ISO \(t.iso)")
+                Text("·").foregroundColor(.white.opacity(0.32))
+                Text(t.shutterLabel)
+                    .foregroundColor(t.isShakeWarning ? GSTheme.alertCoral : .white.opacity(0.86))
+                Text("·").foregroundColor(.white.opacity(0.32))
+                Text(String(format: "%+.1fEV", t.exposureBias))
+                    .foregroundColor(abs(t.exposureBias) > 0.05 ? GSTheme.lakeMist : .white.opacity(0.86))
+            }
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .foregroundColor(.white.opacity(0.84))
+
+            if hiWarn || loWarn || t.isShakeWarning {
+                HStack(spacing: 3.5) {
+                    if hiWarn {
+                        Circle()
+                            .fill(Color.orange)
+                            .frame(width: 5, height: 5)
+                    }
+                    if loWarn {
+                        Circle()
+                            .fill(GSTheme.lakePrimary)
+                            .frame(width: 5, height: 5)
+                    }
+                    if t.isShakeWarning {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundColor(GSTheme.alertCoral)
+                    }
+                }
+            }
+
+            Rectangle()
+                .fill(Color.white.opacity(0.16))
+                .frame(width: 0.7, height: 10)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    camera.isAIAutopilotEnabled.toggle()
+                }
+                AcousticHapticEngine.shared.playDialTick()
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: camera.isAIAutopilotEnabled ? "bolt.shield.fill" : "bolt.shield")
+                        .font(.system(size: 8.5, weight: .bold))
+                    Text(loc.t("全托管", en: "AUTO+", ja: "自動+"))
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                }
+                .foregroundColor(camera.isAIAutopilotEnabled ? GSTheme.deepInk : GSTheme.lakeMist.opacity(0.85))
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2)
+                .background(camera.isAIAutopilotEnabled ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.white.opacity(0.08)))
+                .clipShape(Capsule())
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(GSTheme.smokedGlassBase.opacity(0.46), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 0.6))
+    }
+
+    /// AI 智拍副驾一键采纳导演胶囊
+    private func copilotActionPill(for rec: AICopilotRecommendation) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                camera.applyCopilotRecommendation(rec)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: rec.symbolName)
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(GSTheme.deepInk)
+                        .frame(width: 20, height: 20)
+                        .background(GSTheme.lakeGradient, in: Circle())
+
+                    Text(rec.title)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.96))
+                        .lineLimit(1)
+
+                    if rec.action != .stabilizeHint {
+                        Text(rec.badge)
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundColor(GSTheme.deepInk)
+                            .padding(.horizontal, 6.5)
+                            .padding(.vertical, 2.5)
+                            .background(GSTheme.lakeGradient, in: Capsule())
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                camera.dismissCopilotRecommendation()
+                AcousticHapticEngine.shared.playDialTick()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundColor(.white.opacity(0.55))
+                    .frame(width: 20, height: 20)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 5)
+        .padding(.vertical, 4.5)
+        .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.58, shadowRadius: 12)
     }
 
     @ViewBuilder

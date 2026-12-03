@@ -59,7 +59,9 @@ enum WatermarkRenderer {
 
         let imgW = image.size.width * image.scale
         let imgH = image.size.height * image.scale
-        let baseUnit = max(imgW, imgH)
+        let isLandscape = imgW > imgH * 1.05
+        // 横屏成片以短边加权作为排版基准，确保 4:3 / 16:9 / XPan 65:24 宽幅留白优雅克制、绝不臃肿
+        let baseUnit = isLandscape ? max(imgH * 1.22, imgW * 0.72) : max(imgW, imgH)
 
         let sidePad: CGFloat
         let topPad: CGFloat

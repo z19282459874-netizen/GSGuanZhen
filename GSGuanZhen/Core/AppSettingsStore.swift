@@ -1,9 +1,10 @@
 import Foundation
 import SwiftUI
 
-/// 四大旗舰拍摄模式（快门上方极简滑动模式条）
+/// 五大旗舰拍摄模式（快门上方极简滑动模式条）
 enum ShootingMode: String, CaseIterable, Identifiable, Codable {
     case photo = "photo"
+    case smartHDR = "smart_hdr"
     case aperture = "aperture"
     case longExposure = "long_exposure"
     case burst = "burst"
@@ -14,6 +15,7 @@ enum ShootingMode: String, CaseIterable, Identifiable, Codable {
         let loc = LocalizationManager.shared
         switch self {
         case .photo: return loc.t("照片", en: "PHOTO", ja: "写真")
+        case .smartHDR: return loc.t("智能 HDR", en: "HDR", ja: "HDR")
         case .aperture: return loc.t("大光圈", en: "APERTURE", ja: "大口径")
         case .longExposure: return loc.t("慢门", en: "SLOW", ja: "スロー")
         case .burst: return loc.t("AI 连拍", en: "BURST", ja: "AI 連写")
@@ -23,6 +25,7 @@ enum ShootingMode: String, CaseIterable, Identifiable, Codable {
     var symbolName: String {
         switch self {
         case .photo: return "camera"
+        case .smartHDR: return "sun.max.trianglebadge.exclamationmark"
         case .aperture: return "camera.aperture"
         case .longExposure: return "sparkles.rectangle.stack"
         case .burst: return "square.stack.3d.forward.dottedline"
@@ -216,6 +219,8 @@ final class AppSettingsStore: ObservableObject {
         static let longExposureStyle = "gs_v42_long_exp_style"
         static let longExposureDuration = "gs_v42_long_exp_duration"
         static let burstCount = "gs_v42_burst_count"
+        static let aiAutopilotEnabled = "gs_v60_ai_autopilot"
+        static let showOpticalTelemetry = "gs_v60_optical_telemetry"
     }
 
     @Published var isMetalLUTPreviewEnabled: Bool {
@@ -347,6 +352,15 @@ final class AppSettingsStore: ObservableObject {
         set { defaults.set(newValue.rawValue, forKey: Keys.longExposureDuration) }
     }
 
+    @Published var showOpticalTelemetry: Bool {
+        didSet { defaults.set(showOpticalTelemetry, forKey: Keys.showOpticalTelemetry) }
+    }
+
+    var savedAIAutopilotEnabled: Bool {
+        get { defaults.bool(forKey: Keys.aiAutopilotEnabled) }
+        set { defaults.set(newValue, forKey: Keys.aiAutopilotEnabled) }
+    }
+
     var savedBurstCount: BurstShotCount {
         get { BurstShotCount(rawValue: defaults.integer(forKey: Keys.burstCount)) ?? .five }
         set { defaults.set(newValue.rawValue, forKey: Keys.burstCount) }
@@ -363,6 +377,10 @@ final class AppSettingsStore: ObservableObject {
             ? true
             : defaults.bool(forKey: Keys.hapticsEnabled)
 
+        let telemetryDefault = defaults.object(forKey: Keys.showOpticalTelemetry) == nil
+            ? true
+            : defaults.bool(forKey: Keys.showOpticalTelemetry)
+
         self.isMetalLUTPreviewEnabled = metalDefault
         self.saveOriginalCopy = defaults.bool(forKey: Keys.saveOriginalCopy)
         self.mirrorFrontCamera = mirrorDefault
@@ -370,6 +388,7 @@ final class AppSettingsStore: ObservableObject {
         self.hapticsEnabled = hapticDefault
         self.aiSensitivity = AITrackingSensitivity(rawValue: defaults.string(forKey: Keys.aiSensitivity) ?? "") ?? .balanced
         self.performanceMode = PerformanceMode(rawValue: defaults.string(forKey: Keys.performanceMode) ?? "") ?? .balanced
+        self.showOpticalTelemetry = telemetryDefault
 
         AcousticHapticEngine.shared.isHapticsEnabled = hapticDefault
         ThermalPerformanceGovernor.shared.updateUserMode(self.performanceMode)

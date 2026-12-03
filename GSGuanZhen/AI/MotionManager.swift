@@ -3,31 +3,41 @@ import CoreMotion
 import Foundation
 import QuartzCore
 
-/// 60Hz 机身姿态与陀螺仪角速度快照（用于水平仪校正、俯拍检测与运镜视觉位移预测补偿）
+/// 60Hz 机身姿态、物理横竖屏方向与陀螺仪角速度快照（用于全方向 0.1° 水平仪、俯拍检测、防手抖监测与 3D 运镜追踪补偿）
 struct MotionSnapshot: Equatable {
     let horizon: HorizonStatus
-    /// 竖屏握持时的角速度（rad/s，右手定则）：
-    /// - pitchRate (rot.x) > 0 表示手机顶部朝用户低头（镜头下压，画面静止物体向上移 dy < 0）
-    /// - yawRate (rot.y) > 0 表示镜头向左转（画面静止物体向右移 dx > 0）
+    /// 竖屏锁定坐标系下的角速度（rad/s，右手定则）：
+    /// - pitchRate (rot.x) > 0 表示手机顶部朝用户低头
+    /// - yawRate (rot.y) > 0 表示镜头向左转
     let pitchRate: Double
     let yawRate: Double
+    /// 综合手抖角速度（rad/s），用于安全快门防糊片预警
+    let handShakeRate: Double
+    let orientation: CaptureOrientation
     let timestamp: CFTimeInterval
 
     static let neutral = MotionSnapshot(
         horizon: .neutral,
         pitchRate: 0,
         yawRate: 0,
+        handShakeRate: 0,
+        orientation: .portrait,
         timestamp: 0
     )
 }
 
-/// 实时监听机身重力方向与陀螺仪角速度（60Hz），为水平仪和 60fps 光流/卡尔曼追踪提供惯性补偿
+/// 实时监听机身重力方向与陀螺仪角速度（60Hz），驱动零重载横屏拍摄与 60fps 光流/卡尔曼惯性补偿
 final class MotionManager {
     private let motionManager = CMMotionManager()
     private let queue = OperationQueue()
     private let lock = NSLock()
 
     private var _latestSnapshot: MotionSnapshot = .neutral
+    private var currentOrientation: CaptureOrientation = .portrait
+    private var smoothedShakeRate: Double = 0
+
+    /// 当机身物理方向发生切换时（带滞回防抖），在主线程触发回调驱动 UI/HUD 丝滑旋转
+    var onOrientationChanged: ((CaptureOrientation) -> Void)?
 
     var latestStatus: HorizonStatus {
         lock.lock()
@@ -39,6 +49,12 @@ final class MotionManager {
         lock.lock()
         defer { lock.unlock() }
         return _latestSnapshot
+    }
+
+    var latestOrientation: CaptureOrientation {
+        lock.lock()
+        defer { lock.unlock() }
+        return _latestSnapshot.orientation
     }
 
     init() {
@@ -56,13 +72,55 @@ final class MotionManager {
             let gravity = motion.gravity
             let rot = motion.rotationRate
 
-            // 竖屏握持时：gravity.y ≈ -1, gravity.x ≈ 0
-            // 当机身向右倾斜时 gravity.x > 0，向左倾斜时 gravity.x < 0
+            // 1. 俯拍检测
             let isTopDown = gravity.z < -0.82
-            let rollRadians = atan2(gravity.x, -gravity.y)
-            var rollDegrees = rollRadians * 180.0 / .pi
 
-            // 防止手机倒置时角度跳变，限制在常规手持范围
+            // 2. 带滞回防抖的物理横竖屏方向判定（平放俯拍/仰拍时保持原方向不乱跳）
+            let previousOrientation = self.currentOrientation
+            var resolvedOrientation = previousOrientation
+            if abs(gravity.z) < 0.78 {
+                let enterThreshold = 0.70
+                let stayThreshold = 0.52
+
+                switch previousOrientation {
+                case .portrait, .portraitUpsideDown:
+                    if gravity.x < -enterThreshold && abs(gravity.y) < stayThreshold {
+                        resolvedOrientation = .landscapeLeft
+                    } else if gravity.x > enterThreshold && abs(gravity.y) < stayThreshold {
+                        resolvedOrientation = .landscapeRight
+                    } else if gravity.y < -enterThreshold {
+                        resolvedOrientation = .portrait
+                    } else if gravity.y > enterThreshold + 0.08 {
+                        resolvedOrientation = .portraitUpsideDown
+                    }
+                case .landscapeLeft, .landscapeRight:
+                    if gravity.y < -enterThreshold && abs(gravity.x) < stayThreshold {
+                        resolvedOrientation = .portrait
+                    } else if gravity.x < -enterThreshold && abs(gravity.y) < stayThreshold {
+                        resolvedOrientation = .landscapeLeft
+                    } else if gravity.x > enterThreshold && abs(gravity.y) < stayThreshold {
+                        resolvedOrientation = .landscapeRight
+                    }
+                }
+            }
+            self.currentOrientation = resolvedOrientation
+
+            // 3. 依据当前物理方向解算 0.1° 级水平仪倾角（横屏、竖屏均以 0° 为完全水平）
+            let rollRadians: Double
+            switch resolvedOrientation {
+            case .portrait:
+                rollRadians = atan2(gravity.x, -gravity.y)
+            case .landscapeLeft:
+                // 机身逆时针转 90°（gravity.x ≈ -1）
+                rollRadians = atan2(-gravity.y, -gravity.x)
+            case .landscapeRight:
+                // 机身顺时针转 90°（gravity.x ≈ +1）
+                rollRadians = atan2(gravity.y, gravity.x)
+            case .portraitUpsideDown:
+                rollRadians = atan2(-gravity.x, gravity.y)
+            }
+
+            var rollDegrees = rollRadians * 180.0 / .pi
             if rollDegrees > 90 { rollDegrees -= 180 }
             if rollDegrees < -90 { rollDegrees += 180 }
 
@@ -76,27 +134,39 @@ final class MotionManager {
                 let radialError = hypot(gravity.x, gravity.y)
                 isLevel = radialError < 0.045
             } else {
-                isLevel = abs(rollDegrees) <= 2.2
+                isLevel = abs(rollDegrees) <= 1.8
             }
 
             let status = HorizonStatus(
                 rollDegrees: rollDegrees,
                 isLevel: isLevel,
                 isTopDown: isTopDown,
-                topDownOffset: topDownOffset
+                topDownOffset: topDownOffset,
+                orientation: resolvedOrientation
             )
 
-            // 竖屏坐标系：x 轴横贯屏幕左右（绕 x 旋转为俯仰 pitch），y 轴沿屏幕上下（绕 y 旋转为偏航 yaw）
+            // 平滑手抖角速度（供 AI 副驾防糊片检测）
+            let rawShake = sqrt(rot.x * rot.x + rot.y * rot.y + rot.z * rot.z)
+            self.smoothedShakeRate = self.smoothedShakeRate * 0.80 + rawShake * 0.20
+
             let snapshot = MotionSnapshot(
                 horizon: status,
                 pitchRate: rot.x,
                 yawRate: rot.y,
+                handShakeRate: self.smoothedShakeRate,
+                orientation: resolvedOrientation,
                 timestamp: CACurrentMediaTime()
             )
 
             self.lock.lock()
             self._latestSnapshot = snapshot
             self.lock.unlock()
+
+            if resolvedOrientation != previousOrientation {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onOrientationChanged?(resolvedOrientation)
+                }
+            }
         }
     }
 
