@@ -5,19 +5,21 @@ import Foundation
 import ImageIO
 import Vision
 
-/// 端侧 CoreML DeepLabV3 像素级语义场景分割引擎：
+/// 端侧 CoreML 三轨 DeepLabV3 像素级语义场景分割引擎（ResNet101 512² / ResNet50 384² / MobileNetV3-L 320²）：
 /// 计算天空 / 人物 / 植物 / 水陆地平线位置，为山海与留白构图提供像素级依据
 final class CoreMLSegmenter {
     private let modelLock = NSLock()
+    private var ultraModel: VNCoreMLModel?
     private var proModel: VNCoreMLModel?
     private var liteModel: VNCoreMLModel?
+    private var isLoadingUltra: Bool = false
     private var isLoadingPro: Bool = false
     private var isLoadingLite: Bool = false
 
     var isLoaded: Bool {
         modelLock.lock()
         defer { modelLock.unlock() }
-        return proModel != nil || liteModel != nil
+        return ultraModel != nil || proModel != nil || liteModel != nil
     }
 
     init() {
@@ -38,23 +40,42 @@ final class CoreMLSegmenter {
     @objc private func handleMemoryRelief() {
         let preferred = ThermalPerformanceGovernor.shared.currentPolicySnapshot.segmenterTrack
         modelLock.lock()
-        if preferred == .lite && liteModel != nil {
-            proModel = nil
-        } else if preferred == .pro && proModel != nil {
-            liteModel = nil
+        switch preferred {
+        case .lite:
+            if liteModel != nil {
+                ultraModel = nil
+                proModel = nil
+            }
+        case .pro:
+            if proModel != nil {
+                ultraModel = nil
+                liteModel = nil
+            }
+        case .ultra:
+            if ultraModel != nil {
+                proModel = nil
+                liteModel = nil
+            }
         }
         modelLock.unlock()
     }
 
     private func loadTrackAsync(_ track: AIModelTrack, delay: TimeInterval = 0) {
         modelLock.lock()
-        if track == .pro {
+        switch track {
+        case .ultra:
+            if ultraModel != nil || isLoadingUltra {
+                modelLock.unlock()
+                return
+            }
+            isLoadingUltra = true
+        case .pro:
             if proModel != nil || isLoadingPro {
                 modelLock.unlock()
                 return
             }
             isLoadingPro = true
-        } else {
+        case .lite:
             if liteModel != nil || isLoadingLite {
                 modelLock.unlock()
                 return
@@ -63,7 +84,13 @@ final class CoreMLSegmenter {
         }
         modelLock.unlock()
 
-        let resourceName = (track == .pro) ? "DeepLabV3" : "DeepLabV3Lite"
+        let resourceName: String
+        switch track {
+        case .ultra: resourceName = "DeepLabV3Ultra"
+        case .pro: resourceName = "DeepLabV3"
+        case .lite: resourceName = "DeepLabV3Lite"
+        }
+
         let work = { [weak self] in
             guard let self else { return }
             let modelURL = Bundle.main.url(forResource: resourceName, withExtension: "mlmodelc", subdirectory: "Models")
@@ -82,17 +109,30 @@ final class CoreMLSegmenter {
             }
 
             self.modelLock.lock()
-            if track == .pro {
+            switch track {
+            case .ultra:
+                self.ultraModel = loaded
+                self.isLoadingUltra = false
+                if loaded != nil { self.proModel = nil }
+            case .pro:
                 self.proModel = loaded
                 self.isLoadingPro = false
-            } else {
+                if loaded != nil { self.ultraModel = nil }
+            case .lite:
                 self.liteModel = loaded
                 self.isLoadingLite = false
+                if loaded != nil && ThermalPerformanceGovernor.shared.currentPolicySnapshot.segmenterTrack == .lite {
+                    self.ultraModel = nil
+                }
             }
             self.modelLock.unlock()
 
-            if loaded == nil && track == .lite {
-                self.loadTrackAsync(.pro)
+            if loaded == nil {
+                if track == .ultra {
+                    self.loadTrackAsync(.pro)
+                } else if track == .lite {
+                    self.loadTrackAsync(.pro)
+                }
             }
         }
 
@@ -112,11 +152,15 @@ final class CoreMLSegmenter {
         modelLock.lock()
         let activeModel: VNCoreMLModel?
         let needsLoadPreferred: Bool
-        if preferredTrack == .pro {
-            activeModel = proModel ?? liteModel
+        switch preferredTrack {
+        case .ultra:
+            activeModel = ultraModel ?? proModel ?? liteModel
+            needsLoadPreferred = (ultraModel == nil && !isLoadingUltra)
+        case .pro:
+            activeModel = proModel ?? liteModel ?? ultraModel
             needsLoadPreferred = (proModel == nil && !isLoadingPro)
-        } else {
-            activeModel = liteModel ?? proModel
+        case .lite:
+            activeModel = liteModel ?? proModel ?? ultraModel
             needsLoadPreferred = (liteModel == nil && !isLoadingLite)
         }
         modelLock.unlock()

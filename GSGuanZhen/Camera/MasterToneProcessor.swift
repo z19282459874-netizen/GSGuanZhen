@@ -33,6 +33,11 @@ enum MasterToneProcessor {
         cache.countLimit = 12
         return cache
     }()
+    private static let lut65RGBA8Cache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.countLimit = 4
+        return cache
+    }()
     private static let lutDimension = 33
     private static let lut65Dimension = 65
     private static let expectedByteCount = 33 * 33 * 33 * 4 * MemoryLayout<Float>.size
@@ -333,6 +338,20 @@ enum MasterToneProcessor {
         let out = Data(rgba)
         lut33RGBA8Cache.setObject(out as NSData, forKey: fileName as NSString)
         return out
+    }
+
+    /// v8.0 供旗舰原生 Metal 3D Texture Shader 零拷贝直读的 65×65×65 RGBA8 影院级体素数据（1.09 MB，8× 色阶精度消除天空渐变断层）
+    static func loadLUT65CubeRGBA8(named fileName: String) -> Data? {
+        if let cached = lut65RGBA8Cache.object(forKey: fileName as NSString) {
+            return cached as Data
+        }
+        let url = Bundle.main.url(forResource: fileName, withExtension: "gslut65", subdirectory: "LUTs")
+            ?? Bundle.main.url(forResource: fileName, withExtension: "gslut65")
+        guard let url, let raw = try? Data(contentsOf: url), raw.count == expected65RGBA8ByteCount else {
+            return nil
+        }
+        lut65RGBA8Cache.setObject(raw as NSData, forKey: fileName as NSString)
+        return raw
     }
 
     private static func apply3DLUT(to image: CIImage, cubeData: Data, dimension: Int = lutDimension) -> CIImage {

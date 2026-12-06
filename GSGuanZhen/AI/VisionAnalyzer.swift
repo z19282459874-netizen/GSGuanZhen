@@ -101,6 +101,13 @@ final class VisionAnalyzer {
         sequenceHandler = VNSequenceRequestHandler()
     }
 
+    /// 变焦/切换镜头瞬间调用：清空旧镜头残留光流金字塔并保护锁定目标不乱飞
+    func handleZoomTransition() {
+        activeTrackingObservation = nil
+        sequenceHandler = VNSequenceRequestHandler()
+        subjectTracker.notifyZoomTransition(timestamp: CACurrentMediaTime())
+    }
+
     func analyze(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
@@ -157,6 +164,17 @@ final class VisionAnalyzer {
                 screenBox: screenBox,
                 visibleSensorRect: safeVis
             )
+        }
+
+        if policy.enableNeuralReID {
+            subjectTracker.capturePendingEmbeddingIfNeeded { screenBox in
+                VisualReIDEngine.shared.extractEmbedding(
+                    from: pixelBuffer,
+                    orientation: orientation,
+                    screenBox: screenBox,
+                    visibleSensorRect: safeVis
+                )
+            }
         }
 
         // 1. 高频层（20–30fps）：硬件光流追踪当前主目标（手动死锁启用 .accurate 最高精度）
@@ -439,11 +457,15 @@ final class VisionAnalyzer {
 
         cachedSalientRects = cachedForegroundSubjects.map(\.boundingBox)
 
-        // 2d. 汇总多引擎候选目标（附带零开销色彩指纹）送入 ByteTrack 持久化追踪器
+        // 2d. 汇总多引擎候选目标（附带零开销色彩指纹 + 按需 DINOv2-Small 384D 神经外观指纹）送入 ByteTrack 持久化追踪器
+        let shouldExtractReID = ThermalPerformanceGovernor.shared.currentPolicySnapshot.enableNeuralReID
+            && (subjectTracker.hasActiveNeuralTarget || subjectTracker.hasUserLock)
+            && VisualReIDEngine.shared.isLoaded
         let candidates = buildUnifiedCandidates(
             pixelBuffer: pixelBuffer,
             orientation: orientation,
-            visibleSensorRect: visibleSensorRect
+            visibleSensorRect: visibleSensorRect,
+            extractNeuralReID: shouldExtractReID
         )
         subjectTracker.updateDetections(candidates, timestamp: now)
 
@@ -468,17 +490,32 @@ final class VisionAnalyzer {
         }
     }
 
-    /// 融合「精准人眼 + YOLO11m 80类 + iOS 17+ 任意前景像素质心」为统一 ByteTrack 候选池（附像素色彩指纹）
+    /// 融合「精准人眼 + 三轨 YOLO 80类 + iOS 17+ 任意前景像素质心」为统一 ByteTrack 候选池（附色彩 + 按需 DINOv2 神经外观指纹）
     private func buildUnifiedCandidates(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
-        visibleSensorRect: CGRect
+        visibleSensorRect: CGRect,
+        extractNeuralReID: Bool
     ) -> [DetectionCandidate] {
         var candidates: [DetectionCandidate] = []
         let loc = LocalizationManager.shared
+        var reIDBudget = extractNeuralReID ? 4 : 0
 
         func signature(for screenBox: CGRect) -> ColorSignature? {
             ColorSignature.extract(
+                from: pixelBuffer,
+                orientation: orientation,
+                screenBox: screenBox,
+                visibleSensorRect: visibleSensorRect
+            )
+        }
+
+        func neuralEmbedding(for screenBox: CGRect, isBgFurniture: Bool) -> VisualEmbedding? {
+            guard reIDBudget > 0, !isBgFurniture else { return nil }
+            let area = screenBox.width * screenBox.height
+            guard area >= 0.006, area <= 0.78 else { return nil }
+            reIDBudget -= 1
+            return VisualReIDEngine.shared.extractEmbedding(
                 from: pixelBuffer,
                 orientation: orientation,
                 screenBox: screenBox,
@@ -500,12 +537,13 @@ final class VisionAnalyzer {
                     kind: .face,
                     confidence: face.hasPreciseEyeLandmark ? 0.96 : 0.88,
                     isBackgroundFurniture: false,
-                    colorSignature: signature(for: face.boundingBox)
+                    colorSignature: signature(for: face.boundingBox),
+                    visualEmbedding: neuralEmbedding(for: face.boundingBox, isBgFurniture: false)
                 )
             )
         }
 
-        // 2. YOLO11m 物体（若与前景抠图高度重合，自动用更精准的像素质心替换框中心！）
+        // 2. 三轨 YOLO 物体（若与前景抠图高度重合，自动用更精准的像素质心替换框中心！）
         var usedForegroundIndices = Set<Int>()
         for obj in cachedYoloObjects {
             let isPerson = (obj.label == "person")
@@ -543,7 +581,8 @@ final class VisionAnalyzer {
                     kind: kind,
                     confidence: obj.confidence,
                     isBackgroundFurniture: obj.isBackgroundFurniture,
-                    colorSignature: signature(for: obj.boundingBox)
+                    colorSignature: signature(for: obj.boundingBox),
+                    visualEmbedding: neuralEmbedding(for: obj.boundingBox, isBgFurniture: obj.isBackgroundFurniture)
                 )
             )
         }
@@ -562,7 +601,8 @@ final class VisionAnalyzer {
                     kind: .foregroundSubject,
                     confidence: 0.78,
                     isBackgroundFurniture: false,
-                    colorSignature: signature(for: fg.boundingBox)
+                    colorSignature: signature(for: fg.boundingBox),
+                    visualEmbedding: neuralEmbedding(for: fg.boundingBox, isBgFurniture: false)
                 )
             )
         }

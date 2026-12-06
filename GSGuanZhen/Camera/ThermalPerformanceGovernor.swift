@@ -3,18 +3,21 @@ import Foundation
 import QuartzCore
 import UIKit
 
-/// AI 双轨推理通道：
+/// AI 三轨推理通道（v8.0 Hyperion 神经架构）：
 /// - lite：清凉高速轻轨（YOLO11n + DeepLabV3Lite + AestheticSceneNetLite），功耗与发热直降 50%–70%
-/// - pro：旗舰高精度重轨（YOLO11m + DeepLabV3 ResNet50 + AestheticSceneNet EfficientNet-V2-M）
+/// - pro：旗舰均衡重轨（YOLO11m + DeepLabV3 ResNet50 + AestheticSceneNet EfficientNet-V2-M）
+/// - ultra：超旗舰满血轨（YOLO11x mAP 54.7 + DeepLabV3-ResNet101 512² + DINOv2 Re-ID + 65³ Metal LUT）
 enum AIModelTrack: String {
     case lite
     case pro
+    case ultra
 
     var localizedLabel: String {
         let loc = LocalizationManager.shared
         switch self {
         case .lite: return loc.t("清凉轻轨", en: "Cool Lite Track", ja: "軽量トラック")
-        case .pro: return loc.t("旗舰重轨", en: "Flagship Pro Track", ja: "フラッグシップ")
+        case .pro: return loc.t("旗舰均衡轨", en: "Flagship Pro Track", ja: "プロトラック")
+        case .ultra: return loc.t("超旗舰满血轨", en: "Hyperion Ultra", ja: "ウルトラ満血")
         }
     }
 }
@@ -29,6 +32,9 @@ struct ThermalPolicy: Equatable {
     let segmenterInterval: CFTimeInterval
     let aestheticInterval: CFTimeInterval
     let enableAestheticLive: Bool
+    let enableNeuralReID: Bool
+    let preferMetal65LUT: Bool
+    let overlayTargetFPS: Double
     let metalTargetFPS: Double
     let metalResolutionScale: CGFloat
     let isIdleCruising: Bool
@@ -36,7 +42,10 @@ struct ThermalPolicy: Equatable {
     let throttleBadgeText: String?
 
     var primaryTrack: AIModelTrack {
-        (detectorTrack == .pro || segmenterTrack == .pro) ? .pro : .lite
+        if detectorTrack == .ultra || segmenterTrack == .ultra {
+            return .ultra
+        }
+        return (detectorTrack == .pro || segmenterTrack == .pro) ? .pro : .lite
     }
 }
 
@@ -266,17 +275,23 @@ final class ThermalPerformanceGovernor: ObservableObject {
         var segInt = tier.segmenterInterval
         var aesInt: CFTimeInterval = 1.8
         var enableAes = true
+        var enableReID = true
+        var prefer65LUT = true
+        var overlayFPS: Double = 120.0
         var metalFPS: Double = 60.0
         var metalScale: CGFloat = 1.0
         var isThrottled = false
         var badge: String? = nil
 
-        // 1. 按用户档位设定基线
+        // 1. 按用户档位设定基线（v8.0 三轨开箱满血策略）
         switch mode {
         case .extreme:
-            detTrack = .pro
-            segTrack = .pro
+            detTrack = (tier == .standard) ? .pro : .ultra
+            segTrack = (tier == .flagship) ? .ultra : .pro
             aesTrack = .pro
+            enableReID = true
+            prefer65LUT = true
+            overlayFPS = 120.0
             trackInt = max(1.0 / 30.0, tier.trackingInterval * 0.90)
             detInt = max(0.24, tier.detectorInterval * 0.85)
             segInt = max(0.95, tier.segmenterInterval * 0.90)
@@ -285,11 +300,32 @@ final class ThermalPerformanceGovernor: ObservableObject {
             metalScale = 1.0
 
         case .balanced:
-            // 默认「均衡」：旗舰芯片检测走重轨 YOLO11m（兼顾精准），分割与千类美学走清凉轻轨（零发热！）
-            // 高端/标准芯片全程清凉轻轨，轻松维持 60fps 丝滑无热感
-            detTrack = (tier == .flagship) ? .pro : .lite
-            segTrack = .lite
-            aesTrack = .lite
+            // v8.0 智能三轨开箱满血：
+            // - 旗舰芯片（A17 Pro / A18 / A19+）清凉态直接跑 Ultra YOLO11x + DINOv2 Re-ID + 65³ Metal LUT + 120Hz HUD！
+            // - 高端芯片（A15/A16）跑 Pro YOLO11m + DINOv2 Re-ID + 65³ Metal LUT + 120Hz HUD
+            // - 标准芯片走清凉轻轨，稳帧无热感
+            if tier == .flagship {
+                detTrack = .ultra
+                segTrack = .pro
+                aesTrack = .lite
+                enableReID = true
+                prefer65LUT = true
+                overlayFPS = 120.0
+            } else if tier == .high {
+                detTrack = .pro
+                segTrack = .lite
+                aesTrack = .lite
+                enableReID = true
+                prefer65LUT = true
+                overlayFPS = 120.0
+            } else {
+                detTrack = .lite
+                segTrack = .lite
+                aesTrack = .lite
+                enableReID = false
+                prefer65LUT = false
+                overlayFPS = 60.0
+            }
             trackInt = tier.trackingInterval
             detInt = tier.detectorInterval
             segInt = tier.segmenterInterval * 1.15
@@ -301,6 +337,9 @@ final class ThermalPerformanceGovernor: ObservableObject {
             detTrack = .lite
             segTrack = .lite
             aesTrack = .lite
+            enableReID = false
+            prefer65LUT = false
+            overlayFPS = 60.0
             trackInt = 1.0 / 20.0
             detInt = max(0.45, tier.detectorInterval * 1.45)
             segInt = max(1.80, tier.segmenterInterval * 1.65)
@@ -314,6 +353,9 @@ final class ThermalPerformanceGovernor: ObservableObject {
             detTrack = .lite
             segTrack = .lite
             aesTrack = .lite
+            enableReID = false
+            prefer65LUT = false
+            overlayFPS = 60.0
             detInt = max(detInt, 0.50)
             segInt = max(segInt, 2.00)
             aesInt = max(aesInt, 3.0)
@@ -323,28 +365,33 @@ final class ThermalPerformanceGovernor: ObservableObject {
             badge = loc.t("省电护航 · 轻轨", en: "Low Power · Lite", ja: "省電力 · 軽量")
         }
 
-        // 3. 系统实时温控状态覆写（绝不让系统触发硬降频卡顿！）
+        // 3. 系统实时温控状态覆写（三轨阶梯无缝降级，绝不触发系统硬降频卡顿！）
         switch thermal {
         case .nominal:
             break
 
         case .fair:
-            // 轻度温热：无感切至全清凉轻轨 + 微调检测间隔，仍维持流畅取景
-            detTrack = .lite
+            // 轻度温热：旗舰机从 Ultra YOLO11x 无感切至 Pro YOLO11m，保留 DINOv2 Re-ID 与 120Hz 丝滑手感
+            detTrack = (tier == .flagship && mode != .cool) ? .pro : .lite
             segTrack = .lite
             aesTrack = .lite
-            detInt = max(detInt, 0.42)
+            detInt = max(detInt, 0.38)
             segInt = max(segInt, 1.85)
             aesInt = max(aesInt, 2.8)
-            metalScale = min(metalScale, 0.90)
+            metalScale = min(metalScale, 0.92)
             isThrottled = true
-            badge = loc.t("温控护航 · 轻轨", en: "Thermal Guard · Lite", ja: "温度保護 · 軽量")
+            badge = (detTrack == .pro)
+                ? loc.t("温控护航 · 均衡轨", en: "Thermal Guard · Pro", ja: "温度保護 · プロ")
+                : loc.t("温控护航 · 轻轨", en: "Thermal Guard · Lite", ja: "温度保護 · 軽量")
 
         case .serious:
-            // 较热：全轻轨 + Metal 30fps / 0.80x 渲染 + 拉长低频间隔，快速降温保流畅
+            // 较热：全轻轨 + 卸载重型模型 + 33³ LUT + 60Hz HUD，快速降温保流畅
             detTrack = .lite
             segTrack = .lite
             aesTrack = .lite
+            enableReID = false
+            prefer65LUT = false
+            overlayFPS = 60.0
             trackInt = max(trackInt, 1.0 / 20.0)
             detInt = max(detInt, 0.65)
             segInt = max(segInt, 2.80)
@@ -355,10 +402,13 @@ final class ThermalPerformanceGovernor: ObservableObject {
             badge = loc.t("智能降温 · 30fps", en: "Cooling · 30fps", ja: "冷却制御 · 30fps")
 
         case .critical:
-            // 严重高温：暂停实时千类美学，仅保核心轻轨构图与 30fps 低负载预览
+            // 严重高温：暂停实时千类美学与 Re-ID，仅保核心轻轨构图与 30fps 低负载预览
             detTrack = .lite
             segTrack = .lite
             aesTrack = .lite
+            enableReID = false
+            prefer65LUT = false
+            overlayFPS = 30.0
             trackInt = max(trackInt, 1.0 / 15.0)
             detInt = max(detInt, 1.00)
             segInt = max(segInt, 4.00)
@@ -389,6 +439,9 @@ final class ThermalPerformanceGovernor: ObservableObject {
             segmenterInterval: segInt,
             aestheticInterval: aesInt,
             enableAestheticLive: enableAes,
+            enableNeuralReID: enableReID,
+            preferMetal65LUT: prefer65LUT,
+            overlayTargetFPS: overlayFPS,
             metalTargetFPS: metalFPS,
             metalResolutionScale: metalScale,
             isIdleCruising: idle,

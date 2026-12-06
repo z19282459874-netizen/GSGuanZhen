@@ -63,14 +63,15 @@ final class AestheticSceneAnalyzer {
     }
 
     private func locateModelURL(for track: AIModelTrack) -> URL? {
-        let name = (track == .pro) ? "AestheticSceneNet" : "AestheticSceneNetLite"
+        let name = (track != .lite) ? "AestheticSceneNet" : "AestheticSceneNetLite"
         return Bundle.main.url(forResource: name, withExtension: "mlmodelc", subdirectory: "Models")
             ?? Bundle.main.url(forResource: name, withExtension: "mlmodelc")
     }
 
     func preloadAsync(track: AIModelTrack = .lite) {
+        let normalizedTrack: AIModelTrack = (track == .lite) ? .lite : .pro
         modelLock.lock()
-        if track == .pro {
+        if normalizedTrack == .pro {
             if proModel != nil || isLoadingPro {
                 modelLock.unlock()
                 return
@@ -88,7 +89,7 @@ final class AestheticSceneAnalyzer {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self else { return }
             var loaded: VNCoreMLModel? = nil
-            if let url = self.locateModelURL(for: track) {
+            if let url = self.locateModelURL(for: normalizedTrack) {
                 do {
                     let config = MLModelConfiguration()
                     config.computeUnits = .all
@@ -100,7 +101,7 @@ final class AestheticSceneAnalyzer {
             }
 
             self.modelLock.lock()
-            if track == .pro {
+            if normalizedTrack == .pro {
                 self.proModel = loaded
                 self.isLoadingPro = false
             } else {
@@ -109,7 +110,7 @@ final class AestheticSceneAnalyzer {
             }
             self.modelLock.unlock()
 
-            if loaded == nil && track == .lite {
+            if loaded == nil && normalizedTrack == .lite {
                 self.preloadAsync(track: .pro)
             }
         }
@@ -151,7 +152,7 @@ final class AestheticSceneAnalyzer {
         modelLock.lock()
         let activeModel: VNCoreMLModel?
         let needsLoadPreferred: Bool
-        if preferredTrack == .pro {
+        if preferredTrack != .lite {
             activeModel = proModel ?? liteModel
             needsLoadPreferred = (proModel == nil && !isLoadingPro)
         } else {

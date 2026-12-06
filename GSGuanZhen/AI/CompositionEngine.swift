@@ -27,10 +27,13 @@ final class CompositionEngine {
     private var missedSubjectStartTime: CFTimeInterval? = nil
     private let maxHoldMissedDuration: CFTimeInterval = 0.28
 
-    // 真时间戳自动大师防抖（连续保持 0.85 秒才切换，彻底杜绝闪烁）
+    // 真时间戳自动美学风格与构图规则防抖（连续保持才切换，且已对齐最优态时绝不横跳）
     private var stableAutoMaster: MasterStyle = MasterPhotographyLibrary.defaultMaster
     private var pendingAutoMasterID: String? = nil
     private var pendingAutoMasterStartTime: CFTimeInterval = 0
+    private var stableAutoRule: CompositionRule? = nil
+    private var pendingAutoRule: CompositionRule? = nil
+    private var pendingAutoRuleStartTime: CFTimeInterval = 0
     private var lastTargetUpdateTime: CFTimeInterval = 0
 
     private let thirdPoints: [CGPoint] = [
@@ -59,6 +62,9 @@ final class CompositionEngine {
         missedSubjectStartTime = nil
         pendingAutoMasterID = nil
         pendingAutoMasterStartTime = 0
+        stableAutoRule = nil
+        pendingAutoRule = nil
+        pendingAutoRuleStartTime = 0
         lastTargetUpdateTime = 0
         semanticClassifier.reset()
     }
@@ -141,16 +147,24 @@ final class CompositionEngine {
             isAutoMaster = true
         }
 
-        // 5b. 构图流派：优先尊重手动大师自带流派，其次尊重手动规则；横屏风光/建筑自动强化宽幅引导线与三分语法
+        // 5b. 构图流派：优先尊重手动大师自带流派，其次尊重手动规则；自动模式启用 0.78s 规则迟滞防跳
         let appliedRule: CompositionRule
         if !isAutoMaster {
             appliedRule = activeMaster.baseRule
+            stableAutoRule = appliedRule
+            pendingAutoRule = nil
         } else if preferredRule != .auto {
             appliedRule = preferredRule
-        } else if horizon.orientation.isLandscape && (scene == .landscape || scene == .architecture || scene == .night) {
-            appliedRule = (activeMaster.baseRule == .goldenSpiral) ? .ruleOfThirds : activeMaster.baseRule
+            stableAutoRule = appliedRule
+            pendingAutoRule = nil
         } else {
-            appliedRule = activeMaster.baseRule
+            let candidateRule: CompositionRule
+            if horizon.orientation.isLandscape && (scene == .landscape || scene == .architecture || scene == .night) {
+                candidateRule = (activeMaster.baseRule == .goldenSpiral) ? .ruleOfThirds : activeMaster.baseRule
+            } else {
+                candidateRule = activeMaster.baseRule
+            }
+            appliedRule = stabilizeAutoRule(candidate: candidateRule, now: now)
         }
 
         // 6. 融合视觉地平线与陀螺仪倾角（横屏直接使用 60Hz 全方向重力解算的 0.1° 水平仪）
@@ -370,15 +384,18 @@ final class CompositionEngine {
         )
     }
 
-    /// 真时间戳防抖：连续 0.85 秒稳定命中同一新大师才切换（30/45/60fps 一致）
+    /// 真时间戳防抖：连续 1.05 秒稳定命中同一新美学配置才切换，且已进入黄金构图最优态时牢牢锁住不闪跳
     private func stabilizeAutoMaster(candidate: MasterStyle, now: CFTimeInterval) -> MasterStyle {
         if candidate.id == stableAutoMaster.id {
             pendingAutoMasterID = nil
             pendingAutoMasterStartTime = 0
             return stableAutoMaster
         }
+        if wasOptimal {
+            return stableAutoMaster
+        }
         if pendingAutoMasterID == candidate.id {
-            if (now - pendingAutoMasterStartTime) >= 0.85 {
+            if (now - pendingAutoMasterStartTime) >= 1.05 {
                 stableAutoMaster = candidate
                 pendingAutoMasterID = nil
                 pendingAutoMasterStartTime = 0
@@ -388,6 +405,33 @@ final class CompositionEngine {
             pendingAutoMasterStartTime = now
         }
         return stableAutoMaster
+    }
+
+    /// 自动构图规则 0.78s 防抖迟滞（彻底消除临界区“螺旋↔三分”来回闪烁）
+    private func stabilizeAutoRule(candidate: CompositionRule, now: CFTimeInterval) -> CompositionRule {
+        guard let current = stableAutoRule else {
+            stableAutoRule = candidate
+            return candidate
+        }
+        if candidate == current {
+            pendingAutoRule = nil
+            pendingAutoRuleStartTime = 0
+            return current
+        }
+        if wasOptimal {
+            return current
+        }
+        if pendingAutoRule == candidate {
+            if (now - pendingAutoRuleStartTime) >= 0.78 {
+                stableAutoRule = candidate
+                pendingAutoRule = nil
+                pendingAutoRuleStartTime = 0
+            }
+        } else {
+            pendingAutoRule = candidate
+            pendingAutoRuleStartTime = now
+        }
+        return stableAutoRule ?? candidate
     }
 
     // MARK: - 场景与主体定位（直接承接 ByteTrack 持久化主目标）
@@ -813,11 +857,16 @@ final class CompositionEngine {
             lastAnchorRuleID = contextKey
             lockedRawTargetAnchor = candidate
         } else if let locked = lockedRawTargetAnchor {
-            let lockedDistToSubj = hypot(locked.x - subjectAnchor.x, locked.y - subjectAnchor.y)
-            let candDistToSubj = hypot(candidate.x - subjectAnchor.x, candidate.y - subjectAnchor.y)
-            let moveBetweenTargets = hypot(candidate.x - locked.x, candidate.y - locked.y)
-            if moveBetweenTargets < 0.08 || (candDistToSubj + 0.10 < lockedDistToSubj) {
-                lockedRawTargetAnchor = candidate
+            // 黄金对齐锁定态下绝不跳换目标锚点，防止按下快门瞬间指引环突然逃走
+            if !wasOptimal {
+                let lockedDistToSubj = hypot(locked.x - subjectAnchor.x, locked.y - subjectAnchor.y)
+                let candDistToSubj = hypot(candidate.x - subjectAnchor.x, candidate.y - subjectAnchor.y)
+                let moveBetweenTargets = hypot(candidate.x - locked.x, candidate.y - locked.y)
+                // 当用户正在逼近当前锚点（距目标 < 0.22）时提高换点门槛至 0.14，手感极度跟手稳定
+                let switchMargin: CGFloat = (lockedDistToSubj < 0.22) ? 0.14 : 0.10
+                if moveBetweenTargets < 0.08 || (candDistToSubj + switchMargin < lockedDistToSubj) {
+                    lockedRawTargetAnchor = candidate
+                }
             }
         } else {
             lockedRawTargetAnchor = candidate

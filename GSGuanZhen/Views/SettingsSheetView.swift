@@ -192,7 +192,7 @@ struct SettingsSheetView: View {
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundColor(GSTheme.lakeMist)
                                 Spacer()
-                                Text("Metal \(Int(governor.activePolicy.metalTargetFPS))fps · \(Int(governor.activePolicy.metalResolutionScale * 100))%")
+                                Text("LUT \(governor.activePolicy.preferMetal65LUT ? "65³" : "33³") · HUD \(Int(governor.activePolicy.overlayTargetFPS))Hz")
                                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                                     .foregroundColor(.white.opacity(0.72))
                             }
@@ -217,13 +217,22 @@ struct SettingsSheetView: View {
                                 .pickerStyle(.segmented)
                             }
                             dividerLine
-                            HStack(spacing: 10) {
-                                modelStatusPill(name: "YOLO11m", ready: camera.isYOLOLoaded)
-                                modelStatusPill(name: "DeepLabV3", ready: camera.isDeepLabLoaded)
+                            HStack(spacing: 6) {
+                                let yoloName: String = {
+                                    switch governor.activePolicy.detectorTrack {
+                                    case .ultra: return "YOLO11x"
+                                    case .pro: return "YOLO11m"
+                                    case .lite: return "YOLO11n"
+                                    }
+                                }()
+                                modelStatusPill(name: yoloName, ready: camera.isYOLOLoaded)
+                                modelStatusPill(name: "DINOv2", ready: VisualReIDEngine.shared.isLoaded)
+                                modelStatusPill(name: "DeepLab", ready: camera.isDeepLabLoaded)
                                 Spacer()
                                 Text(DeviceCapabilityManager.shared.marketingName)
-                                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                    .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
                                     .foregroundColor(.white.opacity(0.62))
+                                    .lineLimit(1)
                             }
                         }
 

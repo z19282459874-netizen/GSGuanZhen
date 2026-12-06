@@ -22,7 +22,7 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         var orientationMode: Int32 // 0 = back (.right), 1 = front mirrored (.leftMirrored), 2 = front unmirrored (.left)
         var hasLUT: Int32
         var renderingMode: Int32   // 0 = organicOptical, 1 = crispVivid, 2 = pureNegative
-        var _pad: Int32 = 0
+        var lutDimension: Float    // 65.0 (Ultra/Pro Cinema 65³) or 33.0 (Cool Lite 33³)
     }
 
     private let device: MTLDevice?
@@ -48,8 +48,8 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
     private var isEncodingFrame: Bool = false
     private var lastPresentedTime: CFTimeInterval = 0
 
-    // 33³ 硬件 3D LUT 纹理缓存（每张仅 ~143 KB，GPU L2 全命中）
-    private var lutTextureCache: [String: MTLTexture] = [:]
+    // 65³ / 33³ 硬件 3D LUT 纹理缓存（旗舰态直出 65³ 影院级零断层渲染，温控降级自动切换 33³）
+    private var lutTextureCache: [String: (texture: MTLTexture, dimension: Int)] = [:]
 
     weak var attachedView: MTKView?
     private weak var metalLayer: CAMetalLayer?
@@ -73,7 +73,7 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         int orientationMode;
         int hasLUT;
         int renderingMode;
-        int _pad;
+        float lutDimension;
     };
 
     vertex VertexOut gs_fullscreen_vertex(uint vid [[vertex_id]]) {
@@ -110,7 +110,8 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         float3 rgb = float3(src.rgb);
 
         if (u.hasLUT != 0) {
-            float3 lutCoord = (clamp(rgb, 0.0, 1.0) * 32.0 + 0.5) / 33.0;
+            float dim = max(16.0, u.lutDimension);
+            float3 lutCoord = (clamp(rgb, 0.0, 1.0) * (dim - 1.0) + 0.5) / dim;
             float3 graded = float3(lutTex.sample(linearSampler, lutCoord).rgb);
             rgb = mix(rgb, graded, clamp(u.lutIntensity, 0.0, 1.0));
         }
@@ -335,12 +336,13 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
             let resolvedLUTID = toneOn ? (lutID ?? FilmLUTLibrary.lutID(for: fallback)) : nil
             let effectiveLUTID = (resolvedLUTID == FilmLUTLibrary.naturalID) ? nil : resolvedLUTID
 
-            // 优先走原生 Metal 3D Texture Shader 零拷贝路径（比 CoreImage 省电 ~50%）
+            // 优先走原生 Metal 3D Texture Shader 零拷贝路径（旗舰默认 65³ 影院级 8× 色阶精度，温控自动切 33³）
+            let prefer65 = policy.preferMetal65LUT
             if let pipeline = self.pipelineState,
                let sampler = self.linearSampler,
                let texCache = self.textureCache,
                let lutIDToBind = effectiveLUTID,
-               let lutTex = self.lutTexture(for: lutIDToBind) {
+               let lutBinding = self.lutTexture(for: lutIDToBind, prefer65: prefer65) {
                 self.renderNativeMetalPass(
                     pixelBuffer: pixelBuffer,
                     layer: layer,
@@ -348,7 +350,8 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
                     pipeline: pipeline,
                     sampler: sampler,
                     textureCache: texCache,
-                    lutTexture: lutTex,
+                    lutTexture: lutBinding.texture,
+                    lutDimension: lutBinding.dimension,
                     optics: optics,
                     isFrontCamera: isFrontCamera,
                     isMirroredFront: mirrored,
@@ -374,16 +377,25 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         }
     }
 
-    private func lutTexture(for lutID: String) -> MTLTexture? {
-        if let cached = lutTextureCache[lutID] {
+    private func lutTexture(for lutID: String, prefer65: Bool) -> (texture: MTLTexture, dimension: Int)? {
+        let cacheKey = prefer65 ? "\(lutID)_65" : "\(lutID)_33"
+        if let cached = lutTextureCache[cacheKey] {
             return cached
         }
-        guard let device,
-              let rgbaData = MasterToneProcessor.loadLUT33CubeRGBA8(named: lutID) else {
+        guard let device else { return nil }
+
+        let dim: Int
+        let rgbaData: Data
+        if prefer65, let data65 = MasterToneProcessor.loadLUT65CubeRGBA8(named: lutID) {
+            dim = 65
+            rgbaData = data65
+        } else if let data33 = MasterToneProcessor.loadLUT33CubeRGBA8(named: lutID) {
+            dim = 33
+            rgbaData = data33
+        } else {
             return nil
         }
 
-        let dim = 33
         let desc = MTLTextureDescriptor()
         desc.textureType = .type3D
         desc.pixelFormat = .rgba8Unorm
@@ -406,12 +418,13 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
             )
         }
 
-        // 限制缓存上限避免长期切换滤镜占显存（8 张 ≈ 1.1 MB）
-        if lutTextureCache.count >= 8 {
+        // 控制显存占用上限（65³ 最多缓存 4 张 ≈ 4.4 MB，33³ 最多 6 张 ≈ 0.85 MB）
+        if lutTextureCache.count >= (dim == 65 ? 4 : 6) {
             lutTextureCache.removeAll()
         }
-        lutTextureCache[lutID] = tex
-        return tex
+        let binding = (texture: tex, dimension: dim)
+        lutTextureCache[cacheKey] = binding
+        return binding
     }
 
     private func renderNativeMetalPass(
@@ -422,6 +435,7 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         sampler: MTLSamplerState,
         textureCache: CVMetalTextureCache,
         lutTexture: MTLTexture?,
+        lutDimension: Int,
         optics: FilmOpticsSettings,
         isFrontCamera: Bool,
         isMirroredFront: Bool,
@@ -484,7 +498,8 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
                 halationAmount: Float(optics.halationAmount),
                 orientationMode: orientMode,
                 hasLUT: (lutTexture != nil) ? 1 : 0,
-                renderingMode: renderModeInt
+                renderingMode: renderModeInt,
+                lutDimension: Float(lutDimension)
             )
 
             let passDesc = MTLRenderPassDescriptor()

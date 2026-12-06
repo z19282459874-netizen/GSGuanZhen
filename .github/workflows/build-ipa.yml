@@ -1,4 +1,4 @@
-name: Build Unsigned IPA (GS 观帧 / GS Frame v5.2)
+name: Build Unsigned IPA (GS 观帧 / GS Frame v8.0)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-ipa:
-    name: Build iOS Unsigned IPA (8-Engine Dual-Track CoreML + 48x 33³/65³ LUTs)
+    name: Build iOS Unsigned IPA (12-Engine 3-Track CoreML + DINOv2 Re-ID + 65³ LUTs + 3K Film Grain)
     runs-on: macos-15-intel
 
     steps:
@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Cache CoreML Models, 48 LUTs, 2K Film Textures & Shutter Packs
+      - name: Cache CoreML Models, 48 LUTs, 3K Film Textures & Shutter Packs
         id: cache-ai-assets
         uses: actions/cache@v4
         with:
@@ -33,12 +33,13 @@ jobs:
             GSGuanZhen/Resources/LUTs
             GSGuanZhen/Resources/FilmTextures
             GSGuanZhen/Resources/Sounds
-          key: gs-frame-v52-assets-${{ hashFiles('scripts/export_coreml_models.py', 'scripts/generate_luts.py', 'scripts/generate_film_assets.py') }}
+          key: gs-frame-v80-assets-${{ hashFiles('scripts/export_coreml_models.py', 'scripts/generate_luts.py', 'scripts/generate_film_assets.py') }}
           restore-keys: |
+            gs-frame-v80-assets-
             gs-frame-v52-assets-
             gs-frame-v5-assets-
 
-      - name: Generate 48 3D LUTs, 2K Film Grain, 6 Shutter Packs & Export 5 CoreML Models
+      - name: Generate 48 3D LUTs, 3K Film Grain, 6 Shutter Packs & Export 12 CoreML Models
         if: steps.cache-ai-assets.outputs.cache-hit != 'true'
         run: |
           python3 -m pip install --upgrade pip

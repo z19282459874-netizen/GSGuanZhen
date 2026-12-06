@@ -95,14 +95,16 @@ struct DepthMapResult {
     }
 }
 
-/// GS Frame v5.0 离线单目 3D 景深引擎（Depth Anything V2 Small FP16）：
-/// - 按需懒加载，退出暗房自动释放模型内存，确保取景器零额外内存占用与 60fps 流畅度
-/// - 支持真单反连续渐进景深虚化（CIMaskedVariableBlur）+ 拍后点击任意位置重选对焦点
+/// GS Frame v8.0 双精度离线单目 3D 景深引擎（Depth Anything V2 Base 518×518 + Small 392×392）：
+/// - 旗舰/高端芯片优先使用 518×518 Base 模型获取发丝与树叶级精细景深边界，热保护或低内存时无缝切至 Small
+/// - 严格按需懒加载 + 18 秒无操作自动卸载归还 RAM，退出暗房立即清空，确保取景器零常驻内存负担
 final class DepthAnythingEngine {
     static let shared = DepthAnythingEngine()
 
     private let modelLock = NSLock()
     private var visionModel: VNCoreMLModel?
+    private var loadedIsBase: Bool = false
+    private var autoUnloadWorkItem: DispatchWorkItem?
     private let ciContext = CIContext(options: [
         .useSoftwareRenderer: false,
         .cacheIntermediates: false
@@ -122,30 +124,65 @@ final class DepthAnythingEngine {
     }
 
     var isModelAvailableOnDisk: Bool {
-        locateModelURL() != nil
+        locateBaseModelURL() != nil || locateSmallModelURL() != nil
     }
 
-    /// 退出暗房时主动释放 CoreML 权重，将内存瞬间归还给 60fps 取景管线
+    /// 退出暗房或静置超时后主动释放 CoreML 权重，将 ~190 MB 内存瞬间归还给 60–120fps 取景管线
     func unloadModel() {
         modelLock.lock()
+        autoUnloadWorkItem?.cancel()
+        autoUnloadWorkItem = nil
         visionModel = nil
+        loadedIsBase = false
         modelLock.unlock()
     }
 
-    private func locateModelURL() -> URL? {
+    private func scheduleAutoUnload() {
+        modelLock.lock()
+        autoUnloadWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            self?.unloadModel()
+        }
+        autoUnloadWorkItem = item
+        modelLock.unlock()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 18.0, execute: item)
+    }
+
+    private func locateBaseModelURL() -> URL? {
+        Bundle.main.url(forResource: "DepthAnythingV2Base", withExtension: "mlmodelc", subdirectory: "Models")
+            ?? Bundle.main.url(forResource: "DepthAnythingV2Base", withExtension: "mlmodelc")
+    }
+
+    private func locateSmallModelURL() -> URL? {
         Bundle.main.url(forResource: "DepthAnythingV2", withExtension: "mlmodelc", subdirectory: "Models")
             ?? Bundle.main.url(forResource: "DepthAnythingV2", withExtension: "mlmodelc")
     }
 
+    private func shouldUseBasePrecision() -> Bool {
+        let tier = DeviceCapabilityManager.shared.performanceTier
+        let thermal = ThermalPerformanceGovernor.shared.thermalState
+        guard tier != .standard else { return false }
+        guard thermal == .nominal || thermal == .fair else { return false }
+        return locateBaseModelURL() != nil
+    }
+
     private func loadModelIfNeeded() -> VNCoreMLModel? {
+        let wantBase = shouldUseBasePrecision()
+
         modelLock.lock()
-        if let cached = visionModel {
+        if let cached = visionModel, loadedIsBase == wantBase {
             modelLock.unlock()
             return cached
         }
+        // 切换精度时先释放旧模型，绝不双模型同时驻留内存
+        visionModel = nil
+        loadedIsBase = false
         modelLock.unlock()
 
-        guard let url = locateModelURL() else { return nil }
+        let url = wantBase ? (locateBaseModelURL() ?? locateSmallModelURL()) : (locateSmallModelURL() ?? locateBaseModelURL())
+        guard let url else { return nil }
+        let isBaseLoaded = url.lastPathComponent.contains("Base")
+
         do {
             let config = MLModelConfiguration()
             config.computeUnits = .all
@@ -153,6 +190,7 @@ final class DepthAnythingEngine {
             let vnModel = try VNCoreMLModel(for: mlModel)
             modelLock.lock()
             visionModel = vnModel
+            loadedIsBase = isBaseLoaded
             modelLock.unlock()
             return vnModel
         } catch {
@@ -160,9 +198,10 @@ final class DepthAnythingEngine {
         }
     }
 
-    /// 对输入照片执行 Depth Anything V2 3D 单目深度推理（自动按需加载）
+    /// 对输入照片执行 Depth Anything V2 3D 单目深度推理（旗舰机自动启用 518×518 Base 高精模型，用完自动计时释放）
     func estimateDepth(for image: UIImage) -> DepthMapResult? {
         guard let model = loadModelIfNeeded() else { return nil }
+        defer { scheduleAutoUnload() }
         let normalized = MasterToneProcessor.normalizeOrientation(image)
         guard let cgImage = normalized.cgImage else { return nil }
 

@@ -229,11 +229,35 @@ struct DetectionCandidate {
     let confidence: Float
     let isBackgroundFurniture: Bool
     let colorSignature: ColorSignature?
+    let visualEmbedding: VisualEmbedding?
+
+    init(
+        boundingBox: CGRect,
+        anchor: CGPoint,
+        label: String,
+        rawClass: String,
+        kind: TrackedSubjectKind,
+        confidence: Float,
+        isBackgroundFurniture: Bool,
+        colorSignature: ColorSignature?,
+        visualEmbedding: VisualEmbedding? = nil
+    ) {
+        self.boundingBox = boundingBox
+        self.anchor = anchor
+        self.label = label
+        self.rawClass = rawClass
+        self.kind = kind
+        self.confidence = confidence
+        self.isBackgroundFurniture = isBackgroundFurniture
+        self.colorSignature = colorSignature
+        self.visualEmbedding = visualEmbedding
+    }
 }
 
-/// ByteTrack 风格多目标持久化追踪器（v4.3 身份指纹死锁 + 遮挡原地等待 + 极度保守防闯入）：
-/// - 手动锁定：死锁类别 + 尺寸比例 + 像素色彩指纹，被路人/移动物体遮挡时原地随陀螺仪等待，绝不跳走、绝不自动解锁，遮挡离开后自动接回原主体。
-/// - 自动模式：极度保守死守当前构图主体，只要原主体还在画幅内，任何新闯入的移动物体均不可抢走 AI 指引点。
+/// ByteTrack 风格多目标持久化追踪器（v8.0 DINOv2 双原型神经视觉 Re-ID 死锁 + 全画幅遮挡重寻 + 变焦防飞框）：
+/// - 手动锁定：死锁类别 + 尺寸比例 + 像素色彩指纹 + DINOv2-Small 384D 双原型视觉指纹（初始不可变原型 + 慢速光影自适应原型）；
+///   被柱子/路人完全遮挡后即便目标从画面另一侧走出，也能凭借神经外观余弦相似度精准重连，彻底根治夺舍与走丢。
+/// - 自动模式：融合神经外观一致性极度保守死守当前构图主体，防止在两位路人或前景背景间反复乱跳。
 final class SubjectTracker {
     private struct Track {
         let id: Int
@@ -251,11 +275,16 @@ final class SubjectTracker {
         var labelByClass: [String: String]
         var velocity: CGVector // 屏幕空间速度 (units/sec)
         var colorSignature: ColorSignature?
+        /// 不可变初始 DINOv2 外观原型（锁定或确认首帧冻结，永不因遮挡或短暂侧身而漂移）
+        var anchorEmbedding: VisualEmbedding?
+        /// 慢速自适应 DINOv2 外观原型（平滑跟随转身与环境光变化）
+        var adaptiveEmbedding: VisualEmbedding?
         var lockedSize: CGSize?
         var lockedClass: String?
         var lockedKind: TrackedSubjectKind?
         var isOccluded: Bool
         var needsSignatureCapture: Bool
+        var needsEmbeddingCapture: Bool
         var needsMaskRefinement: Bool
 
         var anchor: CGPoint {
@@ -267,6 +296,20 @@ final class SubjectTracker {
 
         var speed: Double {
             hypot(Double(velocity.dx), Double(velocity.dy))
+        }
+
+        /// 双原型 DINOv2 神经外观相似度：兼顾初始原型防漂移与自适应原型耐转身
+        func embeddingSimilarity(to other: VisualEmbedding) -> Double? {
+            if let anchor = anchorEmbedding, let adapt = adaptiveEmbedding {
+                let sAnchor = anchor.cosineSimilarity(to: other)
+                let sAdapt = adapt.cosineSimilarity(to: other)
+                return max(sAnchor, sAnchor * 0.52 + sAdapt * 0.48)
+            } else if let anchor = anchorEmbedding {
+                return anchor.cosineSimilarity(to: other)
+            } else if let adapt = adaptiveEmbedding {
+                return adapt.cosineSimilarity(to: other)
+            }
+            return nil
         }
     }
 
@@ -291,6 +334,8 @@ final class SubjectTracker {
     private var filteredTrackID: Int? = nil
     private var anchorDeadzone: CGFloat = 0.0022
     private var consecutiveColorMismatchCount: Int = 0
+    /// 切镜头/变焦保护期截止时间：期间暂停光流与跳点惩罚，等待新焦段首拍检测自然对齐，杜绝框乱飞
+    private var zoomTransitionUntil: CFTimeInterval = 0
 
     /// 供 VisionAnalyzer 检查当前是否需要刷新底层 VNTrackObjectRequest
     private(set) var activeTrackingSeedID: Int? = nil
@@ -314,7 +359,43 @@ final class SubjectTracker {
         lastPredictTime = 0
         activeTrackingSeedID = nil
         consecutiveColorMismatchCount = 0
+        zoomTransitionUntil = 0
         resetFilters()
+    }
+
+    /// 切换焦段（0.5× / 1× / 2× / 3×）或剧烈变焦时调用：清空残留光流金字塔与速度向量，平滑过渡防飞框
+    func notifyZoomTransition(timestamp: CFTimeInterval) {
+        activeTrackingSeedID = nil
+        consecutiveColorMismatchCount = 0
+        zoomTransitionUntil = timestamp + 0.42
+        for i in tracks.indices {
+            tracks[i].velocity = .zero
+            // 变焦后目标在屏幕上的绝对尺寸会按倍率缩放，释放旧尺寸硬约束但保留 DINOv2 外观指纹与类别死锁
+            tracks[i].lockedSize = nil
+        }
+    }
+
+    /// 当前是否存在需要 DINOv2 视觉 Re-ID 护航的锁定/活跃主目标
+    var hasActiveNeuralTarget: Bool {
+        guard let pid = userLockedTrackID ?? primaryTrackID else { return false }
+        return tracks.contains(where: { $0.id == pid })
+    }
+
+    /// 供 VisionAnalyzer 在高/中频首帧为当前主目标补采 DINOv2 384D 视觉外观指纹
+    func capturePendingEmbeddingIfNeeded(_ extractor: (CGRect) -> VisualEmbedding?) {
+        guard let pid = userLockedTrackID ?? primaryTrackID,
+              let idx = tracks.firstIndex(where: { $0.id == pid }),
+              tracks[idx].needsEmbeddingCapture || tracks[idx].anchorEmbedding == nil else {
+            return
+        }
+        guard !tracks[idx].isOccluded else { return }
+        if let emb = extractor(tracks[idx].boundingBox) {
+            if tracks[idx].anchorEmbedding == nil {
+                tracks[idx].anchorEmbedding = emb
+            }
+            tracks[idx].adaptiveEmbedding = emb
+            tracks[idx].needsEmbeddingCapture = false
+        }
     }
 
     private func resetFilters() {
@@ -367,6 +448,9 @@ final class SubjectTracker {
         tracks[idx].displayLabel = subject.label
         tracks[idx].colorSignature = signatureExtractor(refinedBox)
         tracks[idx].needsSignatureCapture = false
+        tracks[idx].anchorEmbedding = nil
+        tracks[idx].adaptiveEmbedding = nil
+        tracks[idx].needsEmbeddingCapture = true
         tracks[idx].lastSeenTime = timestamp
         activeTrackingSeedID = nil // 强制用精修后的轮廓重新播种光流
         seedFilters(box: refinedBox, anchor: tracks[idx].anchor, trackID: lockedID, timestamp: timestamp)
@@ -412,6 +496,7 @@ final class SubjectTracker {
                 : tracks[idx].rawClass
             tracks[idx].isOccluded = false
             tracks[idx].needsSignatureCapture = (tracks[idx].colorSignature == nil)
+            tracks[idx].needsEmbeddingCapture = (tracks[idx].anchorEmbedding == nil)
             tracks[idx].needsMaskRefinement = false
             tracks[idx].lastSeenTime = timestamp
 
@@ -447,11 +532,14 @@ final class SubjectTracker {
             labelByClass: ["manual_lock": manualLabel],
             velocity: .zero,
             colorSignature: nil,
+            anchorEmbedding: nil,
+            adaptiveEmbedding: nil,
             lockedSize: manualRect.size,
             lockedClass: nil,
             lockedKind: .manualBox,
             isOccluded: false,
             needsSignatureCapture: true,
+            needsEmbeddingCapture: true,
             needsMaskRefinement: true
         )
         tracks.append(track)
@@ -497,8 +585,18 @@ final class SubjectTracker {
             let isLocked = (track.id == userLockedTrackID)
             let isPrimary = (track.id == primaryTrackID)
             let tCenter = CGPoint(x: track.boundingBox.midX, y: track.boundingBox.midY)
-            // 被遮挡后等待重连时，允许略大一点的局部重寻半径，但必须通过更严格的身份+色彩指纹校验
-            let maxDist: Double = (isLocked && track.isOccluded) ? 0.28 : 0.16
+            let hasNeuralProto = (track.anchorEmbedding != nil || track.adaptiveEmbedding != nil)
+            let inZoomWindow = timestamp < zoomTransitionUntil
+
+            // v8.0 全画幅神经重寻：手锁目标被遮挡且具备 DINOv2 外观原型时，允许在全画幅内搜寻原主体（需通过高阈值余弦相似度验证）
+            let maxDist: Double
+            if inZoomWindow && (isLocked || isPrimary) {
+                maxDist = 0.55
+            } else if isLocked && track.isOccluded {
+                maxDist = hasNeuralProto ? 0.88 : 0.30
+            } else {
+                maxDist = 0.17
+            }
 
             for (ci, cand) in candidates.enumerated() {
                 let iouVal = Double(Self.iou(track.boundingBox, cand.boundingBox))
@@ -506,25 +604,41 @@ final class SubjectTracker {
                 let dist = Double(hypot(tCenter.x - cCenter.x, tCenter.y - cCenter.y))
                 guard iouVal >= 0.14 || dist <= maxDist else { continue }
 
-                // 身份三重门控（类别 + 尺寸比例 + 色彩指纹），彻底杜绝闯入物体夺舍原追踪 ID
+                // 身份四重门控（类别 + 尺寸比例 + 色彩指纹 + DINOv2 神经外观余弦相似度），彻底杜绝闯入物体夺舍原追踪 ID
                 guard isCandidateCompatible(
                     cand,
                     with: track,
                     isLocked: isLocked,
-                    isPrimary: isPrimary
+                    isPrimary: isPrimary,
+                    isZoomTransition: inZoomWindow
                 ) else { continue }
 
                 let distScore = max(0.0, 1.0 - dist / (maxDist + 0.08))
                 let classBonus: Double = (track.rawClass == cand.rawClass || track.kind == cand.kind) ? 0.16 : 0.0
                 let colorBonus: Double
                 if let tSig = track.colorSignature, let cSig = cand.colorSignature {
-                    colorBonus = tSig.similarity(to: cSig) * 0.22
+                    colorBonus = tSig.similarity(to: cSig) * 0.18
                 } else {
                     colorBonus = 0.0
                 }
+                let neuralBonus: Double
+                if let cEmb = cand.visualEmbedding, let embSim = track.embeddingSimilarity(to: cEmb) {
+                    neuralBonus = embSim * 0.46
+                } else {
+                    neuralBonus = 0.0
+                }
 
-                let score = iouVal * 0.62 + distScore * 0.28 + classBonus + colorBonus
-                let minScore: Double = (isLocked && track.isOccluded) ? 0.34 : 0.28
+                // 远距遮挡全画幅重寻时，要求极高 DINOv2 相似度（>= 0.68），绝不误吸画面另一侧的路人
+                if isLocked && track.isOccluded && dist > 0.28 {
+                    guard let cEmb = cand.visualEmbedding,
+                          let embSim = track.embeddingSimilarity(to: cEmb),
+                          embSim >= 0.68 else {
+                        continue
+                    }
+                }
+
+                let score = iouVal * 0.54 + distScore * 0.24 + classBonus + colorBonus + neuralBonus
+                let minScore: Double = (isLocked && track.isOccluded) ? 0.36 : 0.28
                 if score >= minScore {
                     pairs.append(MatchPair(trackIdx: ti, candIdx: ci, score: score))
                 }
@@ -574,6 +688,26 @@ final class SubjectTracker {
                     track.colorSignature = cSig
                 }
                 track.needsSignatureCapture = false
+            }
+
+            // 同步更新 DINOv2 双原型视觉指纹（anchorEmbedding 永不覆盖，adaptiveEmbedding 慢速适应转身与光照）
+            if let cEmb = cand.visualEmbedding {
+                if track.anchorEmbedding == nil {
+                    track.anchorEmbedding = cEmb
+                    track.adaptiveEmbedding = cEmb
+                } else if let existingAdapt = track.adaptiveEmbedding {
+                    // 仅在外观高度可信（非刚遮挡恢复边界）时才温和更新自适应原型
+                    let alpha: Float = isLocked ? 0.06 : 0.12
+                    track.adaptiveEmbedding = existingAdapt.blended(with: cEmb, alpha: alpha)
+                } else {
+                    track.adaptiveEmbedding = cEmb
+                }
+                track.needsEmbeddingCapture = false
+            }
+
+            // 变焦稳定后重新绑定锁定尺寸参考
+            if isLocked && track.lockedSize == nil && timestamp >= zoomTransitionUntil {
+                track.lockedSize = track.boundingBox.size
             }
 
             // 若锁定目标曾处于遮挡等待，现已成功重接：标记恢复并要求重播光流
@@ -653,11 +787,14 @@ final class SubjectTracker {
                 labelByClass: [cand.rawClass: cand.label],
                 velocity: .zero,
                 colorSignature: cand.colorSignature,
+                anchorEmbedding: cand.visualEmbedding,
+                adaptiveEmbedding: cand.visualEmbedding,
                 lockedSize: nil,
                 lockedClass: nil,
                 lockedKind: nil,
                 isOccluded: false,
                 needsSignatureCapture: false,
+                needsEmbeddingCapture: (cand.visualEmbedding == nil),
                 needsMaskRefinement: false
             )
             tracks.append(newTrack)
@@ -713,7 +850,12 @@ final class SubjectTracker {
         predictedBox = Self.clampRectToScreen(predictedBox)
         var shouldInvalidateFlow = false
 
-        if track.isOccluded && isUserLocked {
+        let isZoomTransition = timestamp < zoomTransitionUntil
+        if isZoomTransition {
+            // 变焦/切换镜头瞬间冻结光流外推，避免倍率变化引起框飞出屏幕
+            track.boundingBox = Self.clampRectToScreen(track.boundingBox)
+            shouldInvalidateFlow = true
+        } else if track.isOccluded && isUserLocked {
             // 手动锁定遮挡等待期：仅靠精准方向陀螺仪补偿手持微动，绝不被遮挡物带跑
             track.boundingBox = predictedBox
             shouldInvalidateFlow = true
@@ -827,13 +969,14 @@ final class SubjectTracker {
         return (state, reseedBox, shouldInvalidateFlow)
     }
 
-    // MARK: - 身份三重校验（类别 + 尺寸比例 + 色彩指纹）
+    // MARK: - 身份四重校验（类别 + 尺寸比例 + 色彩指纹 + DINOv2 神经外观余弦相似度）
 
     private func isCandidateCompatible(
         _ cand: DetectionCandidate,
         with track: Track,
         isLocked: Bool,
-        isPrimary: Bool
+        isPrimary: Bool,
+        isZoomTransition: Bool = false
     ) -> Bool {
         // 1. 语义类别护栏（防止移动的路人/手夺舍正在追踪的静物或另一位主体的框）
         if isLocked || isPrimary {
@@ -854,18 +997,33 @@ final class SubjectTracker {
             }
         }
 
-        // 2. 尺寸面积比例护栏（防止大面积路人框吃掉小物体框，或反之）
-        let refSize = (isLocked ? track.lockedSize : nil) ?? track.boundingBox.size
-        let refArea = max(0.0005, refSize.width * refSize.height)
-        let candArea = max(0.0005, cand.boundingBox.width * cand.boundingBox.height)
-        let areaRatio = candArea / refArea
-        if isLocked {
-            if areaRatio < 0.42 || areaRatio > 2.25 { return false }
-        } else if isPrimary {
-            if areaRatio < 0.35 || areaRatio > 2.60 { return false }
+        // 2. 尺寸面积比例护栏（变焦过渡期自动放宽，常规拍摄严格防大框吃小框）
+        if !isZoomTransition {
+            let refSize = (isLocked ? track.lockedSize : nil) ?? track.boundingBox.size
+            let refArea = max(0.0005, refSize.width * refSize.height)
+            let candArea = max(0.0005, cand.boundingBox.width * cand.boundingBox.height)
+            let areaRatio = candArea / refArea
+            if isLocked {
+                if areaRatio < 0.40 || areaRatio > 2.40 { return false }
+            } else if isPrimary {
+                if areaRatio < 0.34 || areaRatio > 2.65 { return false }
+            }
         }
 
-        // 3. 像素色彩指纹护栏（核心防遮挡夺舍屏障）
+        // 3. DINOv2 神经视觉 Re-ID 防火墙（最高优先级外观身份裁判，免疫逆光/阴暗色差误判）
+        if let candEmb = cand.visualEmbedding, let embSim = track.embeddingSimilarity(to: candEmb) {
+            if isLocked {
+                let minNeuralSim = track.isOccluded ? 0.64 : 0.53
+                if embSim < minNeuralSim { return false }
+                // 神经外观高度吻合时，直接放行（免受逆光/白平衡突变导致颜色直方图误杀）
+                if embSim >= 0.74 { return true }
+            } else if isPrimary {
+                if embSim < 0.47 { return false }
+                if embSim >= 0.72 { return true }
+            }
+        }
+
+        // 4. 像素色彩指纹护栏（清凉轨无 DINOv2 或中等相似度时的补充屏障）
         if let refSig = track.colorSignature, let candSig = cand.colorSignature {
             let sim = refSig.similarity(to: candSig)
             if isLocked {

@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """
-GS Frame / GS 观帧 v5.0 — Offline CoreML 5-Engine Flagship Model Exporter
+GS Frame / GS 观帧 v8.0 — Offline CoreML 12-Engine 3-Track Ultra-Flagship Model Exporter
 Exports:
-  1. YOLO11m.mlpackage            (FP16 + NMS, 80 COCO classes, ~36 MB)
-  2. DeepLabV3.mlpackage          (ResNet50 semantic segmentation FP16, ~70 MB)
-  3. DepthAnythingV2.mlpackage    (Depth Anything V2 Small FP16 monocular 3D depth, ~48 MB)
-  4. AestheticSceneNet.mlpackage  (EfficientNet-V2-M FP16 1000-class scene & atmosphere net, ~102 MB)
-  5. DarkroomSuperRes.mlpackage   (Real-ESRGAN x2plus RRDBNet FP16 2x AI super-res & denoise, ~32 MB)
+  --- Ultra Track (A17 Pro / A18 / A19 Flagship Nominal) ---
+  1. YOLO11x.mlpackage            (FP16 + NMS, 80 COCO classes, ~109 MB, mAP 54.7)
+  2. DeepLabV3Ultra.mlpackage     (ResNet101 512x512 semantic segmentation FP16, ~116 MB)
+  3. DepthAnythingV2Base.mlpackage(Depth Anything V2 Base 518x518 FP16 precision 3D depth, ~188 MB)
+  4. SubjectReID.mlpackage        (DINOv2-Small 224x224 384-D L2 visual appearance embedder FP16, ~43 MB)
+  --- Pro Balanced Track ---
+  5. YOLO11m.mlpackage            (FP16 + NMS, 80 COCO classes, ~39 MB)
+  6. DeepLabV3.mlpackage          (ResNet50 384x384 semantic segmentation FP16, ~70 MB)
+  7. DepthAnythingV2.mlpackage    (Depth Anything V2 Small 392x392 FP16 fast 3D depth, ~48 MB)
+  8. AestheticSceneNet.mlpackage  (EfficientNet-V2-M FP16 1000-class scene & atmosphere net, ~102 MB)
+  9. DarkroomSuperRes.mlpackage   (Real-ESRGAN x2plus RRDBNet FP16 2x AI super-res & denoise, ~32 MB)
+  --- Cool Lite Track ---
+ 10. YOLO11n.mlpackage            (FP16 + NMS, low-power detector, ~5 MB)
+ 11. DeepLabV3Lite.mlpackage      (MobileNetV3-Large 320x320 segmentation FP16, ~21 MB)
+ 12. AestheticSceneNetLite.mlpackage (MobileNetV3-Large 224x224 1000-class scene net FP16, ~10 MB)
 into GSGuanZhen/Resources/Models/ for Xcode coremlc compilation into the IPA.
 """
 import os
@@ -434,6 +444,192 @@ def export_aesthetic_scene_net_lite():
     print(f"[OK] Saved {dst}")
 
 
+# ---------------------------------------------------------------------------
+# 9. YOLO11x (v8.0 Ultra Track: Maximum-Accuracy 80-Class Object Detector)
+# ---------------------------------------------------------------------------
+def export_yolo11x():
+    dst = os.path.join(OUT_DIR, "YOLO11x.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping YOLO11x export.")
+        return
+
+    print("[9/12] Exporting YOLO11x FP16 + NMS CoreML package (Ultra Track)...")
+    model = YOLO("yolo11x.pt")
+    exported_path = str(model.export(format="coreml", nms=True, half=True, imgsz=640))
+    if os.path.exists(dst):
+        shutil.rmtree(dst)
+    shutil.move(exported_path, dst)
+    print(f"[OK] Saved {dst}")
+
+
+# ---------------------------------------------------------------------------
+# 10. SubjectReID (v8.0 DINOv2-Small 384-D L2 Visual Appearance Embedder)
+# ---------------------------------------------------------------------------
+class DINOv2ReIDWrapper(nn.Module):
+    def __init__(self, hf_model):
+        super().__init__()
+        self.model = hf_model
+
+    def forward(self, x):
+        # Input x: [1, 3, 224, 224] in [0, 1]
+        mean = torch.tensor([0.485, 0.456, 0.406], dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
+        std = torch.tensor([0.229, 0.224, 0.225], dtype=x.dtype, device=x.device).view(1, 3, 1, 1)
+        normed = (x - mean) / std
+        out = self.model(pixel_values=normed, return_dict=False)
+        tokens = out[0]  # [1, 1 + 256, 384]
+        cls_token = tokens[:, 0, :]
+        patch_mean = tokens[:, 1:, :].mean(dim=1)
+        # Fuse global semantic CLS token with spatial patch average for robust instance Re-ID
+        fused = 0.55 * cls_token + 0.45 * patch_mean
+        norm = torch.sqrt(torch.sum(fused * fused, dim=1, keepdim=True) + 1e-8)
+        embedding = (fused / norm).squeeze(0)  # [384] unit L2 vector
+        return embedding
+
+
+def export_subject_reid():
+    dst = os.path.join(OUT_DIR, "SubjectReID.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping SubjectReID export.")
+        return
+
+    print("[10/12] Exporting SubjectReID (DINOv2-Small 384-D FP16) CoreML package...")
+    from transformers import AutoModel
+
+    hf_model = AutoModel.from_pretrained(
+        "facebook/dinov2-small",
+        attn_implementation="eager",
+    ).eval()
+    wrapper = DINOv2ReIDWrapper(hf_model).eval()
+
+    example_input = torch.rand(1, 3, 224, 224)
+    orig_interpolate = F.interpolate
+
+    def _coreml_safe_interpolate(*args, **kwargs):
+        if kwargs.get("mode") == "bicubic":
+            kwargs["mode"] = "bilinear"
+            kwargs.pop("antialias", None)
+        return orig_interpolate(*args, **kwargs)
+
+    F.interpolate = _coreml_safe_interpolate
+    try:
+        with torch.no_grad():
+            traced = torch.jit.trace(wrapper, example_input)
+    finally:
+        F.interpolate = orig_interpolate
+
+    mlmodel = ct.convert(
+        traced,
+        inputs=[
+            ct.ImageType(
+                name="image",
+                shape=example_input.shape,
+                scale=1.0 / 255.0,
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        outputs=[ct.TensorType(name="embedding")],
+        compute_precision=ct.precision.FLOAT16,
+        minimum_deployment_target=ct.target.iOS16,
+    )
+    mlmodel.author = "GS Frame Studio"
+    mlmodel.short_description = "DINOv2-Small 384-D L2 Visual Subject Re-ID Appearance Embedder (FP16)"
+    mlmodel.save(dst)
+    print(f"[OK] Saved {dst}")
+
+
+# ---------------------------------------------------------------------------
+# 11. DepthAnythingV2Base (v8.0 Ultra 518x518 High-Precision 3D Depth)
+# ---------------------------------------------------------------------------
+def export_depth_anything_v2_base():
+    dst = os.path.join(OUT_DIR, "DepthAnythingV2Base.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping DepthAnythingV2Base export.")
+        return
+
+    print("[11/12] Exporting Depth Anything V2 Base 518x518 FP16 CoreML package...")
+    from transformers import AutoModelForDepthEstimation
+
+    hf_model = AutoModelForDepthEstimation.from_pretrained(
+        "depth-anything/Depth-Anything-V2-Base-hf",
+        attn_implementation="eager",
+    ).eval()
+    wrapper = DepthAnythingV2Wrapper(hf_model).eval()
+
+    # 518 = 37 * 14 (native ViT-14 full resolution for razor-sharp hair/foliage depth edges)
+    example_input = torch.rand(1, 3, 518, 518)
+    orig_interpolate = F.interpolate
+
+    def _coreml_safe_interpolate(*args, **kwargs):
+        if kwargs.get("mode") == "bicubic":
+            kwargs["mode"] = "bilinear"
+            kwargs.pop("antialias", None)
+        return orig_interpolate(*args, **kwargs)
+
+    F.interpolate = _coreml_safe_interpolate
+    try:
+        with torch.no_grad():
+            traced = torch.jit.trace(wrapper, example_input)
+    finally:
+        F.interpolate = orig_interpolate
+
+    mlmodel = ct.convert(
+        traced,
+        inputs=[
+            ct.ImageType(
+                name="image",
+                shape=example_input.shape,
+                scale=1.0 / 255.0,
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        outputs=[ct.TensorType(name="depthMap")],
+        compute_precision=ct.precision.FLOAT16,
+        minimum_deployment_target=ct.target.iOS16,
+    )
+    mlmodel.author = "GS Frame Studio"
+    mlmodel.short_description = "Depth Anything V2 Base 518x518 High-Precision Monocular 3D Depth (FP16)"
+    mlmodel.save(dst)
+    print(f"[OK] Saved {dst}")
+
+
+# ---------------------------------------------------------------------------
+# 12. DeepLabV3Ultra (v8.0 Ultra Track: ResNet101 512x512 Semantic Seg)
+# ---------------------------------------------------------------------------
+def export_deeplabv3_ultra():
+    dst = os.path.join(OUT_DIR, "DeepLabV3Ultra.mlpackage")
+    if os.path.exists(dst):
+        print(f"[Cache Hit] {dst} already exists, skipping DeepLabV3Ultra export.")
+        return
+
+    print("[12/12] Exporting DeepLabV3 ResNet101 512x512 FP16 CoreML package (Ultra Track)...")
+    weights = torchvision.models.segmentation.DeepLabV3_ResNet101_Weights.DEFAULT
+    base = torchvision.models.segmentation.deeplabv3_resnet101(weights=weights).eval()
+    wrapper = DeepLabArgmaxWrapper(base).eval()
+
+    example_input = torch.rand(1, 3, 512, 512)
+    with torch.no_grad():
+        traced = torch.jit.trace(wrapper, example_input)
+
+    mlmodel = ct.convert(
+        traced,
+        inputs=[
+            ct.ImageType(
+                name="image",
+                shape=example_input.shape,
+                scale=1.0 / 255.0,
+                color_layout=ct.colorlayout.RGB,
+            )
+        ],
+        outputs=[ct.TensorType(name="semanticPredictions")],
+        compute_precision=ct.precision.FLOAT16,
+        minimum_deployment_target=ct.target.iOS16,
+    )
+    mlmodel.author = "GS Frame Studio"
+    mlmodel.short_description = "DeepLabV3 ResNet101 512x512 Ultra Semantic Scene Segmentation (FP16)"
+    mlmodel.save(dst)
+    print(f"[OK] Saved {dst}")
+
+
 def main():
     export_yolo11m()
     export_deeplabv3()
@@ -443,13 +639,21 @@ def main():
     export_yolo11n()
     export_deeplabv3_lite()
     export_aesthetic_scene_net_lite()
+    export_yolo11x()
+    export_subject_reid()
+    export_depth_anything_v2_base()
+    export_deeplabv3_ultra()
 
     grand_total = 0
     for name in [
+        "YOLO11x.mlpackage",
         "YOLO11m.mlpackage",
         "YOLO11n.mlpackage",
+        "SubjectReID.mlpackage",
+        "DeepLabV3Ultra.mlpackage",
         "DeepLabV3.mlpackage",
         "DeepLabV3Lite.mlpackage",
+        "DepthAnythingV2Base.mlpackage",
         "DepthAnythingV2.mlpackage",
         "AestheticSceneNet.mlpackage",
         "AestheticSceneNetLite.mlpackage",

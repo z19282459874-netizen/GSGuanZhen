@@ -6,23 +6,23 @@ import Foundation
 import ImageIO
 import Vision
 
-/// 端侧 CoreML YOLO11m 80 类高精度目标检测器（FP16 + NMS，Apple Neural Engine 加速）
-/// v4.1 重大升级：
-/// 1. 先按屏幕真实可见画幅（visibleSensorRect）裁剪，彻底杜绝检测屏幕外不可见物体，同时让有效像素密度提升 ~1.62x
-/// 2. GPU 等比缩放 + Ultralytics 114/255 标准灰边 Letterbox 至 640×640，零纵横比压扁畸变
-/// 3. 输出精确反算回「屏幕可见归一化坐标系 [0, 1]×[0, 1]」
-/// 4. 全 80 类 COCO 中英日多语言标签 + 背景大件家具降权策略，避免桌椅抢走前景主体焦点
+/// 端侧 CoreML 三轨 YOLO11x / YOLO11m / YOLO11n 80 类目标检测器（FP16 + NMS，Apple Neural Engine 加速）
+/// v8.0 重大升级：
+/// - 旗舰清凉态直上 YOLO11x（mAP 54.7，暗光/远景小目标识别率显著跃升），温热无感降级 YOLO11m，低功耗切 YOLO11n
+/// - 严格单重轨内存策略：切换轨位或触发温控时自动释放闲置重型权重，绝不堆叠占用 iOS RAM
 final class CoreMLDetector {
     private let modelLock = NSLock()
+    private var ultraModel: VNCoreMLModel?
     private var proModel: VNCoreMLModel?
     private var liteModel: VNCoreMLModel?
+    private var isLoadingUltra: Bool = false
     private var isLoadingPro: Bool = false
     private var isLoadingLite: Bool = false
 
     var isLoaded: Bool {
         modelLock.lock()
         defer { modelLock.unlock() }
-        return proModel != nil || liteModel != nil
+        return ultraModel != nil || proModel != nil || liteModel != nil
     }
 
     private lazy var ciContext = CIContext(options: [
@@ -51,23 +51,42 @@ final class CoreMLDetector {
     @objc private func handleMemoryRelief() {
         let preferred = ThermalPerformanceGovernor.shared.currentPolicySnapshot.detectorTrack
         modelLock.lock()
-        if preferred == .lite && liteModel != nil {
-            proModel = nil
-        } else if preferred == .pro && proModel != nil {
-            liteModel = nil
+        switch preferred {
+        case .lite:
+            if liteModel != nil {
+                ultraModel = nil
+                proModel = nil
+            }
+        case .pro:
+            if proModel != nil {
+                ultraModel = nil
+                liteModel = nil
+            }
+        case .ultra:
+            if ultraModel != nil {
+                proModel = nil
+                liteModel = nil
+            }
         }
         modelLock.unlock()
     }
 
     private func loadTrackAsync(_ track: AIModelTrack) {
         modelLock.lock()
-        if track == .pro {
+        switch track {
+        case .ultra:
+            if ultraModel != nil || isLoadingUltra {
+                modelLock.unlock()
+                return
+            }
+            isLoadingUltra = true
+        case .pro:
             if proModel != nil || isLoadingPro {
                 modelLock.unlock()
                 return
             }
             isLoadingPro = true
-        } else {
+        case .lite:
             if liteModel != nil || isLoadingLite {
                 modelLock.unlock()
                 return
@@ -76,7 +95,13 @@ final class CoreMLDetector {
         }
         modelLock.unlock()
 
-        let resourceName = (track == .pro) ? "YOLO11m" : "YOLO11n"
+        let resourceName: String
+        switch track {
+        case .ultra: resourceName = "YOLO11x"
+        case .pro: resourceName = "YOLO11m"
+        case .lite: resourceName = "YOLO11n"
+        }
+
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             let modelURL = Bundle.main.url(forResource: resourceName, withExtension: "mlmodelc", subdirectory: "Models")
@@ -95,23 +120,40 @@ final class CoreMLDetector {
             }
 
             self.modelLock.lock()
-            if track == .pro {
+            switch track {
+            case .ultra:
+                self.ultraModel = loaded
+                self.isLoadingUltra = false
+                if loaded != nil {
+                    // Ultra 就绪后释放闲置的 Pro 重模型以保持内存精简
+                    self.proModel = nil
+                }
+            case .pro:
                 self.proModel = loaded
                 self.isLoadingPro = false
-            } else {
+                if loaded != nil {
+                    self.ultraModel = nil
+                }
+            case .lite:
                 self.liteModel = loaded
                 self.isLoadingLite = false
+                if loaded != nil && ThermalPerformanceGovernor.shared.currentPolicySnapshot.detectorTrack == .lite {
+                    self.ultraModel = nil
+                }
             }
             self.modelLock.unlock()
 
-            // 若当前请求的是轻轨但包内无轻轨（兜底旧包），自动回退加载重轨
-            if loaded == nil && track == .lite {
-                self.loadTrackAsync(.pro)
+            if loaded == nil {
+                if track == .ultra {
+                    self.loadTrackAsync(.pro)
+                } else if track == .lite {
+                    self.loadTrackAsync(.pro)
+                }
             }
         }
     }
 
-    /// 在屏幕真实可见区域内执行零畸变 Letterbox 双轨 YOLO 推理，返回屏幕可见归一化坐标 [0, 1]×[0, 1]
+    /// 在屏幕真实可见区域内执行零畸变 Letterbox 三轨 YOLO 推理，返回屏幕可见归一化坐标 [0, 1]×[0, 1]
     func detect(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
@@ -121,11 +163,15 @@ final class CoreMLDetector {
         modelLock.lock()
         let activeModel: VNCoreMLModel?
         let needsLoadPreferred: Bool
-        if preferredTrack == .pro {
-            activeModel = proModel ?? liteModel
+        switch preferredTrack {
+        case .ultra:
+            activeModel = ultraModel ?? proModel ?? liteModel
+            needsLoadPreferred = (ultraModel == nil && !isLoadingUltra)
+        case .pro:
+            activeModel = proModel ?? liteModel ?? ultraModel
             needsLoadPreferred = (proModel == nil && !isLoadingPro)
-        } else {
-            activeModel = liteModel ?? proModel
+        case .lite:
+            activeModel = liteModel ?? proModel ?? ultraModel
             needsLoadPreferred = (liteModel == nil && !isLoadingLite)
         }
         modelLock.unlock()

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-GS Frame / GS 观帧 v5.0 — Physical Film Grain Textures & Lossless Mechanical Shutter Pack Generator
+GS Frame / GS 观帧 v8.0 — 3K+ Ultra-Fine Physical Film Grain Textures & Lossless Mechanical Shutter Pack Generator
 Generates:
-  1. 4 × 2048×2048 tileable physical silver-halide film grain & halation optical textures (PNG)
-     into GSGuanZhen/Resources/FilmTextures/ (~24–30 MB)
+  1. 4 × 3072×3072 tileable physical silver-halide film grain & halation optical textures (PNG)
+     into GSGuanZhen/Resources/FilmTextures/ (~75–95 MB, zero visible tiling on 48MP photos)
   2. 6 × 48kHz 16-bit stereo lossless physically modeled mechanical shutter + advance WAV packs
      into GSGuanZhen/Resources/Sounds/ (~3–4 MB)
 """
@@ -90,12 +90,24 @@ def generate_film_textures():
         ("grain_cinestill_800t.png", 30800, 0.145, 1.45, 0.52, 0.025),
         ("grain_ilford_hp5.png", 40500, 0.130, 1.35, 0.0, 0.0),
     ]
+    target_dim = 3072
     total = 0
     for name, seed, sigma, clump, chroma, red_bias in specs:
         dst = os.path.join(TEXTURE_DIR, name)
-        if not os.path.exists(dst):
-            print(f"Generating 2048x2048 physical film grain texture: {name}...")
-            img = make_physical_grain_map(2048, seed, sigma, clump, chroma, red_bias)
+        needs_gen = True
+        if os.path.exists(dst):
+            try:
+                with open(dst, "rb") as f:
+                    hdr = f.read(24)
+                if len(hdr) >= 24 and hdr[:8] == b"\x89PNG\r\n\x1a\n":
+                    w, h = struct.unpack(">II", hdr[16:24])
+                    if w == target_dim and h == target_dim:
+                        needs_gen = False
+            except OSError:
+                needs_gen = True
+        if needs_gen:
+            print(f"Generating {target_dim}x{target_dim} ultra-fine physical film grain texture: {name}...")
+            img = make_physical_grain_map(target_dim, seed, sigma, clump, chroma, red_bias)
             write_png_rgb(dst, img)
         sz = os.path.getsize(dst)
         total += sz

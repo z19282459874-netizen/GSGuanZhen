@@ -761,6 +761,9 @@ final class CameraManager: NSObject, ObservableObject {
 
     func switchCamera() {
         let nextPosition: AVCaptureDevice.Position = (cameraPosition == .back) ? .front : .back
+        visionQueue.async { [weak self] in
+            self?.visionAnalyzer.handleZoomTransition()
+        }
         DispatchQueue.main.async {
             self.cameraPosition = nextPosition
         }
@@ -780,6 +783,14 @@ final class CameraManager: NSObject, ObservableObject {
 
     func setZoom(displayFactor: CGFloat, ramp: Bool = true) {
         let maxDisplay = maxDisplayZoomFactor
+        let previousZoom = displayZoomFactor
+        let zoomRatioDelta = abs(displayFactor - previousZoom) / max(0.5, previousZoom)
+        if zoomRatioDelta >= 0.24 {
+            // 跨物理镜头（0.5× / 1× / 2× / 3×）或大幅变焦瞬间触发防飞框保护
+            visionQueue.async { [weak self] in
+                self?.visionAnalyzer.handleZoomTransition()
+            }
+        }
         sessionQueue.async { [weak self] in
             guard let self, let device = self.videoInput?.device else { return }
             let targetHardwareZoom = displayFactor * self.baseOneXZoomFactor
