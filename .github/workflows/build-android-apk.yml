@@ -43,7 +43,7 @@ jobs:
         run: |
           python3 -m pip install --upgrade pip
           python3 -m pip install --extra-index-url https://download.pytorch.org/whl/cpu \
-            "numpy<2.0" "torch==2.2.2+cpu" "torchvision==0.17.2+cpu" \
+            "numpy<2.0" "torch==2.4.1+cpu" "torchvision==0.19.1+cpu" \
             "ultralytics>=8.3.0" "transformers>=4.42.0,<5.0" "huggingface_hub>=0.23.0" \
             "onnx>=1.15.0,<1.18.0" "onnxconverter-common>=1.14.0"
           python3 scripts/generate_luts.py android/app/src/main/assets/luts

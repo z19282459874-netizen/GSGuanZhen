@@ -73,6 +73,16 @@ class DepthAnythingWrapper(nn.Module):
         return (depth - d_min) / (d_max - d_min + 1e-6)
 
 
+def _eager_sdpa(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None):
+    L, S = query.size(-2), key.size(-2)
+    scale_factor = (1.0 / (query.size(-1) ** 0.5)) if scale is None else scale
+    attn_weight = torch.matmul(query, key.transpose(-2, -1)) * scale_factor
+    if attn_mask is not None:
+        attn_weight = attn_weight + attn_mask
+    attn_weight = torch.softmax(attn_weight, dim=-1)
+    return torch.matmul(attn_weight, value)
+
+
 def export_depth_anything(hf_id: str, filename: str, size: int):
     dst = os.path.join(OUT_DIR, filename)
     if os.path.exists(dst):
@@ -83,16 +93,21 @@ def export_depth_anything(hf_id: str, filename: str, size: int):
     wrapper = DepthAnythingWrapper(hf_model).eval()
     dummy = torch.rand(1, 3, size, size)
     tmp = dst + ".fp32.onnx"
-    with torch.no_grad():
-        torch.onnx.export(
-            wrapper,
-            dummy,
-            tmp,
-            input_names=["image"],
-            output_names=["depth"],
-            opset_version=17,
-            do_constant_folding=True,
-        )
+    orig_sdpa = F.scaled_dot_product_attention
+    F.scaled_dot_product_attention = _eager_sdpa
+    try:
+        with torch.no_grad():
+            torch.onnx.export(
+                wrapper,
+                dummy,
+                tmp,
+                input_names=["image"],
+                output_names=["depth"],
+                opset_version=17,
+                do_constant_folding=True,
+            )
+    finally:
+        F.scaled_dot_product_attention = orig_sdpa
     convert_to_fp16_keep_io(tmp, dst)
     print(f"[OK] {dst} ({os.path.getsize(dst) / (1024 * 1024):.1f} MB)")
 
