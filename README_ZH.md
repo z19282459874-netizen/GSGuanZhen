@@ -28,6 +28,8 @@
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v8.0.0 成品 IPA</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
+    <a href="#官方发布会演示片"><strong>观看 1080p60 宣传片</strong></a>
+    &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#旗舰核心能力"><strong>核心能力</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#系统架构"><strong>系统架构</strong></a>
@@ -43,6 +45,23 @@
 **GS 观帧（GS Frame / `GSGuanZhen`）** 是一款从底层原生构建的 iOS 旗舰计算摄影与实时神经构图相机。所有核心神经网络权重、高精度 3D 色彩查找表、3K+ 物理银盐颗粒母板与机械快门声学包均在编译期完整封装于 **847.7 MB** 独立安装包内——无需云端 API、无订阅墙、无任何遥测上传，即可在 iPhone 本地释放影院级光学质感、120Hz 液态玻璃追踪引导与多帧计算摄影能力。
 
 依托 **12 模型三轨 Hyperion CoreML 架构**（`YOLO11x` + `DINOv2-Small Re-ID` + `DepthAnythingV2-Base 518²` + `DeepLabV3-ResNet101`）、**120 Hz ProMotion 液态玻璃插值层**、**零拷贝硬件 `65³` Metal GPU 3D LUT 取景器**、**零闪烁原生横屏引擎** 与 **AI 智能摄影副驾**，GS 观帧将精密的手动相机操控与稳如磐石的端侧 AI 融为一体。
+
+---
+
+## 官方发布会演示片
+
+<div align="center">
+  <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/download/v8.0.0/GSFrame-v8.0-Keynote-1080p60.mp4">
+    <img src="docs/assets/keynote-preview.gif" alt="GS 观帧 v8.0 旗舰发布会宣传片预览 (1080p60)" width="96%" />
+  </a>
+  <p>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/download/v8.0.0/GSFrame-v8.0-Keynote-1080p60.mp4">
+      <strong>▶ 下载 / 观看 1080p 60fps 完整有声发布会宣传片（55s · 20.2 MB MP4）</strong>
+    </a>
+    <br />
+    <sub>由仓库内置 <a href="./promo-video">Remotion 开源视频工程</a> 程控渲染，支持一键二次编辑与 1080p60 / 4K60 母版直出。</sub>
+  </p>
+</div>
 
 ---
 

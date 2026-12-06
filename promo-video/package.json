@@ -1,0 +1,21 @@
+{
+  "name": "gs-frame-keynote-video",
+  "version": "8.0.0",
+  "private": true,
+  "description": "Apple Keynote-grade 1080p60 showcase video for GS Frame v8.0.0",
+  "scripts": {
+    "studio": "remotion studio",
+    "render": "remotion render src/index.ts GSFrameKeynote ../dist/GSFrame-v8.0-Keynote-1080p60.mp4 --codec=h264 --crf=16 --pixel-format=yuv420p --concurrency=4",
+    "render:4k": "remotion render src/index.ts GSFrameKeynote ../dist/GSFrame-v8.0-Keynote-4K60.mp4 --scale=2 --codec=h264 --crf=15 --pixel-format=yuv420p --concurrency=4"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.286",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "remotion": "4.0.286"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.12",
+    "typescript": "5.7.3"
+  }
+}

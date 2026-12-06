@@ -28,6 +28,8 @@
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v8.0.0 IPA</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
+    <a href="#keynote-film"><strong>Watch 1080p60 Film</strong></a>
+    &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#flagship-capabilities"><strong>Capabilities</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#system-architecture"><strong>Architecture</strong></a>
@@ -43,6 +45,23 @@
 **GS Frame (`GSGuanZhen`)** is a native iOS computational photography camera engineered from first principles for Apple Silicon. Every neural network, 3D color lattice, ultra-fine physical film grain plate, and mechanical shutter profile is compiled directly into the self-contained **847.7 MB** application bundle—delivering studio-grade optics, real-time aesthetic guidance, and multi-frame computational imaging with **zero cloud APIs, zero subscriptions, and zero telemetry**.
 
 Built on a **12-Model 3-Track Hyperion CoreML architecture** (`YOLO11x` + `DINOv2-Small Re-ID` + `DepthAnythingV2-Base 518²` + `DeepLabV3-ResNet101`), a **120 Hz ProMotion Liquid-Glass HUD Interpolator**, a **zero-copy hardware `65³` Metal GPU 3D LUT viewfinder**, a **Zero-Glitch Native Landscape Engine**, and an **AI Smart Suite Copilot**, GS Frame bridges precision manual camera hardware with rock-steady on-device intelligence.
+
+---
+
+## Keynote Film
+
+<div align="center">
+  <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/download/v8.0.0/GSFrame-v8.0-Keynote-1080p60.mp4">
+    <img src="docs/assets/keynote-preview.gif" alt="GS Frame v8.0 Keynote Film Preview (1080p60)" width="96%" />
+  </a>
+  <p>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/download/v8.0.0/GSFrame-v8.0-Keynote-1080p60.mp4">
+      <strong>▶ Download / Watch Full 1080p 60fps Keynote Film with Sound (55s · 20.2 MB MP4)</strong>
+    </a>
+    <br />
+    <sub>Rendered programmatically via our open-source <a href="./promo-video">Remotion Keynote Studio</a> (supports 1080p60 &amp; 4K60 master export).</sub>
+  </p>
+</div>
 
 ---
 
