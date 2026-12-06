@@ -60,6 +60,51 @@ struct SettingsSheetView: View {
                             )
                         }
 
+                        // 1b. v7.0 大师光学画质与色彩科学
+                        settingsSection(title: loc.t("大师光学与色彩科学", en: "Master Optics & Color Science", ja: "光学画質・カラーサイエンス")) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Image(systemName: "camera.aperture")
+                                        .font(.system(size: 13))
+                                        .foregroundColor(GSTheme.lakeMist)
+                                    Text(loc.t("成片光学渲染影调", en: "Optical Rendering Profile", ja: "光学レンダリング"))
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.94))
+                                }
+                                Picker("", selection: $settings.opticalRenderingProfile) {
+                                    ForEach(OpticalRenderingProfile.allCases) { prof in
+                                        Text(prof.localizedName).tag(prof)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                Text(settings.opticalRenderingProfile.localizedSubtitle)
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.white.opacity(0.62))
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            dividerLine
+                            toggleRow(
+                                icon: "face.smiling",
+                                title: loc.t("人像肤色智能保护", en: "Portrait Skin-Tone Protection", ja: "人物肌色プロテクト"),
+                                subtitle: loc.t("套用浓郁电影 LUT 时自动守护自然健康肤色，防止偏青发橘", en: "Preserves natural skin hues under stylized cinema LUTs", ja: "シネマLUT適用時に自然な肌色を保護"),
+                                isOn: $settings.isSkinToneProtectionEnabled
+                            )
+                            dividerLine
+                            toggleRow(
+                                icon: "moon.stars",
+                                title: loc.t("高 ISO 暗部智能降噪", en: "High-ISO Shadow Chroma Denoise", ja: "高ISO暗部ノイズ低減"),
+                                subtitle: loc.t("仅抑制夜景暗部彩噪并完整保留明亮细节纹理", en: "Cleans dark shadow noise while keeping highlight texture sharp", ja: "暗部ノイズのみを低減しディテールを保持"),
+                                isOn: $settings.isAutoShadowDenoiseEnabled
+                            )
+                            dividerLine
+                            toggleRow(
+                                icon: "viewfinder",
+                                title: loc.t("纯净取景模式（Zen Viewfinder）", en: "Zen Clean Viewfinder Mode", ja: "ピュアファインダーモード"),
+                                subtitle: loc.t("隐藏非必要信息胶囊与底部胶片条，专注纯粹光学取景", en: "Hides extra HUD pills & strips for distraction-free framing", ja: "余分な表示を隠し撮影に集中"),
+                                isOn: $settings.isZenViewfinderMode
+                            )
+                        }
+
                         // 2. 成片编码与相册存储
                         settingsSection(title: loc.t("成片与相册存储", en: "Capture & Storage", ja: "保存とフォーマット")) {
                             toggleRow(
@@ -237,7 +282,9 @@ struct SettingsSheetView: View {
 
                         // 5. 关于与开源信息
                         VStack(spacing: 6) {
-                            Text("\(loc.brandName) · v4.2.0 (Build 8)")
+                            let appVer = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "7.0.0"
+                            let appBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "15"
+                            Text("\(loc.brandName) · v\(appVer) (Build \(appBuild))")
                                 .font(.system(size: 12, weight: .semibold, design: .monospaced))
                                 .foregroundColor(GSTheme.lakeMist.opacity(0.9))
                             Text(loc.t("100% 端侧离线计算摄影 · 零隐私上传", en: "100% On-Device Computational Photography · Zero Cloud Uploads", ja: "100% オンデバイス計算写真 · プライバシー保護"))

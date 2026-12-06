@@ -23,6 +23,7 @@ struct ContentView: View {
 
     @State private var showLaunchCurtain = true
     @State private var isResumingFromBackground = false
+    @State private var showQuickLUTIntensitySlider = false
 
     private var isAnyOverlayOpen: Bool {
         showFilmRollSheet || showDarkroomSheet || showMasterLibrary || showRecipeSheet || showSettingsSheet
@@ -198,12 +199,14 @@ struct ContentView: View {
                     .ignoresSafeArea()
             }
 
-            // 3. 倒计时自拍 / AI 连拍实时进度提示
+            // 3. 倒计时自拍 / AI 连拍实时进度提示（全横竖屏自适应旋转）
+            let overlayRot = Angle.degrees(camera.deviceOrientation.uiRotationDegrees)
             if camera.timerCountdownRemaining > 0 {
                 Text("\(camera.timerCountdownRemaining)")
                     .font(.system(size: 118, weight: .ultraLight, design: .rounded))
                     .foregroundStyle(GSTheme.lakeGradient)
                     .shadow(color: GSTheme.lakePrimary.opacity(0.55), radius: 22)
+                    .rotationEffect(overlayRot)
                     .allowsHitTesting(false)
             } else if let hdrText = camera.smartHDRProgressText {
                 HStack(spacing: 6) {
@@ -217,7 +220,7 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
                 .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.58, shadowRadius: 14)
-                .rotationEffect(.degrees(camera.deviceOrientation.uiRotationDegrees))
+                .rotationEffect(overlayRot)
                 .allowsHitTesting(false)
             } else if let burstText = camera.burstProgressText {
                 HStack(spacing: 6) {
@@ -231,6 +234,7 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
                 .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.56, shadowRadius: 14)
+                .rotationEffect(overlayRot)
                 .allowsHitTesting(false)
             } else if camera.longExposureProgress > 0.01 {
                 HStack(spacing: 7) {
@@ -244,6 +248,7 @@ struct ContentView: View {
                 .padding(.horizontal, 15)
                 .padding(.vertical, 8)
                 .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.58, shadowRadius: 14)
+                .rotationEffect(overlayRot)
                 .allowsHitTesting(false)
             }
 
@@ -293,11 +298,12 @@ struct ContentView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 7.5)
                     .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.56, shadowRadius: 12)
+                    .rotationEffect(.degrees(camera.deviceOrientation.uiRotationDegrees))
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
 
-                // PRO 专业液态玻璃抽屉（手动 M 档 / 32 套 3D LUT 与胶片光学 / 专业辅助）
-                if camera.isProDrawerOpen {
+                // PRO 专业液态玻璃抽屉（手动 M 档 / 48 套 3D LUT 与胶片光学 / 专业辅助）
+                if camera.isProDrawerOpen && !settings.isZenViewfinderMode {
                     ProControlsDrawerView(
                         camera: camera,
                         onOpenSettings: {
@@ -308,13 +314,13 @@ struct ContentView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
 
-                // 专属模式情境微调胶囊（仅在 大光圈 / 慢门 / AI 连拍 时按需优雅浮出）
-                if !camera.isProDrawerOpen {
+                // 专属模式情境微调胶囊（仅在非纯净模式下按需浮出）
+                if !camera.isProDrawerOpen && !settings.isZenViewfinderMode {
                     modeContextualBar
                 }
 
                 // 清透浅湖蓝液态玻璃变焦轮盘
-                if camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
+                if !settings.isZenViewfinderMode && camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
                     ZoomWheelView(
                         currentZoom: camera.displayZoomFactor,
                         minZoom: camera.minDisplayZoomFactor,
@@ -569,151 +575,216 @@ struct ContentView: View {
 
     // MARK: - 底部控制栏（纯净胶片 LUT 快捷条 + 极简水平模式条 + 严格对称快门控制台）
 
+    private var orderedQuickLUTs: [FilmLUTPreset] {
+        let favs = settings.favoriteLUTIDs
+        let favoriteList = favs.compactMap { id in FilmLUTLibrary.allLUTs.first(where: { $0.id == id }) }
+        let rest = FilmLUTLibrary.allLUTs.filter { !favs.contains($0.id) }
+        return favoriteList + rest
+    }
+
     private var bottomControlPanel: some View {
         VStack(spacing: 10) {
-            // 1. 纯净电影胶片 LUT 快捷流（原片自然 · AI 自动配片 · 48 款电影胶片，零大师署名）
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
-                    let isNatural = (camera.selectedLUTID == nil && !camera.isAutoFilmLookEnabled) || !camera.isMasterToneEnabled
-                    let isAIAutoFilm = (camera.selectedLUTID == nil && camera.isAutoFilmLookEnabled && camera.isMasterToneEnabled)
-
-                    // 原片自然
+            // 0. 60fps 实时胶片强度内联微调条（再次轻点已选胶片即浮出，零弹窗干扰）
+            if !settings.isZenViewfinderMode && showQuickLUTIntensitySlider && camera.selectedLUTID != nil && camera.isMasterToneEnabled {
+                HStack(spacing: 10) {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundColor(GSTheme.lakeMist)
+                    Slider(value: $camera.filmOptics.lutIntensity, in: 0.0...1.0, step: 0.05)
+                        .tint(GSTheme.lakePrimary)
+                    Text("\(Int((camera.filmOptics.lutIntensity * 100).rounded()))%")
+                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(.white.opacity(0.92))
+                        .frame(width: 36, alignment: .trailing)
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
-                            camera.selectedLUTID = nil
-                            camera.isAutoFilmLookEnabled = false
+                            showQuickLUTIntensitySlider = false
                         }
-                        AcousticHapticEngine.shared.playDialTick()
                     } label: {
-                        Text(loc.t("原片", en: "Natural", ja: "原色"))
-                            .font(.system(size: 11, weight: isNatural ? .bold : .medium))
-                            .foregroundColor(isNatural ? GSTheme.deepInk : .white.opacity(0.86))
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(.white.opacity(0.62))
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.52, shadowRadius: 10)
+                .padding(.horizontal, 22)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            // 1. 纯净电影胶片 LUT 快捷流（支持收藏置顶 + 长按收藏/取消 + 轻点已选胶片调强度）
+            if !settings.isZenViewfinderMode {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        let isNatural = (camera.selectedLUTID == nil && !camera.isAutoFilmLookEnabled) || !camera.isMasterToneEnabled
+                        let isAIAutoFilm = (camera.selectedLUTID == nil && camera.isAutoFilmLookEnabled && camera.isMasterToneEnabled)
+
+                        // 原片自然
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                camera.selectedLUTID = nil
+                                camera.isAutoFilmLookEnabled = false
+                                showQuickLUTIntensitySlider = false
+                            }
+                            AcousticHapticEngine.shared.playDialTick()
+                        } label: {
+                            Text(loc.t("原片", en: "Natural", ja: "原色"))
+                                .font(.system(size: 11, weight: isNatural ? .bold : .medium))
+                                .foregroundColor(isNatural ? GSTheme.deepInk : .white.opacity(0.86))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5.5)
+                                .background {
+                                    if isNatural {
+                                        Capsule().fill(GSTheme.lakeGradient)
+                                    } else {
+                                        Capsule().fill(GSTheme.smokedGlassBase.opacity(0.45))
+                                    }
+                                }
+                                .overlay(
+                                    Capsule().stroke(isNatural ? GSTheme.lakeMist.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 0.75)
+                                )
+                                .clipShape(Capsule())
+                        }
+
+                        // 可选 AI 自动配片（由 102MB AestheticSceneNet 千类场景驱动）
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                camera.selectedLUTID = nil
+                                camera.isAutoFilmLookEnabled = true
+                                camera.isMasterToneEnabled = true
+                                showQuickLUTIntensitySlider = false
+                            }
+                            AcousticHapticEngine.shared.playDialTick()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "sparkles")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                Text(loc.t("AI 配片", en: "AI Film", ja: "AI 配片"))
+                                    .font(.system(size: 11, weight: isAIAutoFilm ? .bold : .medium))
+                            }
+                            .foregroundColor(isAIAutoFilm ? GSTheme.deepInk : .white.opacity(0.86))
                             .padding(.horizontal, 11)
                             .padding(.vertical, 5.5)
                             .background {
-                                if isNatural {
+                                if isAIAutoFilm {
                                     Capsule().fill(GSTheme.lakeGradient)
                                 } else {
                                     Capsule().fill(GSTheme.smokedGlassBase.opacity(0.45))
                                 }
                             }
                             .overlay(
-                                Capsule().stroke(isNatural ? GSTheme.lakeMist.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 0.75)
+                                Capsule().stroke(isAIAutoFilm ? GSTheme.lakeMist.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 0.75)
                             )
                             .clipShape(Capsule())
-                    }
+                        }
 
-                    // 可选 AI 自动配片（由 102MB AestheticSceneNet 千类场景驱动）
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            camera.selectedLUTID = nil
-                            camera.isAutoFilmLookEnabled = true
-                            camera.isMasterToneEnabled = true
-                        }
-                        AcousticHapticEngine.shared.playDialTick()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "sparkles")
-                                .font(.system(size: 9.5, weight: .semibold))
-                            Text(loc.t("AI 配片", en: "AI Film", ja: "AI 配片"))
-                                .font(.system(size: 11, weight: isAIAutoFilm ? .bold : .medium))
-                        }
-                        .foregroundColor(isAIAutoFilm ? GSTheme.deepInk : .white.opacity(0.86))
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5.5)
-                        .background {
-                            if isAIAutoFilm {
-                                Capsule().fill(GSTheme.lakeGradient)
-                            } else {
-                                Capsule().fill(GSTheme.smokedGlassBase.opacity(0.45))
-                            }
-                        }
-                        .overlay(
-                            Capsule().stroke(isAIAutoFilm ? GSTheme.lakeMist.opacity(0.85) : Color.white.opacity(0.14), lineWidth: 0.75)
-                        )
-                        .clipShape(Capsule())
-                    }
-
-                    // 48 款 3D 电影胶片 LUT
-                    ForEach(FilmLUTLibrary.allLUTs) { lut in
-                        let isSelected = (camera.selectedLUTID == lut.id && camera.isMasterToneEnabled)
-                        let isAIRecommended = isAIAutoFilm && (camera.resolvedEffectiveLook().lutID == lut.id)
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.18)) {
-                                camera.selectedLUTID = lut.id
-                                camera.isAutoFilmLookEnabled = false
-                                camera.isMasterToneEnabled = true
-                            }
-                            AcousticHapticEngine.shared.playDialTick()
-                        } label: {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(Color(red: lut.swatchR, green: lut.swatchG, blue: lut.swatchB))
-                                    .frame(width: 7, height: 7)
-                                    .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 0.5))
-                                Text(lut.localizedName)
-                                    .font(.system(size: 11, weight: (isSelected || isAIRecommended) ? .semibold : .regular))
-                            }
-                            .foregroundColor(isSelected ? GSTheme.deepInk : (isAIRecommended ? GSTheme.lakeMist : .white.opacity(0.84)))
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
-                            .background {
-                                if isSelected {
-                                    Capsule().fill(GSTheme.lakeGradient)
-                                } else {
-                                    Capsule().fill(
-                                        isAIRecommended
-                                            ? GSTheme.lakePrimary.opacity(0.18)
-                                            : GSTheme.smokedGlassBase.opacity(0.42)
+                        // 48 款 3D 电影胶片 LUT（收藏自动置顶，长按收藏/取消，再次点击已选款展开强度条）
+                        ForEach(orderedQuickLUTs) { lut in
+                            let isSelected = (camera.selectedLUTID == lut.id && camera.isMasterToneEnabled)
+                            let isAIRecommended = isAIAutoFilm && (camera.resolvedEffectiveLook().lutID == lut.id)
+                            let isFav = settings.isFavoriteLUT(lut.id)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    if isSelected {
+                                        showQuickLUTIntensitySlider.toggle()
+                                    } else {
+                                        camera.selectedLUTID = lut.id
+                                        camera.isAutoFilmLookEnabled = false
+                                        camera.isMasterToneEnabled = true
+                                    }
+                                }
+                                AcousticHapticEngine.shared.playDialTick()
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if isFav {
+                                        Image(systemName: "star.fill")
+                                            .font(.system(size: 7.5))
+                                            .foregroundColor(isSelected ? GSTheme.deepInk : GSTheme.lakeMist)
+                                    } else {
+                                        Circle()
+                                            .fill(Color(red: lut.swatchR, green: lut.swatchG, blue: lut.swatchB))
+                                            .frame(width: 7, height: 7)
+                                            .overlay(Circle().stroke(Color.white.opacity(0.45), lineWidth: 0.5))
+                                    }
+                                    Text(lut.localizedName)
+                                        .font(.system(size: 11, weight: (isSelected || isAIRecommended) ? .semibold : .regular))
+                                    if isSelected {
+                                        Text("\(Int((camera.filmOptics.lutIntensity * 100).rounded()))%")
+                                            .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                            .opacity(0.76)
+                                    }
+                                }
+                                .foregroundColor(isSelected ? GSTheme.deepInk : (isAIRecommended ? GSTheme.lakeMist : .white.opacity(0.84)))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5.5)
+                                .background {
+                                    if isSelected {
+                                        Capsule().fill(GSTheme.lakeGradient)
+                                    } else {
+                                        Capsule().fill(
+                                            isAIRecommended
+                                                ? GSTheme.lakePrimary.opacity(0.18)
+                                                : GSTheme.smokedGlassBase.opacity(0.42)
+                                        )
+                                    }
+                                }
+                                .overlay(
+                                    Capsule().stroke(
+                                        isSelected
+                                            ? GSTheme.lakeMist.opacity(0.85)
+                                            : (isAIRecommended ? GSTheme.lakeMist.opacity(0.55) : Color.white.opacity(0.12)),
+                                        lineWidth: 0.75
                                     )
+                                )
+                                .clipShape(Capsule())
+                            }
+                            .simultaneousGesture(
+                                LongPressGesture(minimumDuration: 0.45)
+                                    .onEnded { _ in
+                                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                            settings.toggleFavoriteLUT(lut.id)
+                                        }
+                                        AcousticHapticEngine.shared.playOptimalCue()
+                                    }
+                            )
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+
+                // 2. 快门上方极简水平五大拍摄模式条（照片 · 智能 HDR · 大光圈 · 慢门 · AI 连拍）
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 18) {
+                        ForEach(ShootingMode.allCases) { mode in
+                            let isSelected = camera.shootingMode == mode
+                            Button {
+                                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+                                    camera.shootingMode = mode
+                                }
+                                AcousticHapticEngine.shared.playDialTick()
+                            } label: {
+                                VStack(spacing: 4) {
+                                    Text(mode.localizedTitle)
+                                        .font(.system(size: 12, weight: isSelected ? .bold : .medium, design: .rounded))
+                                        .tracking(0.5)
+                                        .foregroundColor(isSelected ? GSTheme.lakeMist : .white.opacity(0.58))
+                                        .shadow(color: isSelected ? GSTheme.lakePrimary.opacity(0.65) : .clear, radius: 6)
+
+                                    Circle()
+                                        .fill(isSelected ? GSTheme.lakeMist : Color.clear)
+                                        .frame(width: 4, height: 4)
+                                        .shadow(color: GSTheme.lakeMist.opacity(0.85), radius: 3)
                                 }
                             }
-                            .overlay(
-                                Capsule().stroke(
-                                    isSelected
-                                        ? GSTheme.lakeMist.opacity(0.85)
-                                        : (isAIRecommended ? GSTheme.lakeMist.opacity(0.55) : Color.white.opacity(0.12)),
-                                    lineWidth: 0.75
-                                )
-                            )
-                            .clipShape(Capsule())
+                            .buttonStyle(.plain)
                         }
                     }
+                    .padding(.horizontal, 20)
+                    .frame(minWidth: UIScreen.main.bounds.width)
                 }
-                .padding(.horizontal, 16)
+                .padding(.top, 2)
             }
-
-            // 2. 快门上方极简水平五大拍摄模式条（照片 · 智能 HDR · 大光圈 · 慢门 · AI 连拍）
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 18) {
-                    ForEach(ShootingMode.allCases) { mode in
-                        let isSelected = camera.shootingMode == mode
-                        Button {
-                            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                                camera.shootingMode = mode
-                            }
-                            AcousticHapticEngine.shared.playDialTick()
-                        } label: {
-                            VStack(spacing: 4) {
-                                Text(mode.localizedTitle)
-                                    .font(.system(size: 12, weight: isSelected ? .bold : .medium, design: .rounded))
-                                    .tracking(0.5)
-                                    .foregroundColor(isSelected ? GSTheme.lakeMist : .white.opacity(0.58))
-                                    .shadow(color: isSelected ? GSTheme.lakePrimary.opacity(0.65) : .clear, radius: 6)
-
-                                Circle()
-                                    .fill(isSelected ? GSTheme.lakeMist : Color.clear)
-                                    .frame(width: 4, height: 4)
-                                    .shadow(color: GSTheme.lakeMist.opacity(0.85), radius: 3)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .frame(minWidth: UIScreen.main.bounds.width)
-            }
-            .padding(.top, 2)
 
             // 3. 严格对称三件套（随 60Hz 横竖屏重力方向零重载丝滑旋转）：左（胶卷相册 + AI 暗房） · 中（液态快门） · 右（配方 + 翻转镜头）
             let btnRot = Angle.degrees(camera.deviceOrientation.uiRotationDegrees)
@@ -724,24 +795,45 @@ struct ContentView: View {
                         showFilmRollSheet = true
                         AcousticHapticEngine.shared.playDialTick()
                     } label: {
-                        Group {
-                            if let img = camera.lastCapturedImage {
-                                Image(uiImage: img)
-                                    .resizable()
-                                    .scaledToFill()
-                            } else {
-                                VStack(spacing: 2) {
-                                    Image(systemName: "film.stack")
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundColor(GSTheme.lakeMist)
-                                    Text(loc.t("胶卷", en: "Roll", ja: "ロール"))
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundColor(.white.opacity(0.82))
+                        ZStack {
+                            Group {
+                                if let img = camera.lastCapturedImage {
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                } else {
+                                    VStack(spacing: 2) {
+                                        Image(systemName: "film.stack")
+                                            .font(.system(size: 16, weight: .medium))
+                                            .foregroundColor(GSTheme.lakeMist)
+                                        Text(loc.t("胶卷", en: "Roll", ja: "ロール"))
+                                            .font(.system(size: 8.5, weight: .semibold))
+                                            .foregroundColor(.white.opacity(0.82))
+                                    }
+                                }
+                            }
+                            .frame(width: 48, height: 48)
+                            .gsLiquidGlassCard(cornerRadius: 13, highlighted: camera.lastCapturedImage != nil || camera.pendingRenderCount > 0, tintOpacity: 0.45, shadowRadius: 8)
+
+                            // 非阻塞后台渲染队列指示环（随按随拍零卡顿，直观显示后台出片状态）
+                            if camera.pendingRenderCount > 0 {
+                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                    .fill(Color.black.opacity(0.42))
+                                    .frame(width: 48, height: 48)
+                                ProgressView()
+                                    .tint(GSTheme.lakeMist)
+                                    .scaleEffect(0.75)
+                                if camera.pendingRenderCount > 1 {
+                                    Text("\(camera.pendingRenderCount)")
+                                        .font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                        .foregroundColor(GSTheme.deepInk)
+                                        .padding(.horizontal, 4.5)
+                                        .padding(.vertical, 1)
+                                        .background(GSTheme.lakeGradient, in: Capsule())
+                                        .offset(x: 16, y: -16)
                                 }
                             }
                         }
-                        .frame(width: 48, height: 48)
-                        .gsLiquidGlassCard(cornerRadius: 13, highlighted: camera.lastCapturedImage != nil, tintOpacity: 0.45, shadowRadius: 8)
                         .rotationEffect(btnRot)
                     }
 

@@ -132,7 +132,7 @@ enum BurstShotCount: Int, CaseIterable, Identifiable, Codable {
     }
 }
 
-/// 照片编码格式偏好
+/// 照片编码格式偏好（均完整保留 Display P3 广色域与原始 EXIF/GPS 元数据）
 enum PhotoCaptureFormat: String, CaseIterable, Identifiable, Codable {
     case heif = "heif"
     case jpeg = "jpeg"
@@ -140,9 +140,40 @@ enum PhotoCaptureFormat: String, CaseIterable, Identifiable, Codable {
     var id: String { rawValue }
 
     var localizedName: String {
+        let loc = LocalizationManager.shared
         switch self {
-        case .heif: return "HEIF (高效)"
-        case .jpeg: return "JPEG (通用)"
+        case .heif: return loc.t("HEIF 广色域 (推荐)", en: "HEIF P3 (Recommended)", ja: "HEIF 広色域 (推奨)")
+        case .jpeg: return loc.t("JPEG 广色域 (通用)", en: "JPEG P3 (Universal)", ja: "JPEG 広色域 (汎用)")
+        }
+    }
+}
+
+/// v7.0 成片光学渲染质感档位（消除生硬数码锐化，赋予光学镜头微反差与高光滚落）
+enum OpticalRenderingProfile: String, CaseIterable, Identifiable, Codable {
+    case organicOptical = "organic_optical"
+    case crispVivid = "crisp_vivid"
+    case pureNegative = "pure_negative"
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .organicOptical: return loc.t("光学自然", en: "Organic", ja: "光学自然")
+        case .crispVivid: return loc.t("通透鲜明", en: "Vivid", ja: "クリア鮮明")
+        case .pureNegative: return loc.t("纯净底片", en: "Pure", ja: "ピュア")
+        }
+    }
+
+    var localizedSubtitle: String {
+        let loc = LocalizationManager.shared
+        switch self {
+        case .organicOptical:
+            return loc.t("推荐：柔和高光滚落 + 立体光学微反差 + 消除数码过锐", en: "Recommended: smooth highlight roll-off, rich micro-contrast, zero digital crunch", ja: "推奨：滑らかなハイライトロールオフと自然な立体感")
+        case .crispVivid:
+            return loc.t("更高清透度与暗部锚定，适合风光建筑与阳光晴天直出", en: "Enhanced clarity & clean dynamic punch for landscapes and daylight", ja: "風景・晴天向けのクリアで立体的な発色")
+        case .pureNegative:
+            return loc.t("最小化曲线干预，最大程度保留传感器原始影调与后期空间", en: "Minimal tonal intervention preserving authentic sensor response", ja: "センサー本来の階調をそのまま残す最小補正")
         }
     }
 }
@@ -221,6 +252,11 @@ final class AppSettingsStore: ObservableObject {
         static let burstCount = "gs_v42_burst_count"
         static let aiAutopilotEnabled = "gs_v60_ai_autopilot"
         static let showOpticalTelemetry = "gs_v60_optical_telemetry"
+        static let opticalRenderingProfile = "gs_v70_optical_rendering_profile"
+        static let skinToneProtection = "gs_v70_skin_tone_protection"
+        static let autoShadowDenoise = "gs_v70_auto_shadow_denoise"
+        static let favoriteLUTIDs = "gs_v70_favorite_lut_ids"
+        static let zenViewfinderMode = "gs_v70_zen_viewfinder_mode"
     }
 
     @Published var isMetalLUTPreviewEnabled: Bool {
@@ -356,6 +392,38 @@ final class AppSettingsStore: ObservableObject {
         didSet { defaults.set(showOpticalTelemetry, forKey: Keys.showOpticalTelemetry) }
     }
 
+    @Published var opticalRenderingProfile: OpticalRenderingProfile {
+        didSet { defaults.set(opticalRenderingProfile.rawValue, forKey: Keys.opticalRenderingProfile) }
+    }
+
+    @Published var isSkinToneProtectionEnabled: Bool {
+        didSet { defaults.set(isSkinToneProtectionEnabled, forKey: Keys.skinToneProtection) }
+    }
+
+    @Published var isAutoShadowDenoiseEnabled: Bool {
+        didSet { defaults.set(isAutoShadowDenoiseEnabled, forKey: Keys.autoShadowDenoise) }
+    }
+
+    @Published var favoriteLUTIDs: [String] {
+        didSet { defaults.set(favoriteLUTIDs, forKey: Keys.favoriteLUTIDs) }
+    }
+
+    @Published var isZenViewfinderMode: Bool {
+        didSet { defaults.set(isZenViewfinderMode, forKey: Keys.zenViewfinderMode) }
+    }
+
+    func isFavoriteLUT(_ id: String) -> Bool {
+        favoriteLUTIDs.contains(id)
+    }
+
+    func toggleFavoriteLUT(_ id: String) {
+        if let idx = favoriteLUTIDs.firstIndex(of: id) {
+            favoriteLUTIDs.remove(at: idx)
+        } else {
+            favoriteLUTIDs.insert(id, at: 0)
+        }
+    }
+
     var savedAIAutopilotEnabled: Bool {
         get { defaults.bool(forKey: Keys.aiAutopilotEnabled) }
         set { defaults.set(newValue, forKey: Keys.aiAutopilotEnabled) }
@@ -380,6 +448,19 @@ final class AppSettingsStore: ObservableObject {
         let telemetryDefault = defaults.object(forKey: Keys.showOpticalTelemetry) == nil
             ? true
             : defaults.bool(forKey: Keys.showOpticalTelemetry)
+        let skinDefault = defaults.object(forKey: Keys.skinToneProtection) == nil
+            ? true
+            : defaults.bool(forKey: Keys.skinToneProtection)
+        let denoiseDefault = defaults.object(forKey: Keys.autoShadowDenoise) == nil
+            ? true
+            : defaults.bool(forKey: Keys.autoShadowDenoise)
+        let savedFavs = defaults.stringArray(forKey: Keys.favoriteLUTIDs) ?? [
+            "fuji_classic_chrome",
+            "kodak_portra_400",
+            "leica_chrome",
+            "cinestill_800t",
+            "leica_mono_hc"
+        ]
 
         self.isMetalLUTPreviewEnabled = metalDefault
         self.saveOriginalCopy = defaults.bool(forKey: Keys.saveOriginalCopy)
@@ -389,6 +470,11 @@ final class AppSettingsStore: ObservableObject {
         self.aiSensitivity = AITrackingSensitivity(rawValue: defaults.string(forKey: Keys.aiSensitivity) ?? "") ?? .balanced
         self.performanceMode = PerformanceMode(rawValue: defaults.string(forKey: Keys.performanceMode) ?? "") ?? .balanced
         self.showOpticalTelemetry = telemetryDefault
+        self.opticalRenderingProfile = OpticalRenderingProfile(rawValue: defaults.string(forKey: Keys.opticalRenderingProfile) ?? "") ?? .organicOptical
+        self.isSkinToneProtectionEnabled = skinDefault
+        self.isAutoShadowDenoiseEnabled = denoiseDefault
+        self.favoriteLUTIDs = savedFavs
+        self.isZenViewfinderMode = defaults.bool(forKey: Keys.zenViewfinderMode)
 
         AcousticHapticEngine.shared.isHapticsEnabled = hapticDefault
         ThermalPerformanceGovernor.shared.updateUserMode(self.performanceMode)

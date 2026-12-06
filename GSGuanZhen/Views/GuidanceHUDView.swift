@@ -61,8 +61,27 @@ struct GuidanceHUDView: View {
                             .padding(.horizontal, 9)
                             .frame(height: 32)
                     }
+                    Rectangle()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 0.7, height: 14)
+
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            settings.isZenViewfinderMode.toggle()
+                            if settings.isZenViewfinderMode {
+                                camera.isProDrawerOpen = false
+                            }
+                        }
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Image(systemName: settings.isZenViewfinderMode ? "eye.slash.fill" : "viewfinder")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundColor(settings.isZenViewfinderMode ? GSTheme.lakeMist : .white.opacity(0.84))
+                            .rotationEffect(iconRotation)
+                            .frame(width: 30, height: 32)
+                    }
                 }
-                .gsLiquidGlassCapsule(highlighted: camera.aspectRatioMode != .full || camera.flashMode == .on)
+                .gsLiquidGlassCapsule(highlighted: camera.aspectRatioMode != .full || camera.flashMode == .on || settings.isZenViewfinderMode)
 
                 Spacer(minLength: 4)
 
@@ -166,63 +185,65 @@ struct GuidanceHUDView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
             }
 
-            // 2. 单层灵动液态玻璃 AI 导演胶囊（大幅压缩纵向占用，把取景留给画面）
-            if camera.isAIEnabled {
-                let fb = camera.feedback
-                let master = fb.activeMaster
-                let accent = fb.isOptimal ? GSTheme.lakeMist : GSTheme.lakePrimary
+            // 2. 单层灵动液态玻璃 AI 导演胶囊（纯净取景模式下自动隐去，把 100% 视野还给画面）
+            if !settings.isZenViewfinderMode {
+                if camera.isAIEnabled {
+                    let fb = camera.feedback
+                    let master = fb.activeMaster
+                    let accent = fb.isOptimal ? GSTheme.lakeMist : GSTheme.lakePrimary
 
-                VStack(spacing: 6) {
-                    HStack(spacing: 8) {
-                        Button(action: onOpenMasterLibrary) {
-                            let grammarLabel = camera.preferredRule == .auto ? master.name : camera.preferredRule.shortLabel
-                            HStack(spacing: 4) {
-                                Image(systemName: camera.preferredRule == .auto ? "sparkles" : "viewfinder")
-                                    .font(.system(size: 9.5, weight: .semibold))
-                                Text(grammarLabel)
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .lineLimit(1)
+                    VStack(spacing: 6) {
+                        HStack(spacing: 8) {
+                            Button(action: onOpenMasterLibrary) {
+                                let grammarLabel = camera.preferredRule == .auto ? master.name : camera.preferredRule.shortLabel
+                                HStack(spacing: 4) {
+                                    Image(systemName: camera.preferredRule == .auto ? "sparkles" : "viewfinder")
+                                        .font(.system(size: 9.5, weight: .semibold))
+                                    Text(grammarLabel)
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundColor(accent)
+                                .padding(.horizontal, 8.5)
+                                .padding(.vertical, 3.5)
+                                .background(accent.opacity(0.16))
+                                .overlay(Capsule().stroke(accent.opacity(0.32), lineWidth: 0.6))
+                                .clipShape(Capsule())
                             }
-                            .foregroundColor(accent)
-                            .padding(.horizontal, 8.5)
-                            .padding(.vertical, 3.5)
-                            .background(accent.opacity(0.16))
-                            .overlay(Capsule().stroke(accent.opacity(0.32), lineWidth: 0.6))
-                            .clipShape(Capsule())
+
+                            Text(fb.primaryHint)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundColor(.white.opacity(0.95))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.82)
+
+                            ScoreBadgeView(score: fb.score, isOptimal: fb.isOptimal)
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 7)
+                        .padding(.vertical, 5.5)
+                        .gsLiquidGlassCapsule(highlighted: fb.isOptimal, tintOpacity: 0.50, shadowRadius: 14)
+
+                        // 仅在关键状态（锁定解锁 / 穿帮或高光告警 / 人像导演）时按需显现精炼微标签
+                        statusMicroPill(for: fb)
+
+                        // v6.0 / v7.0 专业实时光学遥测条（焦距 · ISO · 快门 · EV · 光学影调 · AI 全托管开关）
+                        if settings.showOpticalTelemetry {
+                            opticalTelemetryBar
                         }
 
-                        Text(fb.primaryHint)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(.white.opacity(0.95))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.82)
-
-                        ScoreBadgeView(score: fb.score, isOptimal: fb.isOptimal)
+                        // v6.0 AI 智拍副驾一键采纳导演胶囊（高置信度防抖，点一下秒切模式/焦段/曝光）
+                        if let rec = camera.copilotRecommendation {
+                            copilotActionPill(for: rec)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
                     }
-                    .padding(.leading, 8)
-                    .padding(.trailing, 7)
-                    .padding(.vertical, 5.5)
-                    .gsLiquidGlassCapsule(highlighted: fb.isOptimal, tintOpacity: 0.50, shadowRadius: 14)
-
-                    // 仅在关键状态（锁定解锁 / 穿帮或高光告警 / 人像导演）时按需显现精炼微标签
-                    statusMicroPill(for: fb)
-
-                    // v6.0 专业实时光学遥测条（焦距 · ISO · 快门 · EV · 高光/阴影预警 · AI 全托管开关）
-                    if settings.showOpticalTelemetry {
-                        opticalTelemetryBar
-                    }
-
-                    // v6.0 AI 智拍副驾一键采纳导演胶囊（高置信度防抖，点一下秒切模式/焦段/曝光）
-                    if let rec = camera.copilotRecommendation {
-                        copilotActionPill(for: rec)
-                            .transition(.opacity.combined(with: .move(edge: .top)))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .animation(.easeOut(duration: 0.2), value: fb.primaryHint)
-            } else if settings.showOpticalTelemetry {
-                opticalTelemetryBar
                     .padding(.horizontal, 16)
+                    .animation(.easeOut(duration: 0.2), value: fb.primaryHint)
+                } else if settings.showOpticalTelemetry {
+                    opticalTelemetryBar
+                        .padding(.horizontal, 16)
+                }
             }
         }
     }
@@ -271,6 +292,23 @@ struct GuidanceHUDView: View {
             Rectangle()
                 .fill(Color.white.opacity(0.16))
                 .frame(width: 0.7, height: 10)
+
+            // v7.0 一键切换三档光学影调（光学自然 / 通透鲜明 / 纯净底片）
+            Button {
+                let all = OpticalRenderingProfile.allCases
+                if let idx = all.firstIndex(of: settings.opticalRenderingProfile) {
+                    settings.opticalRenderingProfile = all[(idx + 1) % all.count]
+                }
+                AcousticHapticEngine.shared.playDialTick()
+            } label: {
+                Text(settings.opticalRenderingProfile.localizedName)
+                    .font(.system(size: 9, weight: .bold, design: .rounded))
+                    .foregroundColor(settings.opticalRenderingProfile == .pureNegative ? .white.opacity(0.75) : GSTheme.lakeMist)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.white.opacity(0.08))
+                    .clipShape(Capsule())
+            }
 
             Button {
                 withAnimation(.easeInOut(duration: 0.18)) {

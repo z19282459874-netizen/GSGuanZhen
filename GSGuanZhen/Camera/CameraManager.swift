@@ -148,6 +148,7 @@ final class CameraManager: NSObject, ObservableObject {
     }
     @Published var authorizationDenied: Bool = false
     @Published var isCapturing: Bool = false
+    @Published var pendingRenderCount: Int = 0
     @Published var lastCapturedImage: UIImage?
     @Published var lastCapturedMetadata: CapturedPhotoMetadata?
     @Published var saveToastMessage: String?
@@ -226,6 +227,7 @@ final class CameraManager: NSObject, ObservableObject {
     private let videoOutputQueue = DispatchQueue(label: "com.gs.guanzhen.camera.video", qos: .userInteractive)
     private let visionQueue = DispatchQueue(label: "com.gs.guanzhen.camera.vision", qos: .userInitiated)
     private let controlsQueue = DispatchQueue(label: "com.gs.guanzhen.camera.controls")
+    private let captureRenderQueue = DispatchQueue(label: "com.gs.guanzhen.capture.render", qos: .userInitiated)
     private let aiBusyLock = NSLock()
 
     private var videoInput: AVCaptureDeviceInput?
@@ -1674,6 +1676,18 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
 // MARK: - 拍照回调代理（3D LUT + 胶片光学 + 6 画幅 + 4 款高定水印相框 + AI 复盘元数据）
 
 extension CameraManager: AVCapturePhotoCaptureDelegate {
+    /// 硬件曝光完成瞬间立刻解锁快门（单拍与大光圈支持随按随拍零等待，后处理无缝入后台队列）
+    func photoOutput(
+        _ output: AVCapturePhotoOutput,
+        didCapturePhotoFor resolvedSettings: AVCaptureResolvedPhotoSettings
+    ) {
+        if hdrExpectedBracketCount == 0 {
+            DispatchQueue.main.async { [weak self] in
+                self?.isCapturing = false
+            }
+        }
+    }
+
     func photoOutput(
         _ output: AVCapturePhotoOutput,
         didFinishProcessingPhoto photo: AVCapturePhoto,
@@ -1790,7 +1804,8 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         }
     }
 
-    /// 统一成片后处理与存储管线：大光圈光学散景 -> 3D LUT 与胶片光学 -> 高定水印相框 -> 系统相册（可选同时保留原图）-> 观帧胶卷相册
+    /// 统一成片后处理与存储管线（v7.0 非阻塞后台队列）：
+    /// DepthAnythingV2 真渐变大光圈 -> 16-bit Display P3 65³ 3D LUT / 肤色保护 / 暗部降噪 / 光学影调 -> 高定水印 -> 广色域 EXIF HEIF/JPEG 落盘 -> 观帧无损胶卷
     private func finalizeCapturedImage(
         _ rawImage: UIImage,
         rawData: Data?,
@@ -1811,7 +1826,11 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
         let score = scoreOverride ?? feedback.score
         let critique = feedback.portraitPose.cueText ?? activeMaster.shootingTip
         let focalMM = Int((24.0 * displayZoomFactor).rounded())
+        let capturedISO = liveISO
         let saveOriginalToPhotos = AppSettingsStore.shared.saveOriginalCopy
+        let captureFormat = AppSettingsStore.shared.captureFormat
+        let renderingProfile = AppSettingsStore.shared.opticalRenderingProfile
+        let skinProtect = AppSettingsStore.shared.isSkinToneProtectionEnabled
         let apertureText = apertureOverride?.rawValue ?? liveApertureLabel
         let shutterText = shutterOverride ?? liveShutterLabel
 
@@ -1820,7 +1839,7 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
             focalLengthMM: focalMM,
             aperture: apertureText,
             shutterSpeed: shutterText,
-            iso: liveISO,
+            iso: capturedISO,
             masterName: activeMaster.name,
             lutName: activeLUTDisplayName,
             compositionScore: score,
@@ -1829,23 +1848,36 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
             timestamp: Date()
         )
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
+        DispatchQueue.main.async {
+            self.pendingRenderCount += 1
+        }
 
-            // 1. 若处于大光圈散景模式，先施加前景实例抠图 + 圆形光学散景
+        captureRenderQueue.async { [weak self] in
+            guard let self else { return }
+            defer {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.pendingRenderCount = max(0, self.pendingRenderCount - 1)
+                }
+            }
+
+            // 1. 若处于大光圈散景模式，施加 DepthAnythingV2 连续景深 + 圆形高光光斑 + 发丝防溢色
             var workingImage = rawImage
             if let aperture = apertureOverride {
                 workingImage = ApertureBokehEngine.applyOpticalBokeh(to: workingImage, aperture: aperture)
             }
 
-            // 2. 真 33³ 3D LUT + 胶片颗粒/高光光晕/暗角 + 6 大画幅裁切
+            // 2. 16-bit Display P3 影院级管线：高 ISO 暗部降噪 + 65³ 3D LUT + 人像肤色保护 + 光学影调 + 颗粒/光晕/暗角 + 6 画幅
             let gradedImage = MasterToneProcessor.processCapturedImage(
                 workingImage,
                 lutID: lutID,
                 fallbackPreset: fallbackPreset,
                 optics: optics,
                 aspectRatio: currentRatio,
-                isColorEnabled: applyTone
+                isColorEnabled: applyTone,
+                renderingProfile: renderingProfile,
+                skinToneProtection: skinProtect,
+                shadowDenoiseISO: capturedISO
             )
 
             // 3. 高定水印相框
@@ -1855,28 +1887,50 @@ extension CameraManager: AVCapturePhotoCaptureDelegate {
                 metadata: metadata
             )
 
-            let needsReencode = (currentRatio != .full) || applyTone || (frameStyle != .none) || (apertureOverride != nil) || (rawData == nil)
-            let finalData = needsReencode
-                ? (finalImage.jpegData(compressionQuality: 0.94) ?? rawData)
-                : rawData
+            let needsReencode = (currentRatio != .full)
+                || applyTone
+                || (renderingProfile != .pureNegative)
+                || (frameStyle != .none)
+                || (apertureOverride != nil)
+                || (rawData == nil)
 
-            DispatchQueue.main.async {
-                self.lastCapturedImage = finalImage
-                self.lastCapturedMetadata = metadata
+            let finalData: Data?
+            if needsReencode {
+                finalData = MasterToneProcessor.encodePhotoData(
+                    image: finalImage,
+                    format: captureFormat,
+                    sourceEXIFData: rawData,
+                    quality: 0.95
+                ) ?? finalImage.jpegData(compressionQuality: 0.94) ?? rawData
+            } else {
+                finalData = rawData
             }
 
-            // 4. 存入内置观帧胶卷相册（保留原图用于按住对比）
+            DispatchQueue.main.async {
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.78)) {
+                    self.lastCapturedImage = finalImage
+                    self.lastCapturedMetadata = metadata
+                }
+            }
+
+            // 4. 存入内置观帧无损胶卷相册（保留 Display P3 高清原底片 + EXIF + 拍摄参数用于无损二次重调）
             FilmRollStore.shared.saveCapture(
                 rendered: finalImage,
                 original: rawImage,
+                rawEXIFData: rawData,
                 metadata: metadata,
-                shootingMode: modeOverride
+                shootingMode: modeOverride,
+                lutID: applyTone ? lutID : nil,
+                optics: optics,
+                renderingProfile: renderingProfile,
+                aperturePreset: apertureOverride,
+                watermarkStyle: frameStyle
             )
 
             // 5. 存入系统相册（如设置中开启“同时保留原图底片”，额外保存无滤镜原图）
             if saveOriginalToPhotos,
                needsReencode,
-               let origData = rawData ?? rawImage.jpegData(compressionQuality: 0.92) {
+               let origData = rawData ?? MasterToneProcessor.encodePhotoData(image: rawImage, format: captureFormat, sourceEXIFData: nil, quality: 0.94) {
                 self.savePhotoToLibrary(origData, customToast: nil)
             }
             if let finalData {

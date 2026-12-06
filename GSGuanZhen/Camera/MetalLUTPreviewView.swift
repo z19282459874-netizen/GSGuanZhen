@@ -18,8 +18,10 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         var lutIntensity: Float
         var warmthShift: Float
         var vignetteAmount: Float
+        var halationAmount: Float
         var orientationMode: Int32 // 0 = back (.right), 1 = front mirrored (.leftMirrored), 2 = front unmirrored (.left)
         var hasLUT: Int32
+        var renderingMode: Int32   // 0 = organicOptical, 1 = crispVivid, 2 = pureNegative
         var _pad: Int32 = 0
     }
 
@@ -67,8 +69,10 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         float lutIntensity;
         float warmthShift;
         float vignetteAmount;
+        float halationAmount;
         int orientationMode;
         int hasLUT;
+        int renderingMode;
         int _pad;
     };
 
@@ -111,12 +115,33 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
             rgb = mix(rgb, graded, clamp(u.lutIntensity, 0.0, 1.0));
         }
 
-        // Subtle Kelvin warmth shift
+        // Calibrated Kelvin warmth shift
         if (abs(u.warmthShift) > 0.02) {
-            float w = u.warmthShift * 0.12;
+            float w = u.warmthShift * 0.13;
             rgb.r *= (1.0 + w);
-            rgb.g *= (1.0 + w * 0.22);
-            rgb.b *= (1.0 - w * 1.15);
+            rgb.g *= (1.0 + w * 0.24);
+            rgb.b *= (1.0 - w * 1.18);
+        }
+
+        // Optical rendering tone profile (matches MasterToneProcessor WYSIWYG)
+        if (u.renderingMode == 0) {
+            // Organic Optical: gentle analog highlight shoulder roll-off + rich midtone
+            float3 c = clamp(rgb, 0.0, 1.0);
+            rgb = mix(c, 0.006 + 0.980 * (c * c * (3.0 - 2.0 * c)), 0.14);
+        } else if (u.renderingMode == 1) {
+            // Crisp Vivid: deeper anchor + subtle punch
+            float3 c = clamp(rgb, 0.0, 1.0);
+            float3 s = c * c * (3.0 - 2.0 * c);
+            rgb = mix(c, s, 0.22);
+            float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+            rgb = mix(float3(luma), rgb, 1.08);
+        }
+
+        // Live subtle film highlight halation glow preview
+        if (u.halationAmount > 0.03) {
+            float lum = dot(rgb, float3(0.299, 0.587, 0.114));
+            float hi = smoothstep(0.76, 1.0, lum) * clamp(u.halationAmount * 0.26, 0.0, 0.28);
+            rgb += float3(hi * 1.0, hi * 0.34, hi * 0.10);
         }
 
         // Smooth optical vignette
@@ -218,6 +243,7 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         let layer = view.layer as? CAMetalLayer
         layer?.presentsWithTransaction = false
         layer?.framebufferOnly = (pipelineState != nil)
+        layer?.colorspace = MasterToneProcessor.displayP3ColorSpace
         layer?.maximumDrawableCount = 3
 
         let scale = max(1.0, view.contentScaleFactor)
@@ -442,14 +468,23 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
                 orientMode = 0
             }
 
+            let renderModeInt: Int32
+            switch AppSettingsStore.shared.opticalRenderingProfile {
+            case .organicOptical: renderModeInt = 0
+            case .crispVivid: renderModeInt = 1
+            case .pureNegative: renderModeInt = 2
+            }
+
             var uniforms = ShaderUniforms(
                 scaleX: scaleX,
                 scaleY: scaleY,
                 lutIntensity: Float(max(0.0, min(1.0, optics.lutIntensity))),
                 warmthShift: Float(optics.warmthShift),
                 vignetteAmount: Float(optics.vignetteAmount),
+                halationAmount: Float(optics.halationAmount),
                 orientationMode: orientMode,
-                hasLUT: (lutTexture != nil) ? 1 : 0
+                hasLUT: (lutTexture != nil) ? 1 : 0,
+                renderingMode: renderModeInt
             )
 
             let passDesc = MTLRenderPassDescriptor()

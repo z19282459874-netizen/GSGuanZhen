@@ -1,12 +1,27 @@
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+import Vision
 
-/// 世界摄影大师 & 电影光学 3D LUT 引擎：
-/// 支持 32 套 33×33×33 原生 CIColorCubeWithColorSpace 3D LUT + 真实银盐颗粒 + 电影高光晕影（Halation）+ 暗角 + 6 大画幅裁切
+/// GS Frame v7.0 16-bit 浮点 Display P3 影院级光学成像引擎：
+/// - 全链路 16-bit 半浮点线性 Display P3 广色域 GPU 工作空间（杜绝色彩断层与 sRGB 裁切）
+/// - 48 套 33³ 实时 / 65³ 影院级 3D LUT + 智能人像肤色保护 + 高 ISO 暗部彩噪抑制
+/// - 三档光学影调（光学自然 / 通透鲜明 / 纯净底片）+ 物理银盐颗粒 + 电影高光光晕 + 6 大画幅裁切
+/// - ImageIO 无损广色域 HEIF / JPEG 编码并完整继承相机原始 EXIF / GPS / 镜头参数
 enum MasterToneProcessor {
-    private static let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+    static let displayP3ColorSpace: CGColorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+    private static let workingLinearP3ColorSpace: CGColorSpace = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3) ?? displayP3ColorSpace
+
+    private static let ciContext = CIContext(options: [
+        .useSoftwareRenderer: false,
+        .workingFormat: CIFormat.RGBAh,
+        .workingColorSpace: workingLinearP3ColorSpace,
+        .outputColorSpace: displayP3ColorSpace,
+        .cacheIntermediates: false
+    ])
     private static let lutCache = NSCache<NSString, NSData>()
     private static let lut65Cache: NSCache<NSString, NSData> = {
         let cache = NSCache<NSString, NSData>()
@@ -23,14 +38,17 @@ enum MasterToneProcessor {
     private static let expectedByteCount = 33 * 33 * 33 * 4 * MemoryLayout<Float>.size
     private static let expected65RGBA8ByteCount = 65 * 65 * 65 * 4
 
-    /// 完整胶片光学成片管线（3D LUT + 强度混合 + 银盐颗粒 + 电影高光 Halation + 光学暗角）
+    /// 完整 16-bit Display P3 光学成片管线（高 ISO 暗部降噪 + 65³ 3D LUT + 人像肤色保护 + 光学影调 + 颗粒/光晕/暗角 + 6 画幅）
     static func processCapturedImage(
         _ image: UIImage,
         lutID: String?,
         fallbackPreset: MasterTonePreset,
         optics: FilmOpticsSettings,
         aspectRatio: AspectRatioMode,
-        isColorEnabled: Bool
+        isColorEnabled: Bool,
+        renderingProfile: OpticalRenderingProfile = AppSettingsStore.shared.opticalRenderingProfile,
+        skinToneProtection: Bool = AppSettingsStore.shared.isSkinToneProtectionEnabled,
+        shadowDenoiseISO: Int = 0
     ) -> UIImage {
         let normalized = normalizeOrientation(image)
         guard let cgImage = normalized.cgImage else { return image }
@@ -38,8 +56,16 @@ enum MasterToneProcessor {
         var ciImage = CIImage(cgImage: cgImage)
         let extent = ciImage.extent
 
+        // 1. 高 ISO 暗部彩噪抑制（仅作用暗部并保留明亮区域锐利纹理，避免 LUT 放大夜景暗部噪点）
+        if AppSettingsStore.shared.isAutoShadowDenoiseEnabled && shadowDenoiseISO >= 500 {
+            ciImage = applyAdaptiveShadowDenoise(to: ciImage, extent: extent, iso: shadowDenoiseISO)
+        }
+
+        let preGradeImage = ciImage
+        let resolvedLUTID = lutID ?? FilmLUTLibrary.lutID(for: fallbackPreset)
+        let isMonochromeLUT = resolvedLUTID.flatMap { FilmLUTLibrary.lut(by: $0)?.isMonochrome } ?? false
+
         if isColorEnabled {
-            let resolvedLUTID = lutID ?? FilmLUTLibrary.lutID(for: fallbackPreset)
             var graded = ciImage
 
             if let id = resolvedLUTID, id != FilmLUTLibrary.naturalID {
@@ -60,37 +86,110 @@ enum MasterToneProcessor {
                 ciImage = graded
             }
 
-            // 微调色温（配方自定义）
+            // 2. 人像肤色自然保护（彩色电影 LUT 下自动检测人脸，柔和回融自然健康肤色，避免偏青/发橘）
+            if skinToneProtection && !isMonochromeLUT && (resolvedLUTID != nil && resolvedLUTID != FilmLUTLibrary.naturalID) {
+                ciImage = applyFaceSkinToneProtection(
+                    graded: ciImage,
+                    original: preGradeImage,
+                    cgImage: cgImage,
+                    extent: extent,
+                    lutStrength: Float(strength)
+                )
+            }
+
+            // 3. 微调色温（配方自定义）
             if abs(optics.warmthShift) > 0.02 {
                 let kelvin = 6500.0 - optics.warmthShift * 1400.0
                 ciImage = applyTemperature(ciImage, neutral: CIVector(x: kelvin, y: 0))
             }
+        }
 
-            // 电影高光红橙晕影（Halation）
+        // 4. 三档光学渲染质感（柔和高光滚落 + 立体微反差 + 消除生硬数码锐化）
+        ciImage = applyOpticalRenderingProfile(to: ciImage, extent: extent, profile: renderingProfile)
+
+        if isColorEnabled {
+            // 5. 电影高光红橙晕影（Halation）
             if optics.halationAmount > 0.02 {
                 ciImage = applyHalation(to: ciImage, extent: extent, amount: Float(optics.halationAmount))
             }
 
-            // 真实银盐胶片颗粒（v5.0 优先采用 2048×2048 物理级银盐光学纹理贴图，按 LUT 风格智能匹配胶片基底）
+            // 6. 真实银盐胶片颗粒（2048×2048 物理级银盐光学纹理贴图，按 LUT 风格智能匹配胶片基底）
             if optics.grainAmount > 0.02 {
                 let grainStock = recommendedGrainTextureName(for: resolvedLUTID)
                 ciImage = applyFilmGrain(to: ciImage, extent: extent, amount: Float(optics.grainAmount), stockName: grainStock)
             }
 
-            // 光学镜头暗角（Vignette）
+            // 7. 光学镜头暗角（Vignette）
             if optics.vignetteAmount > 0.02 {
                 ciImage = applyVignette(ciImage, intensity: Float(optics.vignetteAmount * 1.45), radius: 1.75)
             }
         }
 
         let croppedImage: UIImage
-        if let outputCG = ciContext.createCGImage(ciImage, from: extent) {
+        if let outputCG = ciContext.createCGImage(ciImage, from: extent, format: .RGBA8, colorSpace: displayP3ColorSpace) {
             croppedImage = UIImage(cgImage: outputCG, scale: 1.0, orientation: .up)
         } else {
             croppedImage = normalized
         }
 
         return cropImageIfNeeded(croppedImage, mode: aspectRatio)
+    }
+
+    /// v7.0 Display P3 广色域 HEIF / JPEG 专业编码器（完整保留相机原始 EXIF / GPS / 镜头与曝光元数据）
+    static func encodePhotoData(
+        image: UIImage,
+        format: PhotoCaptureFormat,
+        sourceEXIFData: Data?,
+        quality: CGFloat = 0.95
+    ) -> Data? {
+        let normalized = normalizeOrientation(image)
+        guard let cgImage = normalized.cgImage else {
+            return normalized.jpegData(compressionQuality: quality)
+        }
+
+        let targetType: CFString = (format == .heif)
+            ? (UTType.heic.identifier as CFString)
+            : (UTType.jpeg.identifier as CFString)
+
+        let outData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(outData, targetType, 1, nil)
+                ?? CGImageDestinationCreateWithData(outData, UTType.jpeg.identifier as CFString, 1, nil) else {
+            return normalized.jpegData(compressionQuality: quality)
+        }
+
+        var metadata: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: quality
+        ]
+
+        // 继承原始硬件拍摄的 EXIF / TIFF / GPS / MakerNote 元数据
+        if let srcData = sourceEXIFData,
+           let src = CGImageSourceCreateWithData(srcData as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] {
+            for (k, v) in props {
+                metadata[k] = v
+            }
+        }
+
+        // 修正已烘焙方向的像素宽高与方向标记，确保相册与专业软件 100% 正确识别横竖屏
+        metadata[kCGImagePropertyOrientation] = 1
+        metadata[kCGImagePropertyPixelWidth] = cgImage.width
+        metadata[kCGImagePropertyPixelHeight] = cgImage.height
+        if var tiff = metadata[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            tiff[kCGImagePropertyTIFFOrientation] = 1
+            tiff[kCGImagePropertyTIFFSoftware] = "GS Frame v7.0"
+            metadata[kCGImagePropertyTIFFDictionary] = tiff
+        } else {
+            metadata[kCGImagePropertyTIFFDictionary] = [
+                kCGImagePropertyTIFFOrientation: 1,
+                kCGImagePropertyTIFFSoftware: "GS Frame v7.0"
+            ]
+        }
+
+        CGImageDestinationAddImage(destination, cgImage, metadata as CFDictionary)
+        guard CGImageDestinationFinalize(destination) else {
+            return normalized.jpegData(compressionQuality: quality)
+        }
+        return outData as Data
     }
 
     /// 60fps Metal 实时真 3D LUT 管线（与成片共用同一套 33³ .gslut 缓存，实现 100% 所见即所得）
@@ -240,9 +339,160 @@ enum MasterToneProcessor {
         guard let filter = CIFilter(name: "CIColorCubeWithColorSpace") else { return image }
         filter.setValue(dimension, forKey: "inputCubeDimension")
         filter.setValue(cubeData, forKey: "inputCubeData")
-        filter.setValue(CGColorSpaceCreateDeviceRGB(), forKey: "inputColorSpace")
+        filter.setValue(displayP3ColorSpace, forKey: "inputColorSpace")
         filter.setValue(image, forKey: kCIInputImageKey)
         return filter.outputImage ?? image
+    }
+
+    // MARK: - v7.0 高 ISO 暗部降噪、人像肤色保护与三档光学影调（去数码锐化）
+
+    private static func applyAdaptiveShadowDenoise(to image: CIImage, extent: CGRect, iso: Int) -> CIImage {
+        let strength = min(1.0, max(0.0, Float(iso - 450) / 2200.0))
+        guard strength > 0.05, let nr = CIFilter(name: "CINoiseReduction") else { return image }
+        nr.setValue(image, forKey: kCIInputImageKey)
+        nr.setValue(0.012 + strength * 0.032, forKey: "inputNoiseLevel")
+        nr.setValue(0.32, forKey: "inputSharpness")
+        guard let denoised = nr.outputImage?.cropped(to: extent) else { return image }
+
+        // 生成暗部权重遮罩：仅在暗部平滑降噪，明亮主体保留 100% 原始微纹理
+        let luma = CIFilter.colorControls()
+        luma.inputImage = image
+        luma.saturation = 0.0
+        luma.contrast = 1.15
+        guard let gray = luma.outputImage?.cropped(to: extent) else { return denoised }
+        let invert = CIFilter.colorInvert()
+        invert.inputImage = gray
+        let darkMaskCurve = CIFilter.toneCurve()
+        darkMaskCurve.inputImage = invert.outputImage ?? gray
+        darkMaskCurve.point0 = CGPoint(x: 0.0, y: 0.0)
+        darkMaskCurve.point1 = CGPoint(x: 0.45, y: 0.0)
+        darkMaskCurve.point2 = CGPoint(x: 0.68, y: 0.35)
+        darkMaskCurve.point3 = CGPoint(x: 0.85, y: 0.78)
+        darkMaskCurve.point4 = CGPoint(x: 1.0, y: 0.92)
+        guard let mask = darkMaskCurve.outputImage?.cropped(to: extent) else { return image }
+
+        let blend = CIFilter.blendWithMask()
+        blend.inputImage = denoised
+        blend.backgroundImage = image
+        blend.maskImage = mask
+        return blend.outputImage?.cropped(to: extent) ?? image
+    }
+
+    private static func applyFaceSkinToneProtection(
+        graded: CIImage,
+        original: CIImage,
+        cgImage: CGImage,
+        extent: CGRect,
+        lutStrength: Float
+    ) -> CIImage {
+        guard lutStrength > 0.15 else { return graded }
+        let req = VNDetectFaceRectanglesRequest()
+        let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+        guard (try? handler.perform([req])) != nil,
+              let faces = req.results,
+              !faces.isEmpty else {
+            return graded
+        }
+
+        // 在人脸区域构建柔羽化椭圆保护遮罩，仅在面部柔和回融 28% 自然肤色，周围环境仍保持完整电影感
+        var maskAcc: CIImage = CIImage(color: .black).cropped(to: extent)
+        let maxFaces = faces.prefix(6)
+        for face in maxFaces {
+            let box = face.boundingBox
+            let cx = (box.origin.x + box.size.width * 0.5) * extent.width
+            let cy = (box.origin.y + box.size.height * 0.5) * extent.height
+            let radius = max(box.size.width * extent.width, box.size.height * extent.height) * 0.72
+            guard radius > 8 else { continue }
+            let radial = CIFilter.radialGradient()
+            radial.center = CGPoint(x: cx, y: cy)
+            radial.radius0 = Float(radius * 0.48)
+            radial.radius1 = Float(radius * 1.15)
+            radial.color0 = CIColor(red: 1, green: 1, blue: 1, alpha: 1)
+            radial.color1 = CIColor(red: 0, green: 0, blue: 0, alpha: 1)
+            if let spot = radial.outputImage?.cropped(to: extent),
+               let maxComp = CIFilter(name: "CILightenBlendMode") {
+                maxComp.setValue(spot, forKey: kCIInputImageKey)
+                maxComp.setValue(maskAcc, forKey: kCIInputBackgroundImageKey)
+                if let combined = maxComp.outputImage?.cropped(to: extent) {
+                    maskAcc = combined
+                }
+            }
+        }
+
+        // 限制保护回融权重（0.28 × LUT强度），保留氛围光影的同时令肤色自然红润
+        let protectWeight = CGFloat(min(0.32, 0.28 * lutStrength))
+        let scaledMask = CIFilter.colorMatrix()
+        scaledMask.inputImage = maskAcc
+        scaledMask.rVector = CIVector(x: protectWeight, y: 0, z: 0, w: 0)
+        scaledMask.gVector = CIVector(x: 0, y: protectWeight, z: 0, w: 0)
+        scaledMask.bVector = CIVector(x: 0, y: 0, z: protectWeight, w: 0)
+        scaledMask.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        guard let softMask = scaledMask.outputImage?.cropped(to: extent) else { return graded }
+
+        let blend = CIFilter.blendWithMask()
+        blend.inputImage = original
+        blend.backgroundImage = graded
+        blend.maskImage = softMask
+        return blend.outputImage?.cropped(to: extent) ?? graded
+    }
+
+    private static func applyOpticalRenderingProfile(
+        to image: CIImage,
+        extent: CGRect,
+        profile: OpticalRenderingProfile
+    ) -> CIImage {
+        var working = image
+        switch profile {
+        case .pureNegative:
+            return working
+
+        case .organicOptical:
+            // 1. 徕卡/中画幅式高光柔滑滚落 + 扎实暗部微 S 曲线（消除手机生硬过曝断层）
+            let curve = CIFilter.toneCurve()
+            curve.inputImage = working
+            curve.point0 = CGPoint(x: 0.00, y: 0.006)
+            curve.point1 = CGPoint(x: 0.24, y: 0.228)
+            curve.point2 = CGPoint(x: 0.50, y: 0.506)
+            curve.point3 = CGPoint(x: 0.78, y: 0.798)
+            curve.point4 = CGPoint(x: 1.00, y: 0.986)
+            if let out = curve.outputImage?.cropped(to: extent) {
+                working = out
+            }
+            // 2. 仅作用于亮度通道的温和光学微反差（零白边、零数码锐化颗粒）
+            let sharpen = CIFilter.sharpenLuminance()
+            sharpen.inputImage = working
+            sharpen.sharpness = 0.22
+            sharpen.radius = 1.65
+            if let out = sharpen.outputImage?.cropped(to: extent) {
+                working = out
+            }
+
+        case .crispVivid:
+            let curve = CIFilter.toneCurve()
+            curve.inputImage = working
+            curve.point0 = CGPoint(x: 0.00, y: 0.00)
+            curve.point1 = CGPoint(x: 0.23, y: 0.212)
+            curve.point2 = CGPoint(x: 0.50, y: 0.512)
+            curve.point3 = CGPoint(x: 0.77, y: 0.805)
+            curve.point4 = CGPoint(x: 1.00, y: 1.00)
+            if let out = curve.outputImage?.cropped(to: extent) {
+                working = out
+            }
+            let vib = CIFilter.vibrance()
+            vib.inputImage = working
+            vib.amount = 0.14
+            if let out = vib.outputImage?.cropped(to: extent) {
+                working = out
+            }
+            let sharpen = CIFilter.sharpenLuminance()
+            sharpen.inputImage = working
+            sharpen.sharpness = 0.34
+            sharpen.radius = 1.45
+            if let out = sharpen.outputImage?.cropped(to: extent) {
+                working = out
+            }
+        }
+        return working
     }
 
     // MARK: - 电影高光晕影（Halation）与真实银盐颗粒（Grain）
@@ -448,10 +698,33 @@ enum MasterToneProcessor {
 
     static func normalizeOrientation(_ image: UIImage) -> UIImage {
         if image.imageOrientation == .up { return image }
+        if let cg = image.cgImage {
+            let ci = CIImage(cgImage: cg).oriented(cgImagePropertyOrientation(from: image.imageOrientation))
+            let extent = ci.extent
+            let colorSpace = cg.colorSpace ?? displayP3ColorSpace
+            if let outCG = ciContext.createCGImage(ci, from: extent, format: .RGBA8, colorSpace: colorSpace) {
+                return UIImage(cgImage: outCG, scale: 1.0, orientation: .up)
+            }
+        }
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1.0
+        format.preferredRange = .extended
         return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+
+    private static func cgImagePropertyOrientation(from orientation: UIImage.Orientation) -> CGImagePropertyOrientation {
+        switch orientation {
+        case .up: return .up
+        case .down: return .down
+        case .left: return .left
+        case .right: return .right
+        case .upMirrored: return .upMirrored
+        case .downMirrored: return .downMirrored
+        case .leftMirrored: return .leftMirrored
+        case .rightMirrored: return .rightMirrored
+        @unknown default: return .up
         }
     }
 }
