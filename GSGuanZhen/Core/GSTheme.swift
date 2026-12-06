@@ -1,44 +1,54 @@
 import SwiftUI
 import UIKit
 
-/// GS 观帧 / GS Frame v4.1 全局「清透浅湖蓝 × 通透液态玻璃（Liquid Glass）」设计系统
+/// GS 观帧 / GS Frame v8.1 全局「克制冰川浅蓝 × 银灰液态玻璃（Glacier Ice × Liquid Glass）」设计系统
+/// 以中性钛银烟熏玻璃为基底，将高纯度浅冰蓝克制在 8%–12% 视觉焦点，彻底告别大面积青蓝铺色
 enum GSTheme {
-    // MARK: - 清透浅湖蓝色板（Aqua Lake Mist）
+    // MARK: - 冰川浅蓝色板（Glacier Ice Blue · 8%–12% 克制点缀）
 
-    /// 主强调色：清透浅湖蓝 #4EC5D4
-    static let lakePrimary = Color(red: 0.306, green: 0.773, blue: 0.831)
-    /// 高光湖色：柔雾浅湖光 #8BE4EE（镜面折射高光 / 构图达标呼吸光）
-    static let lakeMist = Color(red: 0.545, green: 0.894, blue: 0.933)
-    /// 深湖色：深湖釉蓝 #1E6F7E（渐变过渡与深度衬底）
-    static let lakeDeep = Color(red: 0.118, green: 0.435, blue: 0.494)
+    /// 主强调色：冰川浅蓝 #7CC4FA
+    static let lakePrimary = Color(red: 0.486, green: 0.769, blue: 0.980)
+    /// 高光冰雾：柔雾冰蓝 #BAE6FD（镜面折射高光 / 构图达标呼吸光）
+    static let lakeMist = Color(red: 0.729, green: 0.902, blue: 0.992)
+    /// 深邃冰影：冷岩冰蓝 #3B82C4（极轻度渐变与阴影衬底）
+    static let lakeDeep = Color(red: 0.231, green: 0.510, blue: 0.769)
+    /// 银白钛金属高光（中性高级感主边框与文字层级）
+    static let silverHighlight = Color(red: 0.886, green: 0.910, blue: 0.941)
 
-    /// 烟熏玻璃底色 #0B131A
-    static let smokedGlassBase = Color(red: 0.043, green: 0.075, blue: 0.102)
-    /// 二级深色页极简画布底色 #060B10
-    static let obsidianCanvas = Color(red: 0.024, green: 0.043, blue: 0.063)
-    /// 高对比墨青文字（用于湖蓝高亮胶囊与主按钮）
-    static let deepInk = Color(red: 0.020, green: 0.075, blue: 0.106)
+    /// 烟熏钛银玻璃底色 #0C1017（中性冷银黑，零绿偏）
+    static let smokedGlassBase = Color(red: 0.047, green: 0.063, blue: 0.090)
+    /// 二级深色页光学暗房画布底色 #070A0F
+    static let obsidianCanvas = Color(red: 0.027, green: 0.039, blue: 0.059)
+    /// 高对比墨蓝文字（用于浅冰蓝高亮胶囊与主按钮）
+    static let deepInk = Color(red: 0.035, green: 0.075, blue: 0.122)
     /// 克制警示珊瑚红（高光过曝 / 边缘穿帮）
     static let alertCoral = Color(red: 0.965, green: 0.447, blue: 0.478)
 
     // MARK: - 渐变与镜面光效
 
-    /// 清透浅湖蓝主渐变（用于激活态胶囊与主操作按钮）
+    /// 克制冰川浅蓝主渐变（用于激活态胶囊与核心确认按钮）
     static let lakeGradient = LinearGradient(
         colors: [lakeMist, lakePrimary],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
     )
 
-    /// 45° 液态玻璃镜面折射描边（左上湖光高光 → 中段透空 → 右下微反射）
+    /// 银白钛金属液态渐变（用于非大面积高亮的中性卡片饰条）
+    static let silverTitaniumGradient = LinearGradient(
+        colors: [Color.white.opacity(0.92), silverHighlight.opacity(0.62)],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    /// 45° 液态玻璃镜面折射描边（中性钛银高光为主，激活态轻点冰川浅蓝）
     static func specularRim(highlighted: Bool = false) -> LinearGradient {
         if highlighted {
             return LinearGradient(
                 stops: [
-                    .init(color: lakeMist.opacity(0.95), location: 0.0),
-                    .init(color: lakePrimary.opacity(0.55), location: 0.48),
-                    .init(color: Color.white.opacity(0.22), location: 0.75),
-                    .init(color: lakeMist.opacity(0.68), location: 1.0)
+                    .init(color: lakeMist.opacity(0.92), location: 0.0),
+                    .init(color: lakePrimary.opacity(0.50), location: 0.44),
+                    .init(color: Color.white.opacity(0.20), location: 0.76),
+                    .init(color: lakeMist.opacity(0.58), location: 1.0)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -46,35 +56,35 @@ enum GSTheme {
         }
         return LinearGradient(
             stops: [
-                .init(color: Color.white.opacity(0.36), location: 0.0),
-                .init(color: lakeMist.opacity(0.24), location: 0.28),
-                .init(color: Color.white.opacity(0.05), location: 0.62),
-                .init(color: lakePrimary.opacity(0.26), location: 1.0)
+                .init(color: Color.white.opacity(0.34), location: 0.0),
+                .init(color: silverHighlight.opacity(0.18), location: 0.30),
+                .init(color: Color.white.opacity(0.05), location: 0.64),
+                .init(color: lakeMist.opacity(0.18), location: 1.0)
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
         )
     }
 
-    /// 玻璃顶部漫反射内高光（模拟透明玻璃厚度折射）
+    /// 玻璃顶部漫反射内高光（模拟精密蓝宝石玻璃厚度折射）
     static let topSpecularWash = LinearGradient(
         colors: [
-            Color.white.opacity(0.14),
-            lakeMist.opacity(0.05),
+            Color.white.opacity(0.13),
+            silverHighlight.opacity(0.04),
             Color.clear
         ],
         startPoint: .top,
         endPoint: .bottom
     )
 
-    /// 二级抽屉/Sheet 统一湖光深渊背景（带顶部隐约浅湖雾气光晕）
+    /// 二级抽屉/Sheet 统一光学暗房钛黑背景（右上角仅保留 8% 面积的克制冰蓝折射微光）
     static var sheetBackdrop: some View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(red: 0.032, green: 0.062, blue: 0.088),
+                    Color(red: 0.043, green: 0.055, blue: 0.075),
                     obsidianCanvas,
-                    Color(red: 0.020, green: 0.036, blue: 0.054)
+                    Color(red: 0.024, green: 0.031, blue: 0.045)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -82,13 +92,13 @@ enum GSTheme {
 
             RadialGradient(
                 colors: [
-                    lakePrimary.opacity(0.14),
-                    lakeDeep.opacity(0.05),
+                    lakePrimary.opacity(0.10),
+                    lakeDeep.opacity(0.03),
                     Color.clear
                 ],
                 center: .topTrailing,
-                startRadius: 20,
-                endRadius: 340
+                startRadius: 16,
+                endRadius: 290
             )
         }
         .ignoresSafeArea()

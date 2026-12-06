@@ -31,8 +31,8 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            // 与 LaunchBackground (#071018) 完全一致，杜绝任何黑屏跳变
-            Color(red: 0.027, green: 0.063, blue: 0.094)
+            // 与 LaunchBackground (#070A0F) 完全一致，杜绝任何黑屏跳变
+            Color(red: 0.027, green: 0.039, blue: 0.059)
                 .ignoresSafeArea()
 
             if camera.authorizationDenied {
@@ -183,11 +183,10 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
 
-            // 2. 独立 60fps 像素级校准构图引导层（订阅 TrackingOverlayStore，不触发本页重建）
+            // 2. 独立 120Hz 像素级校准动态引导层（已取消黄金分割线等静态构图线，仅保留水平仪与 AI 追踪/引导点）
             CompositionOverlayView(
                 store: camera.overlayStore,
                 aspectRatioMode: camera.aspectRatioMode,
-                isGridVisible: camera.isGridVisible,
                 isAIEnabled: camera.isAIEnabled,
                 focusIndicatorPoint: nil
             )

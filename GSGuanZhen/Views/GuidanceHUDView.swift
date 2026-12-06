@@ -1,8 +1,8 @@
 import AVFoundation
 import SwiftUI
 
-/// GS 观帧 / GS Frame v4.1 清透浅湖蓝液态玻璃顶栏
-/// 极简去重架构：左浮岛（闪光灯｜画幅）· 中央品牌大师库入口 · 右浮岛（PRO｜AI）· 单层灵动 AI 导演胶囊
+/// GS 观帧 / GS Frame v8.1 冰川浅蓝液态玻璃顶栏与模板实时指引 HUD
+/// 极简去重架构：左浮岛（设置｜闪光灯｜画幅｜纯净）· 中央拍摄风格模板入口 · 右浮岛（PRO｜AI）· AI 导演胶囊与模板三步指引卡
 struct GuidanceHUDView: View {
     @ObservedObject var camera: CameraManager
     @ObservedObject private var loc = LocalizationManager.shared
@@ -12,8 +12,14 @@ struct GuidanceHUDView: View {
     var onOpenRecipes: () -> Void
     var onOpenSettings: () -> Void
 
+    @State private var isTemplateChecklistExpanded: Bool = false
+
     private var iconRotation: Angle {
         .degrees(camera.deviceOrientation.uiRotationDegrees)
+    }
+
+    private var activeManualTemplate: MasterStyle? {
+        camera.masterSelection.manualMaster
     }
 
     var body: some View {
@@ -85,17 +91,23 @@ struct GuidanceHUDView: View {
 
                 Spacer(minLength: 4)
 
-                // 中央品牌与构图/配方快捷浮岛
+                // 中央拍摄风格分块与模板快捷浮岛
                 Button(action: onOpenMasterLibrary) {
                     HStack(spacing: 5.5) {
-                        Circle()
-                            .fill(GSTheme.lakeGradient)
-                            .frame(width: 5.5, height: 5.5)
-                            .shadow(color: GSTheme.lakeMist.opacity(0.9), radius: 4)
+                        if let manual = activeManualTemplate {
+                            Image(systemName: manual.domain.symbolName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(GSTheme.lakeMist)
+                        } else {
+                            Circle()
+                                .fill(GSTheme.lakeGradient)
+                                .frame(width: 5.5, height: 5.5)
+                                .shadow(color: GSTheme.lakeMist.opacity(0.9), radius: 4)
+                        }
 
-                        Text(loc.brandName)
+                        Text(activeManualTemplate?.localizedName ?? loc.t("风格模板", en: "Styles", ja: "スタイル"))
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .tracking(0.8)
+                            .tracking(0.4)
                             .foregroundColor(.white.opacity(0.95))
                             .lineLimit(1)
 
@@ -115,7 +127,7 @@ struct GuidanceHUDView: View {
                     .padding(.horizontal, 12)
                     .frame(height: 32)
                 }
-                .gsLiquidGlassCapsule(highlighted: camera.preferredRule != .auto || camera.isAutoFilmLookEnabled)
+                .gsLiquidGlassCapsule(highlighted: activeManualTemplate != nil || camera.isAutoFilmLookEnabled)
 
                 Spacer(minLength: 4)
 
@@ -195,11 +207,10 @@ struct GuidanceHUDView: View {
                     VStack(spacing: 6) {
                         HStack(spacing: 8) {
                             Button(action: onOpenMasterLibrary) {
-                                let grammarLabel = camera.preferredRule == .auto ? master.name : camera.preferredRule.shortLabel
                                 HStack(spacing: 4) {
-                                    Image(systemName: camera.preferredRule == .auto ? "sparkles" : "viewfinder")
+                                    Image(systemName: activeManualTemplate?.domain.symbolName ?? "sparkles")
                                         .font(.system(size: 9.5, weight: .semibold))
-                                    Text(grammarLabel)
+                                    Text(master.localizedName)
                                         .font(.system(size: 11.5, weight: .semibold))
                                         .lineLimit(1)
                                 }
@@ -217,12 +228,46 @@ struct GuidanceHUDView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.82)
 
+                            if activeManualTemplate != nil {
+                                Button {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                        isTemplateChecklistExpanded.toggle()
+                                    }
+                                    AcousticHapticEngine.shared.playDialTick()
+                                } label: {
+                                    Image(systemName: isTemplateChecklistExpanded ? "chevron.up.circle.fill" : "list.bullet.circle")
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundColor(GSTheme.lakeMist)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        isTemplateChecklistExpanded = false
+                                    }
+                                    camera.selectMaster(nil)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .foregroundColor(.white.opacity(0.62))
+                                        .frame(width: 20, height: 20)
+                                        .background(Color.white.opacity(0.08), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
                             ScoreBadgeView(score: fb.score, isOptimal: fb.isOptimal)
                         }
                         .padding(.leading, 8)
                         .padding(.trailing, 7)
                         .padding(.vertical, 5.5)
-                        .gsLiquidGlassCapsule(highlighted: fb.isOptimal, tintOpacity: 0.50, shadowRadius: 14)
+                        .gsLiquidGlassCapsule(highlighted: fb.isOptimal || activeManualTemplate != nil, tintOpacity: 0.50, shadowRadius: 14)
+
+                        // 已选中拍摄模板时，按需展开三步实拍口诀卡（机位 / 光线 / 构图 + 最佳光线）
+                        if let tpl = activeManualTemplate, isTemplateChecklistExpanded {
+                            templateGuidancePopover(for: tpl)
+                                .transition(.opacity.combined(with: .move(edge: .top)))
+                        }
 
                         // 仅在关键状态（锁定解锁 / 穿帮或高光告警 / 人像导演）时按需显现精炼微标签
                         statusMicroPill(for: fb)
@@ -240,11 +285,60 @@ struct GuidanceHUDView: View {
                     }
                     .padding(.horizontal, 16)
                     .animation(.easeOut(duration: 0.2), value: fb.primaryHint)
+                    .onChange(of: camera.masterSelection) { newSelection in
+                        if newSelection.isAuto {
+                            isTemplateChecklistExpanded = false
+                        }
+                    }
                 } else if settings.showOpticalTelemetry {
                     opticalTelemetryBar
                         .padding(.horizontal, 16)
                 }
             }
+        }
+    }
+
+    /// 模板专属实时三步实拍指引悬浮卡（机位 / 光线 / 构图，点一下随收随放不挡取景）
+    private func templateGuidancePopover(for tpl: MasterStyle) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                HStack(spacing: 5) {
+                    Image(systemName: tpl.domain.symbolName)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(GSTheme.lakeMist)
+                    Text("\(tpl.domain.localizedTitle) · \(tpl.localizedName)")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundColor(.white)
+                }
+                Spacer()
+                Text("\(tpl.focalBadgeLabel) · \(tpl.preferredAspectRatio.rawValue) · \(tpl.bestLight)")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundColor(GSTheme.lakeMist.opacity(0.86))
+                    .lineLimit(1)
+            }
+
+            Divider().background(Color.white.opacity(0.10))
+
+            hudStepLine(label: loc.t("机位", en: "POS", ja: "位置"), text: tpl.cameraPositionTip)
+            hudStepLine(label: loc.t("光线", en: "LIGHT", ja: "光線"), text: tpl.lightingTip)
+            hudStepLine(label: loc.t("构图", en: "FRAME", ja: "構図"), text: tpl.framingTip)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .gsLiquidGlassCard(cornerRadius: 15, highlighted: true, tintOpacity: 0.62, shadowRadius: 12)
+    }
+
+    private func hudStepLine(label: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(label)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundColor(GSTheme.lakeMist)
+                .frame(width: 28, alignment: .leading)
+                .padding(.top, 1)
+            Text(text)
+                .font(.system(size: 11))
+                .foregroundColor(.white.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

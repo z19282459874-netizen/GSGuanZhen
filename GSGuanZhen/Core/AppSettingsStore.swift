@@ -240,7 +240,6 @@ final class AppSettingsStore: ObservableObject {
         static let isAutoFilmLookEnabled = "gs_v51_auto_film_look_enabled"
         static let watermarkStyle = "gs_v42_watermark_style"
         static let shutterSound = "gs_v42_shutter_sound"
-        static let isGridVisible = "gs_v42_grid_visible"
         static let isAIEnabled = "gs_v42_ai_enabled"
         static let isHistogramVisible = "gs_v42_histogram_visible"
         static let isAutoShutterEnabled = "gs_v42_auto_shutter_enabled"
@@ -257,6 +256,8 @@ final class AppSettingsStore: ObservableObject {
         static let autoShadowDenoise = "gs_v70_auto_shadow_denoise"
         static let favoriteLUTIDs = "gs_v70_favorite_lut_ids"
         static let zenViewfinderMode = "gs_v70_zen_viewfinder_mode"
+        static let syncTemplateParameters = "gs_v81_sync_template_params"
+        static let recentTemplateIDs = "gs_v81_recent_templates"
     }
 
     @Published var isMetalLUTPreviewEnabled: Bool {
@@ -328,11 +329,6 @@ final class AppSettingsStore: ObservableObject {
     var savedShutterSound: ShutterSoundProfile {
         get { ShutterSoundProfile(rawValue: defaults.string(forKey: Keys.shutterSound) ?? "") ?? .leicaM }
         set { defaults.set(newValue.rawValue, forKey: Keys.shutterSound) }
-    }
-
-    var savedGridVisible: Bool {
-        get { defaults.object(forKey: Keys.isGridVisible) == nil ? true : defaults.bool(forKey: Keys.isGridVisible) }
-        set { defaults.set(newValue, forKey: Keys.isGridVisible) }
     }
 
     var savedAIEnabled: Bool {
@@ -412,6 +408,22 @@ final class AppSettingsStore: ObservableObject {
         didSet { defaults.set(isZenViewfinderMode, forKey: Keys.zenViewfinderMode) }
     }
 
+    /// 选中拍摄模板时是否同步应用推荐焦段、画幅、拍摄模式与推荐胶片 LUT（用户随时可自由微调，不锁死）
+    @Published var syncTemplateParameters: Bool {
+        didSet { defaults.set(syncTemplateParameters, forKey: Keys.syncTemplateParameters) }
+    }
+
+    @Published var recentTemplateIDs: [String] {
+        didSet { defaults.set(recentTemplateIDs, forKey: Keys.recentTemplateIDs) }
+    }
+
+    func recordRecentTemplate(_ id: String) {
+        var next = recentTemplateIDs.filter { $0 != id }
+        next.insert(id, at: 0)
+        if next.count > 6 { next = Array(next.prefix(6)) }
+        recentTemplateIDs = next
+    }
+
     func isFavoriteLUT(_ id: String) -> Bool {
         favoriteLUTIDs.contains(id)
     }
@@ -473,8 +485,15 @@ final class AppSettingsStore: ObservableObject {
         self.opticalRenderingProfile = OpticalRenderingProfile(rawValue: defaults.string(forKey: Keys.opticalRenderingProfile) ?? "") ?? .organicOptical
         self.isSkinToneProtectionEnabled = skinDefault
         self.isAutoShadowDenoiseEnabled = denoiseDefault
+        let syncTemplateDefault = defaults.object(forKey: Keys.syncTemplateParameters) == nil
+            ? true
+            : defaults.bool(forKey: Keys.syncTemplateParameters)
+        let savedRecents = defaults.stringArray(forKey: Keys.recentTemplateIDs) ?? []
+
         self.favoriteLUTIDs = savedFavs
         self.isZenViewfinderMode = defaults.bool(forKey: Keys.zenViewfinderMode)
+        self.syncTemplateParameters = syncTemplateDefault
+        self.recentTemplateIDs = savedRecents
 
         AcousticHapticEngine.shared.isHapticsEnabled = hapticDefault
         ThermalPerformanceGovernor.shared.updateUserMode(self.performanceMode)

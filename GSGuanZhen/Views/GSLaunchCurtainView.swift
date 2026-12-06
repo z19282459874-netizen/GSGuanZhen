@@ -16,19 +16,19 @@ struct GSLaunchCurtainView: View {
 
     var body: some View {
         ZStack {
-            // 与 Info.plist LaunchBackground 严格同色，杜绝冷启动闪黑
-            Color(red: 0.027, green: 0.063, blue: 0.094)
+            // 与 Info.plist LaunchBackground (#070A0F) 严格同色，杜绝冷启动闪黑
+            Color(red: 0.027, green: 0.039, blue: 0.059)
                 .ignoresSafeArea()
 
-            // 极淡浅湖蓝光学氛围光晕
+            // 克制冰川浅蓝光学折射微光（严格控制在 10% 以内焦点面积）
             RadialGradient(
                 colors: [
-                    GSTheme.lakePrimary.opacity(0.16),
+                    GSTheme.lakePrimary.opacity(0.13),
                     Color.clear
                 ],
                 center: .center,
-                startRadius: 12,
-                endRadius: 210
+                startRadius: 10,
+                endRadius: 190
             )
             .ignoresSafeArea()
             .opacity(irisOpening ? 0 : 1)
@@ -68,10 +68,10 @@ struct GSLaunchCurtainView: View {
                         .tracking(3.2)
                         .foregroundColor(.white.opacity(0.95))
 
-                    Text("OPTICAL AI · v4.2")
+                    Text("OPTICAL AI · v8.1")
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                         .tracking(2.2)
-                        .foregroundColor(GSTheme.lakeMist.opacity(0.75))
+                        .foregroundColor(GSTheme.lakeMist.opacity(0.82))
                 }
                 .opacity(irisOpening ? 0 : 1)
             }

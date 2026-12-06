@@ -16,7 +16,7 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v8.0.0%20(Build%2016)-0F172A?style=flat-square&logo=apple&logoColor=38BDF8" alt="Release v8.0.0" />
+      <img src="https://img.shields.io/badge/Release-v8.1.0%20(Build%2017)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="Release v8.1.0" />
     </a>
     <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B%20%7C%20120Hz%20ProMotion-111827?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Color%20Pipeline-16--bit%20Display%20P3%20%C2%B7%2065%C2%B3%20Metal%20LUT-111827?style=flat-square" alt="16-bit Display P3" />
@@ -26,7 +26,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v8.0.0 IPA</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v8.1.0 IPA</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#keynote-film"><strong>Watch 1080p60 Film</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -89,14 +89,15 @@ Built on a **12-Model 3-Track Hyperion CoreML architecture** (`YOLO11x` + `DINOv
 
 ### 4. Master Optics, 16-bit Display P3 Color Science & Zero-Friction Ergonomics
 - **16-bit Linear Display P3 & Three Optical Profiles**: Eliminates harsh smartphone digital oversharpening with three switchable optical finishing profiles (**Organic Optical**, **Crisp Vivid**, **Pure Negative**), intelligent face **skin-tone protection** under stylized LUTs, **high-ISO shadow chroma denoise**, and full **EXIF/GPS/Lens preservation** in HEIF & JPEG exports.
-- **GS Universal Aesthetic Engine & DINOv2 Neural Re-ID Lock**: Synthesizes global photographic grammar across 7 compositional paradigms with **ByteTrack** persistent IDs, **DINOv2-Small 384-D dual-prototype visual embeddings** (immutable initial anchor + slow lighting-adaptive prototype), full-frame occlusion re-acquisition, **120 Hz ProMotion Kalman + critically-damped HUD interpolation**, lens-switch anti-fly-box protection, and strict composition rule/target hysteresis.
+- **Categorized Shooting Style Blocks & 34 Interactive Templates (`v8.1`)**: Completely removes distracting static golden-spiral and grid lines from the viewfinder—leaving only a razor-clean **0.1° Horizon Level + Live AI Subject Tracking & Target Anchor**. Explore **6 dedicated style blocks** (**Landscape · Portrait · Street · Architecture & Night · Still Life & Food · Wildlife & Pets**) containing **34 curated shooting templates**, each with minimalist composition schematics, 3-step live director cues (Camera Position · Lighting · Framing), optional one-tap focal/aspect/LUT sync, and restrained **Glacier Ice Blue (`#7CC4FA / #BAE6FD`) × Silver Smoked Liquid Glass** aesthetics.
+- **GS Universal Aesthetic Engine & DINOv2 Neural Re-ID Lock**: Synthesizes global photographic grammar with **ByteTrack** persistent IDs, **DINOv2-Small 384-D dual-prototype visual embeddings** (immutable initial anchor + slow lighting-adaptive prototype), full-frame occlusion re-acquisition, **120 Hz ProMotion Kalman + critically-damped HUD interpolation**, lens-switch anti-fly-box protection, and strict target hysteresis.
 - **Hardware `65³` Live Cinema Color & Tactile Ergonomics**: Single-pass zero-copy Display P3 Metal shader binding **48 × `65³` hardware 3D LUTs live in the viewfinder** (8× lattice precision eliminating sky banding, auto-stepping to `33³` under thermal throttling), long-press favorites pinning, inline mix slider, **Zen Clean Viewfinder Mode**, non-blocking rapid-fire capture queue, **3072×3072 physical silver-halide grain plates**, optical halation, **4 adaptive watermarks**, and **6 mechanical shutters** with `CoreHaptics`.
 
 ### 5. True Non-Destructive Offline Ecosystem
 - **Non-Destructive GS Film Roll Studio**: Saves wide-gamut negatives + EXIF alongside every capture—re-develop any photo after shooting by swapping 48 LUTs, mix intensity, optical rendering profile, `DepthAnythingV2` bokeh `f/1.0–f/5.6`, aspect ratio, and watermarks, inspect with pinch-zoom & interactive split-curtain compare, and re-export Display P3 + EXIF to Photos.
 - **AI Darkroom**: Post-capture horizon leveling, smart re-composition, `DarkroomSuperRes` neural upscaling, and lossless export.
 - **Serverless QR Recipe Protocol (`GSFRAME://R1/`)**: Export and import complete look recipes as 1080×1440 Swiss-grid QR cards completely offline.
-- **Trilingual Native UI**: Full `English`, `简体中文`, and `日本語` localization inside an Aqua Glacier × Liquid Glass interface.
+- **Trilingual Native UI**: Full `English`, `简体中文`, and `日本語` localization inside a restrained Glacier Ice Blue × Silver Liquid Glass interface.
 
 ---
 

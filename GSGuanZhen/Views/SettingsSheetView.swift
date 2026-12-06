@@ -32,10 +32,10 @@ struct SettingsSheetView: View {
                             )
                             dividerLine
                             toggleRow(
-                                icon: "grid",
-                                title: loc.t("取景构图参考网格", en: "Composition Grid Overlay", ja: "構図ガイドグリッド"),
-                                subtitle: nil,
-                                isOn: $camera.isGridVisible
+                                icon: "square.grid.2x2.fill",
+                                title: loc.t("套用模板时同步推荐参数", en: "Sync Template Optics & Film", ja: "テンプレート推奨設定を連動"),
+                                subtitle: loc.t("选中拍摄模板时自动联动焦段、画幅、模式与推荐胶片（随时可手动改回）", en: "Auto-applies recommended zoom, aspect, mode & LUT (freely adjustable)", ja: "推奨焦点距離・比率・モード・LUTを連動（後から変更可）"),
+                                isOn: $settings.syncTemplateParameters
                             )
                             dividerLine
                             toggleRow(

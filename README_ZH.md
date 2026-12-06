@@ -16,7 +16,7 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/版本-v8.0.0%20(Build%2016)-0F172A?style=flat-square&logo=apple&logoColor=38BDF8" alt="版本 v8.0.0" />
+      <img src="https://img.shields.io/badge/版本-v8.1.0%20(Build%2017)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="版本 v8.1.0" />
     </a>
     <img src="https://img.shields.io/badge/平台-iOS%2016.0%2B%20%7C%20120Hz%20ProMotion-111827?style=flat-square" alt="平台" />
     <img src="https://img.shields.io/badge/成像管线-16--bit%20Display%20P3%20%C2%B7%2065%C2%B3%20实时%20LUT-111827?style=flat-square" alt="16-bit Display P3" />
@@ -26,7 +26,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v8.0.0 成品 IPA</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v8.1.0 成品 IPA</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#官方发布会演示片"><strong>观看 1080p60 宣传片</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -89,14 +89,15 @@
 
 ### 4. 大师光学质感、16-bit Display P3 色彩与零阻尼操控
 - **16-bit 线性 Display P3 与三档光学影调**：告别手机生硬数码锐化，内置 **光学自然 / 通透鲜明 / 纯净底片** 三档可切影调、浓郁电影 LUT 下自动守护健康肤色的 **人像肤色保护**、**高 ISO 暗部彩噪抑制**，并在 HEIF / JPEG 导出时 100% 保留原始相机 EXIF/GPS/镜头信息。
-- **GS 普世美学引擎与 DINOv2 神经 Re-ID 防跳死锁**：融合全球摄影构图语法与 7 大构图范式，结合 **ByteTrack** 持久 ID、**DINOv2-Small 384D 双原型外观指纹**（不可变初始原型 + 慢速光影自适应原型）、全画幅遮挡智能重寻、**120 Hz ProMotion 卡尔曼+临界阻尼插值**、跨镜头防飞框保护与构图规则/锚点防跳迟滞。
+- **分块拍摄风格中心与 34 套实拍模板指引（`v8.1` 全新重构）**：彻底取消黄金分割线、九宫格等一切遮挡视野的静态构图线，取景器仅保留极简 **0.1° 水平仪 + AI 主体追踪角标与目标引导点**；全新推出 **6 大题材分块（风景 / 人像 / 街拍 / 建筑与夜景 / 静物与美食 / 生态与萌宠）共 34 套全能实拍模板**，每套自带极简矢量示意图、机位/光线/构图三步实时指引卡与可选一键焦段/画幅/胶片联动，并全面统一为 **克制冰川浅蓝（`#7CC4FA / #BAE6FD`）× 银灰液态玻璃** 视觉美学。
+- **GS 普世美学引擎与 DINOv2 神经 Re-ID 防跳死锁**：融合全球摄影美学语法，结合 **ByteTrack** 持久 ID、**DINOv2-Small 384D 双原型外观指纹**（不可变初始原型 + 慢速光影自适应原型）、全画幅遮挡智能重寻、**120 Hz ProMotion 卡尔曼+临界阻尼插值**、跨镜头防飞框保护与锚点防跳迟滞。
 - **硬件 `65³` 实时影院色彩与旗舰手感**：Display P3 零拷贝 Metal 着色器直接绑定 **48 套 `65³` 硬件 3D LUT 实时取景**（8× 色阶精度消除天空渐变断层，温控自动平滑回退 `33³`），支持长按收藏置顶、内联强度微调、**一键纯净取景模式**、**非阻塞后台渲染快门队列**、**3072×3072 超细物理银盐颗粒母板**、高光光晕、**4 款自适应画廊水印** 与 **6 套机械快门触感**。
 
 ### 5. 真·无损离线影像生态
 - **无损观帧胶卷工作室**：每拍一张自动保留广色域原底片与 EXIF——拍后可直接在胶卷内无损重换 48 套 LUT、强度、光学影调、`DepthAnythingV2` 大光圈 f 值、画幅与水印，支持双指缩放与丝滑滑动对比帘，并以 Display P3 完整 EXIF 重导出至相册。
 - **AI 离线暗房**：导入照片进行智能水平校正、构图重构、`DarkroomSuperRes` 神经超分与无损导出。
 - **无服务器二维码配方协议（`GSFRAME://R1/`）**：将完整调色与光学参数编码为 1080×1440 瑞士网格二维码卡片，完全离线分享与扫码导入。
-- **原生三语界面**：内置 **简体中文 / English / 日本語**，采用冰川湖蓝 × Liquid Glass 极简交互语言。
+- **原生三语界面**：内置 **简体中文 / English / 日本語**，采用克制冰川浅蓝 × 银灰 Liquid Glass 极简交互语言。
 
 ---
 

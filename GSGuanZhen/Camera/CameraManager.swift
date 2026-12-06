@@ -129,9 +129,6 @@ final class CameraManager: NSObject, ObservableObject {
     @Published var cameraPosition: AVCaptureDevice.Position = .back {
         didSet { syncMetalLook() }
     }
-    @Published var isGridVisible: Bool = true {
-        didSet { AppSettingsStore.shared.savedGridVisible = isGridVisible }
-    }
     @Published var isAIEnabled: Bool = true {
         didSet {
             AppSettingsStore.shared.savedAIEnabled = isAIEnabled
@@ -331,7 +328,6 @@ final class CameraManager: NSObject, ObservableObject {
         self.isAutoFilmLookEnabled = settings.savedAutoFilmLookEnabled
         self.watermarkStyle = settings.savedWatermarkStyle
         self.shutterSound = settings.savedShutterSound
-        self.isGridVisible = settings.savedGridVisible
         self.isAIEnabled = settings.savedAIEnabled
         self.isHistogramVisible = settings.savedHistogramVisible
         self.isAutoShutterEnabled = settings.savedAutoShutterEnabled
@@ -591,17 +587,25 @@ final class CameraManager: NSObject, ObservableObject {
             }
         }
 
-        // 3. 轻按两下切换 2：GS 构图法则滚轮（无个人署名，纯粹摄影几何）
-        let ruleNames = CompositionRule.allCases.map(\.rawValue)
-        let rulePicker = AVCaptureIndexPicker(
-            LocalizationManager.shared.t("构图法则", en: "Composition", ja: "構図ルール"),
-            symbolName: "viewfinder",
-            localizedIndexTitles: ruleNames
+        // 3. 轻按两下切换 2：6 大拍摄风格分块滚轮（AI 自动 / 风景 / 人像 / 街拍 / 建筑与夜景 / 静物与美食 / 生态与萌宠）
+        let styleTitles = [
+            LocalizationManager.shared.t("AI 自动", en: "AI Auto", ja: "AI 自動")
+        ] + MasterSubjectDomain.allCases.map(\.localizedTitle)
+        let stylePicker = AVCaptureIndexPicker(
+            LocalizationManager.shared.t("拍摄风格", en: "Shooting Style", ja: "撮影スタイル"),
+            symbolName: "square.grid.2x2",
+            localizedIndexTitles: styleTitles
         )
-        rulePicker.setActionQueue(DispatchQueue.main) { [weak self] index in
-            guard let self, index < CompositionRule.allCases.count else { return }
-            self.masterSelection = .auto
-            self.preferredRule = CompositionRule.allCases[index]
+        stylePicker.setActionQueue(DispatchQueue.main) { [weak self] index in
+            guard let self else { return }
+            if index == 0 {
+                self.selectMaster(nil)
+            } else if index - 1 < MasterSubjectDomain.allCases.count {
+                let domain = MasterSubjectDomain.allCases[index - 1]
+                if let firstTemplate = MasterPhotographyLibrary.masters(in: domain).first {
+                    self.selectMaster(firstTemplate)
+                }
+            }
             AcousticHapticEngine.shared.playDialTick()
         }
 
@@ -632,7 +636,7 @@ final class CameraManager: NSObject, ObservableObject {
             AcousticHapticEngine.shared.playDialTick()
         }
 
-        let controls: [AVCaptureControl] = [zoomSlider, evSlider, rulePicker, lutPicker]
+        let controls: [AVCaptureControl] = [zoomSlider, evSlider, stylePicker, lutPicker]
         for control in controls where session.canAddControl(control) {
             session.addControl(control)
         }
@@ -732,17 +736,49 @@ final class CameraManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - 交互控制（大师、配方、变焦、对焦锁目标、手动 M 档）
+    // MARK: - 交互控制（分块拍摄模板、配方、变焦、对焦锁目标、手动 M 档）
 
-    func selectMaster(_ master: MasterStyle?) {
+    func selectMaster(_ master: MasterStyle?, syncRecommendedParams: Bool? = nil) {
         if let master {
             masterSelection = .manual(master)
             preferredRule = master.baseRule
-            aspectRatioMode = master.preferredAspectRatio
-            selectedLUTID = nil // 自动切到该大师专属 3D LUT
+            AppSettingsStore.shared.recordRecentTemplate(master.id)
+
+            let shouldSync = syncRecommendedParams ?? AppSettingsStore.shared.syncTemplateParameters
+            if shouldSync {
+                aspectRatioMode = master.preferredAspectRatio
+                shootingMode = master.recommendedMode
+                if let ap = master.recommendedAperture {
+                    aperturePreset = ap
+                }
+                if let le = master.recommendedLongExposureStyle {
+                    longExposureStyle = le
+                }
+                if let lutID = master.recommendedLUTID {
+                    selectedLUTID = lutID
+                    isAutoFilmLookEnabled = false
+                    isMasterToneEnabled = true
+                }
+                let clampedZoom = max(minDisplayZoomFactor, min(maxDisplayZoomFactor, master.recommendedZoom))
+                if abs(clampedZoom - displayZoomFactor) > 0.08 {
+                    setZoom(displayFactor: clampedZoom, ramp: true)
+                }
+            }
+            AcousticHapticEngine.shared.playFocusLock()
+            showToast(LocalizationManager.shared.t(
+                "已启用「\(master.localizedName)」模板指引",
+                en: "Template active: \(master.localizedName)",
+                ja: "テンプレート適用：\(master.localizedName)"
+            ))
         } else {
             masterSelection = .auto
             preferredRule = .auto
+            AcousticHapticEngine.shared.playDialTick()
+            showToast(LocalizationManager.shared.t(
+                "已切回 AI 全自动场景识别",
+                en: "Switched to AI Auto Scene",
+                ja: "AI 自動認識に切替"
+            ))
         }
     }
 

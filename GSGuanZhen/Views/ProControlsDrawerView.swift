@@ -471,8 +471,8 @@ struct ProControlsDrawerView: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(GSTheme.lakeMist)
                     Text(loc.t(
-                        "已联动 \(caps.marketingName) 侧边相机控制键（轻按变焦 · 双轻按切 EV / 构图 / 胶片）",
-                        en: "\(caps.marketingName) Camera Control Linked (Zoom · EV · Composition · Film)",
+                        "已联动 \(caps.marketingName) 侧边相机控制键（轻按变焦 · 双轻按切 EV / 拍摄风格 / 胶片）",
+                        en: "\(caps.marketingName) Camera Control Linked (Zoom · EV · Style · Film)",
                         ja: "\(caps.marketingName) カメラコントロール連動中"
                     ))
                     .font(.system(size: 10, weight: .medium))
