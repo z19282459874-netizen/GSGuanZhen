@@ -56,7 +56,7 @@
   </a>
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/download/v8.0.0/GSFrame-v8.0-Keynote-1080p60.mp4">
-      <strong>▶ 下载 / 观看 1080p 60fps 完整有声发布会宣传片（55s · 20.2 MB MP4）</strong>
+      <strong>▶ 下载 / 观看 1080p 60fps 完整有声发布会宣传片（90s 十幕银白画廊 × 光学暗房版 · 41.7 MB MP4）</strong>
     </a>
     <br />
     <sub>由仓库内置 <a href="./promo-video">Remotion 开源视频工程</a> 程控渲染，支持一键二次编辑与 1080p60 / 4K60 母版直出。</sub>

@@ -1,105 +1,118 @@
 import React from "react";
-import { AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame } from "remotion";
+import {
+  AbsoluteFill,
+  Img,
+  interpolate,
+  spring,
+  staticFile,
+  useCurrentFrame,
+  useVideoConfig,
+} from "remotion";
+import { IPhoneFrame } from "../components/IPhoneFrame";
+import { StudioBackdrop } from "../components/StudioBackdrop";
 import {
   ACTS,
   COLORS,
   EASE_APPLE,
-  EASE_SMOOTH,
   FONTS,
-  cyanGradientTextStyle,
-  metallicTextStyle,
+  graphiteMetallicTextStyle,
+  iceSubtleTextStyle,
   sceneEnvelope,
 } from "../design";
-import { StudioBackdrop } from "../components/StudioBackdrop";
-import { IPhoneFrame } from "../components/IPhoneFrame";
 
+/**
+ * Act 2 (8.5s - 18.5s | 600 frames) — Silver Ceramic Gallery
+ * Brushed Silver Titanium iPhone floating in daylight gallery with live 120Hz HUD & DINOv2 subject lock.
+ */
 export const Act2LiquidGlassHUD: React.FC = () => {
   const frame = useCurrentFrame();
-  const dur = ACTS.act2.duration; // 480 frames (8.0s: 5.5s -> 13.5s)
-  const envelope = sceneEnvelope(frame, dur, 24, 26);
+  const { fps } = useVideoConfig();
+  const dur = ACTS.act2.duration;
+  const env = sceneEnvelope(frame, dur, 26, 26);
 
-  // 3D Titanium iPhone rises smoothly from shadow with subtle perspective rotation
-  const phoneY = interpolate(frame, [0, 80], [160, 0], {
+  // Smooth gallery entrance for Silver Titanium iPhone
+  const phoneEnter = spring({
+    frame,
+    fps,
+    config: { damping: 20, stiffness: 68, mass: 1.05 },
+  });
+  const phoneX = interpolate(phoneEnter, [0, 1], [-120, 0]);
+  const phoneTiltY = interpolate(frame, [0, dur], [11, 4], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const phoneFloatY = Math.sin(frame / 44) * 6;
+
+  // Live viewfinder parallax drift as user composes the shot
+  const imgPanX = interpolate(frame, [0, 320], [18, -4], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
     easing: EASE_APPLE,
   });
-  const phoneRotateY = interpolate(frame, [0, dur], [-15, -4], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: EASE_SMOOTH,
-  });
-  const phoneRotateX = interpolate(frame, [0, 90, dur], [8, 2, 0.5], {
+  const imgScale = interpolate(frame, [0, dur], [1.14, 1.06]);
+
+  // DINOv2 tracking reticle glides smoothly onto subject & locks at frame 230 (12.33s)
+  const lockProgress = interpolate(frame, [65, 225], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
     easing: EASE_APPLE,
   });
-  const glint = interpolate(frame, [15, 220], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const boxLeft = interpolate(lockProgress, [0, 1], [112, 84]);
+  const boxTop = interpolate(lockProgress, [0, 1], [238, 250]);
+  const boxWidth = interpolate(lockProgress, [0, 1], [150, 198]);
+  const boxHeight = interpolate(lockProgress, [0, 1], [210, 294]);
+  const isLocked = frame >= 225;
 
-  // Simulated handheld camera re-framing pan inside the viewfinder so the subject smoothly aligns onto Golden Ratio anchor
-  const camPanX = interpolate(frame, [70, 240], [-36, 4], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: EASE_APPLE,
-  });
-  const camPanY = interpolate(frame, [70, 240], [16, -6], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-    easing: EASE_APPLE,
-  });
-
-  // Subject tracking box follows subject center in viewfinder coordinates (390x780 viewport)
-  // Subject in scene-street.jpg is at x: 36..66%, y: 34..76%
-  const subjectOffsetX = camPanX * 0.92;
-  const subjectOffsetY = camPanY * 0.92;
-
-  // At frame 243 (~9.55s absolute, synced to DINOv2 chime!), lock achieves OPTIMAL alignment
-  const isLocked = frame >= 150;
-  const isOptimal = frame >= 243;
-  const lockPulse = interpolate(frame, [243, 275], [1.28, 1.0], {
+  // Alignment score ticks smoothly from 74.2 -> 99.4%
+  const lockScore = interpolate(frame, [40, 230], [74.2, 99.4], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
     easing: EASE_APPLE,
   });
 
-  // Synced to mechanical shutter click at 11.70s absolute = frame 372 local
-  const shutterFlash = interpolate(frame, [370, 373, 388], [0, 0.82, 0], {
+  // Optimal alignment capsule pops at frame 245
+  const optimalSpring = spring({
+    frame: Math.max(0, frame - 245),
+    fps,
+    config: { damping: 16, stiffness: 150 },
+  });
+
+  // Crisp optical shutter capture flash at frame 438 (15.8s global)
+  const shutterFlash = interpolate(frame, [436, 441, 464], [0, 0.92, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
-  const shutterBtnScale = interpolate(frame, [368, 373, 385], [1, 0.86, 1], {
+  const captureToast = interpolate(frame, [450, 472, 560, 588], [0, 1, 1, 0], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
 
-  // Left-side typography staggered reveals
-  const textIn = (delay: number) => ({
-    opacity: interpolate(frame, [delay, delay + 36], [0, 1], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    }),
-    transform: `translateY(${interpolate(frame, [delay, delay + 46], [34, 0], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-      easing: EASE_APPLE,
-    })}px)`,
-  });
-
-  const similarityPct = interpolate(frame, [95, 245], [94.2, 99.4], {
+  // Right editorial panel staggered entrance
+  const copyOpacity = interpolate(frame, [30, 88], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
-  }).toFixed(1);
+    easing: EASE_APPLE,
+  });
+  const copyY = interpolate(frame, [30, 88], [26, 0], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+    easing: EASE_APPLE,
+  });
+
+  const stats = [
+    { label: "取景帧率", value: "120 Hz", sub: "ProMotion 零拖影" },
+    { label: "主体追踪", value: "DINOv2", sub: "99.4% 语义锁定" },
+    { label: "触觉反馈", value: "0.8 ms", sub: "CoreHaptics 精准对齐" },
+  ];
 
   return (
-    <AbsoluteFill style={{ opacity: envelope, fontFamily: FONTS.sans }}>
+    <AbsoluteFill style={{ opacity: env }}>
       <StudioBackdrop
-        accentX="68%"
-        accentY="50%"
-        accentColor="rgba(56, 189, 248, 0.22)"
-        showGrid
+        darkness={0}
+        causticX={34}
+        causticY={50}
+        causticIntensity={0.13}
+        gridOpacity={0.028}
       />
 
       <AbsoluteFill
@@ -110,342 +123,467 @@ export const Act2LiquidGlassHUD: React.FC = () => {
           padding: "0 130px",
         }}
       >
-        {/* Left Editorial Tech Copy */}
-        <div style={{ width: 780, display: "flex", flexDirection: "column", gap: 24 }}>
-          <div
-            style={{
-              ...textIn(14),
-              fontFamily: FONTS.mono,
-              fontSize: 15,
-              letterSpacing: "0.26em",
-              color: COLORS.cyanBright,
-              textTransform: "uppercase",
-            }}
+        {/* Left: Floating Brushed Silver Titanium iPhone */}
+        <div
+          style={{
+            transform: `translateX(${phoneX}px) translateY(${phoneFloatY}px)`,
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+          }}
+        >
+          <IPhoneFrame
+            width={396}
+            height={832}
+            tiltY={phoneTiltY}
+            tiltX={1.8}
+            onLightGallery={true}
           >
-            01 · 120HZ PROMOTION LIQUID GLASS HUD
-          </div>
+            {/* Live Street Viewfinder Photo */}
+            <Img
+              src={staticFile("assets/scene-street.jpg")}
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+                transform: `scale(${imgScale}) translateX(${imgPanX}px)`,
+              }}
+            />
 
-          <div
-            style={{
-              ...textIn(26),
-              fontSize: 72,
-              fontWeight: 700,
-              lineHeight: 1.12,
-              letterSpacing: "-0.03em",
-              ...metallicTextStyle,
-            }}
-          >
-            看得见的美学引导，
-            <br />
-            <span style={cyanGradientTextStyle}>丝滑如液态玻璃。</span>
-          </div>
+            {/* Subtle dark scrim at top/bottom for crystal HUD legibility */}
+            <div
+              style={{
+                position: "absolute",
+                inset: 0,
+                background:
+                  "linear-gradient(180deg, rgba(0,0,0,0.48) 0%, transparent 20%, transparent 74%, rgba(0,0,0,0.68) 100%)",
+              }}
+            />
 
-          <div
-            style={{
-              ...textIn(42),
-              fontSize: 23,
-              lineHeight: 1.65,
-              color: COLORS.textSecondary,
-              maxWidth: 660,
-            }}
-          >
-            融合 <strong style={{ color: "#F8FAFC" }}>YOLO11x</strong> 与{" "}
-            <strong style={{ color: "#F8FAFC" }}>DINOv2-Small 384D 神经指纹</strong>，
-            结合卡尔曼临界阻尼 120Hz 插值引擎。即便主体被短暂遮挡或跨越焦段，依然稳如磐石、绝不飞框。
-          </div>
+            {/* Hairline Rule-of-Thirds Optical Grid */}
+            {[33.33, 66.66].map((p) => (
+              <React.Fragment key={p}>
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${p}%`,
+                    top: 64,
+                    bottom: 146,
+                    width: 1,
+                    backgroundColor: "rgba(255,255,255,0.16)",
+                  }}
+                />
+                <div
+                  style={{
+                    position: "absolute",
+                    top: `${p}%`,
+                    left: 0,
+                    right: 0,
+                    height: 1,
+                    backgroundColor: "rgba(255,255,255,0.16)",
+                  }}
+                />
+              </React.Fragment>
+            ))}
 
-          {/* 3 Precision Hardware Metric Pills */}
-          <div
-            style={{
-              ...textIn(62),
-              display: "flex",
-              gap: 20,
-              marginTop: 18,
-            }}
-          >
-            {[
-              { val: "120 Hz", label: "临界阻尼追踪帧率" },
-              { val: "384-D", label: "DINOv2 外观锁焦" },
-              { val: "< 0.5 ms", label: "主线程零阻塞" },
-            ].map((item) => (
+            {/* Top Liquid-Glass Telemetry Pill */}
+            <div
+              style={{
+                position: "absolute",
+                top: 56,
+                left: 16,
+                right: 16,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
               <div
-                key={item.val}
                 style={{
-                  flex: 1,
-                  padding: "20px 22px",
-                  borderRadius: 20,
-                  background: "rgba(15, 23, 38, 0.62)",
-                  border: "1px solid rgba(255, 255, 255, 0.12)",
-                  boxShadow: "inset 0 1px 0 rgba(255,255,255,0.18)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "6px 11px",
+                  borderRadius: 999,
+                  backgroundColor: "rgba(15,23,42,0.52)",
+                  backdropFilter: "blur(14px)",
+                  border: "1px solid rgba(255,255,255,0.18)",
                 }}
               >
                 <div
                   style={{
-                    fontFamily: FONTS.mono,
-                    fontSize: 30,
-                    fontWeight: 700,
-                    color: "#FFFFFF",
-                  }}
-                >
-                  {item.val}
-                </div>
-                <div style={{ fontSize: 14, color: COLORS.textSecondary, marginTop: 6 }}>
-                  {item.label}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Right 3D Titanium iPhone 16 Pro with Live GS Frame Viewfinder */}
-        <div
-          style={{
-            perspective: 1800,
-            transform: `translateY(${phoneY}px)`,
-          }}
-        >
-          <div
-            style={{
-              transform: `rotateY(${phoneRotateY}deg) rotateX(${phoneRotateX}deg)`,
-              transformStyle: "preserve-3d",
-            }}
-          >
-            <IPhoneFrame width={430} height={896} glintProgress={glint}>
-              {/* Live Camera Feed */}
-              <div style={{ position: "absolute", inset: 0, overflow: "hidden" }}>
-                <Img
-                  src={staticFile("assets/scene-street.jpg")}
-                  style={{
-                    width: "118%",
-                    height: "118%",
-                    objectFit: "cover",
-                    transform: `translate(${camPanX - 32}px, ${camPanY - 40}px) scale(1.04)`,
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
+                    backgroundColor: COLORS.iceLight,
+                    boxShadow: "0 0 8px rgba(186,230,253,0.95)",
                   }}
                 />
+                <span
+                  style={{
+                    fontFamily: FONTS.mono,
+                    fontSize: 11,
+                    color: "#F8FAFC",
+                    letterSpacing: "0.08em",
+                  }}
+                >
+                  RAW · 28mm · 120Hz
+                </span>
+              </div>
 
-                {/* Top Liquid Glass Status Telemetry */}
+              <div
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 999,
+                  backgroundColor: "rgba(15,23,42,0.52)",
+                  border: "1px solid rgba(255,255,255,0.16)",
+                  fontFamily: FONTS.mono,
+                  fontSize: 11,
+                  color: COLORS.iceLight,
+                }}
+              >
+                DINOv2 {lockScore.toFixed(1)}%
+              </div>
+            </div>
+
+            {/* Restrained Ice-Blue Precision Subject Tracking Frame */}
+            <div
+              style={{
+                position: "absolute",
+                left: boxLeft,
+                top: boxTop,
+                width: boxWidth,
+                height: boxHeight,
+                borderRadius: 12,
+                border: `1.5px solid ${isLocked ? COLORS.iceLight : "rgba(255,255,255,0.55)"}`,
+                boxShadow: isLocked
+                  ? "0 0 24px rgba(147,197,253,0.35), inset 0 0 18px rgba(186,230,253,0.12)"
+                  : "none",
+              }}
+            >
+              {/* Corner ticks */}
+              {[
+                { top: -2, left: -2, bt: 2.5, bl: 2.5 },
+                { top: -2, right: -2, bt: 2.5, br: 2.5 },
+                { bottom: -2, left: -2, bb: 2.5, bl: 2.5 },
+                { bottom: -2, right: -2, bb: 2.5, br: 2.5 },
+              ].map((t, i) => (
                 <div
+                  key={i}
                   style={{
                     position: "absolute",
-                    top: 56,
-                    left: 16,
-                    right: 16,
+                    width: 14,
+                    height: 14,
+                    top: t.top,
+                    bottom: t.bottom,
+                    left: t.left,
+                    right: t.right,
+                    borderTop: t.bt ? `${t.bt}px solid ${COLORS.iceLight}` : undefined,
+                    borderBottom: t.bb ? `${t.bb}px solid ${COLORS.iceLight}` : undefined,
+                    borderLeft: t.bl ? `${t.bl}px solid ${COLORS.iceLight}` : undefined,
+                    borderRight: t.br ? `${t.br}px solid ${COLORS.iceLight}` : undefined,
+                  }}
+                />
+              ))}
+
+              {/* Subtle Golden-Ratio Focal Reticle */}
+              <div
+                style={{
+                  position: "absolute",
+                  top: "30%",
+                  left: "52%",
+                  width: 12,
+                  height: 12,
+                  marginLeft: -6,
+                  marginTop: -6,
+                  borderRadius: "50%",
+                  border: `1.5px solid ${COLORS.iceLight}`,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <div
+                  style={{
+                    width: 4,
+                    height: 4,
+                    borderRadius: "50%",
+                    backgroundColor: "#FFFFFF",
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Optimal Composition Floating Pill */}
+            <div
+              style={{
+                position: "absolute",
+                bottom: 148,
+                left: "50%",
+                transform: `translateX(-50%) scale(${optimalSpring})`,
+                opacity: optimalSpring,
+                padding: "7px 16px",
+                borderRadius: 999,
+                backgroundColor: "rgba(15,23,42,0.72)",
+                border: `1px solid ${COLORS.iceBorder}`,
+                boxShadow: "0 10px 28px rgba(0,0,0,0.4)",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                whiteSpace: "nowrap",
+              }}
+            >
+              <div
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: "50%",
+                  backgroundColor: COLORS.iceLight,
+                  boxShadow: "0 0 10px rgba(186,230,253,0.95)",
+                }}
+              />
+              <span
+                style={{
+                  fontFamily: FONTS.sans,
+                  fontSize: 13,
+                  fontWeight: 600,
+                  color: "#F8FAFC",
+                  letterSpacing: "0.06em",
+                }}
+              >
+                构图完美 · OPTIMAL
+              </span>
+            </div>
+
+            {/* Bottom Shutter Deck */}
+            <div
+              style={{
+                position: "absolute",
+                bottom: 24,
+                left: 0,
+                right: 0,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 14,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  gap: 18,
+                  fontFamily: FONTS.mono,
+                  fontSize: 11.5,
+                  color: "rgba(255,255,255,0.68)",
+                }}
+              >
+                <span>13</span>
+                <span style={{ color: COLORS.iceLight, fontWeight: 700 }}>28mm</span>
+                <span>50</span>
+                <span>85</span>
+              </div>
+              <div
+                style={{
+                  width: 68,
+                  height: 68,
+                  borderRadius: "50%",
+                  border: "3px solid rgba(255,255,255,0.92)",
+                  padding: 4,
+                  boxSizing: "border-box",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <div
+                  style={{
+                    width: "100%",
+                    height: "100%",
+                    borderRadius: "50%",
+                    backgroundColor: shutterFlash > 0.2 ? COLORS.iceLight : "#FFFFFF",
+                    transform: `scale(${shutterFlash > 0.2 ? 0.88 : 1})`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Capture confirmation pill */}
+            {captureToast > 0.01 && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: 108,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  opacity: captureToast,
+                  padding: "6px 14px",
+                  borderRadius: 999,
+                  backgroundColor: "rgba(255,255,255,0.92)",
+                  color: COLORS.inkPrimary,
+                  fontFamily: FONTS.mono,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  letterSpacing: "0.08em",
+                  boxShadow: "0 10px 24px rgba(0,0,0,0.35)",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                CAPTURED · 48MP DNG + P3
+              </div>
+            )}
+
+            {/* Optical Shutter Flash */}
+            {shutterFlash > 0.01 && (
+              <AbsoluteFill
+                style={{
+                  backgroundColor: "#FFFFFF",
+                  opacity: shutterFlash,
+                }}
+              />
+            )}
+          </IPhoneFrame>
+        </div>
+
+        {/* Right: Clean Apple Industrial Editorial Copy & Ceramic Telemetry Cards */}
+        <div
+          style={{
+            width: 820,
+            opacity: copyOpacity,
+            transform: `translateY(${copyY}px)`,
+            display: "flex",
+            flexDirection: "column",
+            gap: 28,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+            <div
+              style={{
+                width: 28,
+                height: 2,
+                backgroundColor: COLORS.iceCore,
+              }}
+            />
+            <span
+              style={{
+                fontFamily: FONTS.mono,
+                fontSize: 14,
+                letterSpacing: "0.24em",
+                color: COLORS.iceInk,
+                fontWeight: 600,
+              }}
+            >
+              01 · LIQUID GLASS VIEWFINDER
+            </span>
+          </div>
+
+          <div
+            style={{
+              fontFamily: FONTS.sans,
+              fontSize: 72,
+              fontWeight: 700,
+              lineHeight: 1.12,
+              letterSpacing: "-0.01em",
+              ...graphiteMetallicTextStyle,
+            }}
+          >
+            120Hz 液态玻璃取景器
+            <br />
+            <span style={{ ...iceSubtleTextStyle }}>毫秒级</span> 语义构图锁定
+          </div>
+
+          <div
+            style={{
+              fontFamily: FONTS.sans,
+              fontSize: 24,
+              lineHeight: 1.65,
+              color: COLORS.inkSecondary,
+              maxWidth: 740,
+            }}
+          >
+            由本地 DINOv2 视觉模型实时驱动，以近乎零延迟的冰蓝精密准星追踪主体姿态与黄金分割重心；当构图落入最佳瞬间，细腻触觉反馈轻触指尖。
+          </div>
+
+          {/* Three Pearl-Ceramic Architectural Metric Cards */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(3, 1fr)",
+              gap: 20,
+              marginTop: 12,
+            }}
+          >
+            {stats.map((s, idx) => {
+              const cardAppear = spring({
+                frame: Math.max(0, frame - 95 - idx * 24),
+                fps,
+                config: { damping: 18, stiffness: 110 },
+              });
+              return (
+                <div
+                  key={s.label}
+                  style={{
+                    opacity: cardAppear,
+                    transform: `translateY(${(1 - cardAppear) * 20}px)`,
+                    padding: "24px 24px",
+                    borderRadius: 24,
+                    backgroundColor: COLORS.gallerySurfaceStrong,
+                    border: `1px solid ${COLORS.galleryBorder}`,
+                    boxShadow:
+                      "0 18px 42px rgba(15,23,42,0.06), inset 0 1px 0 rgba(255,255,255,0.95)",
                     display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    zIndex: 20,
+                    flexDirection: "column",
+                    gap: 8,
                   }}
                 >
                   <div
                     style={{
-                      padding: "6px 12px",
-                      borderRadius: 999,
-                      background: "rgba(8, 14, 24, 0.62)",
-                      border: "1px solid rgba(125, 211, 252, 0.32)",
-                      backdropFilter: "blur(12px)",
-                      fontFamily: FONTS.mono,
-                      fontSize: 11,
-                      color: COLORS.cyanBright,
                       display: "flex",
                       alignItems: "center",
-                      gap: 6,
+                      justifyContent: "space-between",
                     }}
                   >
                     <span
                       style={{
+                        fontFamily: FONTS.sans,
+                        fontSize: 14,
+                        color: COLORS.inkMuted,
+                        fontWeight: 500,
+                      }}
+                    >
+                      {s.label}
+                    </span>
+                    <div
+                      style={{
                         width: 6,
                         height: 6,
                         borderRadius: "50%",
-                        backgroundColor: COLORS.emerald,
-                        boxShadow: "0 0 8px #34D399",
-                      }}
-                    />
-                    ULTRA · 120Hz · 65³ P3
-                  </div>
-                  <div
-                    style={{
-                      padding: "6px 11px",
-                      borderRadius: 999,
-                      background: "rgba(8, 14, 24, 0.56)",
-                      border: "1px solid rgba(255,255,255,0.14)",
-                      fontFamily: FONTS.mono,
-                      fontSize: 11,
-                      color: "#E2E8F0",
-                    }}
-                  >
-                    35mm · f/1.4
-                  </div>
-                </div>
-
-                {/* Rule-of-Thirds Fine Optical Grid */}
-                <svg
-                  style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }}
-                  viewBox="0 0 400 840"
-                >
-                  <line x1="133" y1="95" x2="133" y2="680" stroke="rgba(255,255,255,0.14)" strokeWidth="0.8" />
-                  <line x1="266" y1="95" x2="266" y2="680" stroke="rgba(255,255,255,0.14)" strokeWidth="0.8" />
-                  <line x1="0" y1="290" x2="400" y2="290" stroke="rgba(255,255,255,0.14)" strokeWidth="0.8" />
-                  <line x1="0" y1="485" x2="400" y2="485" stroke="rgba(255,255,255,0.14)" strokeWidth="0.8" />
-
-                  {/* Golden Composition Anchor Target */}
-                  <g transform="translate(208, 388)">
-                    <circle
-                      r={isOptimal ? 20 * lockPulse : 16}
-                      fill={isOptimal ? "rgba(52, 211, 153, 0.18)" : "rgba(56, 189, 248, 0.14)"}
-                      stroke={isOptimal ? COLORS.emerald : COLORS.cyan}
-                      strokeWidth="2"
-                    />
-                    <circle r="4" fill={isOptimal ? COLORS.emerald : COLORS.cyanBright} />
-                  </g>
-
-                  {/* Dynamic Guide Vector from Subject Center to Anchor */}
-                  {!isOptimal && (
-                    <line
-                      x1={206 + subjectOffsetX}
-                      y1={392 + subjectOffsetY}
-                      x2={208}
-                      y2={388}
-                      stroke="rgba(56, 189, 248, 0.85)"
-                      strokeWidth="2"
-                      strokeDasharray="4 4"
-                    />
-                  )}
-                </svg>
-
-                {/* 120Hz Liquid Glass Subject Tracking Box */}
-                <div
-                  style={{
-                    position: "absolute",
-                    left: 136 + subjectOffsetX,
-                    top: 256 + subjectOffsetY,
-                    width: 156,
-                    height: 360,
-                    borderRadius: 18,
-                    border: `2px solid ${isOptimal ? COLORS.emerald : COLORS.cyan}`,
-                    boxShadow: isOptimal
-                      ? "0 0 28px rgba(52, 211, 153, 0.45), inset 0 0 18px rgba(52, 211, 153, 0.12)"
-                      : "0 0 22px rgba(56, 189, 248, 0.35), inset 0 0 12px rgba(56, 189, 248, 0.10)",
-                    transition: "none",
-                  }}
-                >
-                  {/* Floating DINOv2 Lock Badge */}
-                  <div
-                    style={{
-                      position: "absolute",
-                      top: -30,
-                      left: 0,
-                      padding: "4px 10px",
-                      borderRadius: 8,
-                      background: isOptimal
-                        ? "rgba(6, 78, 59, 0.88)"
-                        : "rgba(12, 25, 42, 0.84)",
-                      border: `1px solid ${isOptimal ? COLORS.emerald : COLORS.cyan}`,
-                      fontFamily: FONTS.mono,
-                      fontSize: 10.5,
-                      color: "#FFFFFF",
-                      whiteSpace: "nowrap",
-                      letterSpacing: "0.06em",
-                    }}
-                  >
-                    {isLocked ? `DINOv2 · ${similarityPct}% LOCK` : "YOLO11x · PERSON"}
-                  </div>
-                </div>
-
-                {/* Optimal Composition Floating Liquid Glass Pill */}
-                <div
-                  style={{
-                    position: "absolute",
-                    top: 104,
-                    left: "50%",
-                    transform: `translateX(-50%) scale(${isOptimal ? 1 : 0.92})`,
-                    opacity: interpolate(frame, [238, 258], [0, 1], {
-                      extrapolateLeft: "clamp",
-                      extrapolateRight: "clamp",
-                    }),
-                    padding: "7px 16px",
-                    borderRadius: 999,
-                    background: "rgba(6, 78, 59, 0.78)",
-                    border: "1px solid rgba(52, 211, 153, 0.65)",
-                    backdropFilter: "blur(16px)",
-                    color: "#ECFDF5",
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    letterSpacing: "0.08em",
-                    boxShadow: "0 8px 24px rgba(16, 185, 129, 0.35)",
-                  }}
-                >
-                  ✦ 构图完美 · OPTIMAL
-                </div>
-
-                {/* Bottom Camera Control Deck */}
-                <div
-                  style={{
-                    position: "absolute",
-                    bottom: 0,
-                    left: 0,
-                    right: 0,
-                    height: 158,
-                    background:
-                      "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(4,8,14,0.88) 38%, rgba(4,8,14,0.98) 100%)",
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "flex-end",
-                    paddingBottom: 24,
-                    gap: 14,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: "flex",
-                      gap: 18,
-                      fontFamily: FONTS.mono,
-                      fontSize: 11,
-                      color: "rgba(255,255,255,0.55)",
-                    }}
-                  >
-                    <span>0.5×</span>
-                    <span style={{ color: COLORS.cyanBright, fontWeight: 700 }}>1×</span>
-                    <span>2×</span>
-                    <span>3×</span>
-                  </div>
-
-                  {/* Titanium Shutter Button */}
-                  <div
-                    style={{
-                      width: 68,
-                      height: 68,
-                      borderRadius: "50%",
-                      border: "3px solid rgba(255,255,255,0.88)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      transform: `scale(${shutterBtnScale})`,
-                    }}
-                  >
-                    <div
-                      style={{
-                        width: 54,
-                        height: 54,
-                        borderRadius: "50%",
-                        background: "linear-gradient(180deg, #FFFFFF, #CBD5E1)",
+                        backgroundColor: COLORS.iceCore,
                       }}
                     />
                   </div>
+                  <div
+                    style={{
+                      fontFamily: FONTS.mono,
+                      fontSize: 34,
+                      fontWeight: 700,
+                      color: COLORS.inkPrimary,
+                      letterSpacing: "-0.02em",
+                    }}
+                  >
+                    {s.value}
+                  </div>
+                  <div
+                    style={{
+                      fontFamily: FONTS.sans,
+                      fontSize: 13.5,
+                      color: COLORS.inkSecondary,
+                    }}
+                  >
+                    {s.sub}
+                  </div>
                 </div>
-
-                {/* Optical Shutter Flash */}
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    backgroundColor: "#FFFFFF",
-                    opacity: shutterFlash,
-                    pointerEvents: "none",
-                  }}
-                />
-              </div>
-            </IPhoneFrame>
+              );
+            })}
           </div>
         </div>
       </AbsoluteFill>

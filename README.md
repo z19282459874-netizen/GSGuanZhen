@@ -56,7 +56,7 @@ Built on a **12-Model 3-Track Hyperion CoreML architecture** (`YOLO11x` + `DINOv
   </a>
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/download/v8.0.0/GSFrame-v8.0-Keynote-1080p60.mp4">
-      <strong>▶ Download / Watch Full 1080p 60fps Keynote Film with Sound (55s · 20.2 MB MP4)</strong>
+      <strong>▶ Download / Watch Full 1080p 60fps Keynote Film with Sound (90s · 10-Act Silver Ceramic × Darkroom Edition · 41.7 MB MP4)</strong>
     </a>
     <br />
     <sub>Rendered programmatically via our open-source <a href="./promo-video">Remotion Keynote Studio</a> (supports 1080p60 &amp; 4K60 master export).</sub>

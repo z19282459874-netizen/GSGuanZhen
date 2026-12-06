@@ -1,371 +1,322 @@
+#!/usr/bin/env python3
 """
-GS Frame v8.0 Keynote Film — Procedural 48kHz Stereo Sound Design & Foley Engine
-Synthesizes an Apple-Keynote-style minimalist electronic score synchronized to exact video timestamps:
-- Deep warm sub-bass & soft sidechain pulse
-- Crystalline FM glass plucks & subtle rhythmic ticks (112 BPM)
-- Lush evolving ambient pads (C minor / Eb major)
-- Frame-accurate foley: aperture iris, titanium whooshes, DINOv2 lock chime,
-  bento-grid haptic snaps, and authentic mechanical camera shutter acoustics.
+Synthesizes a 90.0s 48kHz 16-bit Stereo Apple-Keynote score + frame-synced mechanical foley
+for GS Frame v8.0 (Silver Ceramic Gallery x Obsidian Optical Darkroom, 5,400 frames @ 60fps).
+Zero external dependencies (pure Python standard library).
 """
+
+import array
 import math
 import os
 import random
-import struct
 import wave
 
-SAMPLE_RATE = 48000
-DURATION = 55.0
-NUM_SAMPLES = int(SAMPLE_RATE * DURATION)
-BPM = 112.0
-BEAT = 60.0 / BPM
+SR = 48000
+DURATION = 90.0
+N = int(SR * DURATION)
+TWO_PI = 2.0 * math.pi
 
 
-def clamp(v: float, lo: float = -1.0, hi: float = 1.0) -> float:
-    return lo if v < lo else (hi if v > hi else v)
+def add_event(buf_l: array.array, buf_r: array.array, start_s: float, ev_l, ev_r):
+    i0 = int(start_s * SR)
+    m = len(ev_l)
+    if i0 >= N or i0 + m <= 0:
+        return
+    j0 = max(0, -i0)
+    j1 = min(m, N - i0)
+    for j in range(j0, j1):
+        idx = i0 + j
+        buf_l[idx] += ev_l[j]
+        buf_r[idx] += ev_r[j]
 
 
-def soft_clip(x: float) -> float:
-    return math.tanh(x)
-
-
-def add_stereo(buf_l, buf_r, start_sec: float, samples_l, samples_r=None, gain: float = 1.0):
-    if samples_r is None:
-        samples_r = samples_l
-    idx0 = int(start_sec * SAMPLE_RATE)
-    n = len(samples_l)
-    for i in range(n):
-        idx = idx0 + i
-        if 0 <= idx < NUM_SAMPLES:
-            buf_l[idx] += samples_l[i] * gain
-            buf_r[idx] += samples_r[i] * gain
-
-
-def synth_kick(dur: float = 0.28, f0: float = 115.0, f1: float = 42.0):
-    n = int(dur * SAMPLE_RATE)
-    out = [0.0] * n
-    phase = 0.0
-    for i in range(n):
-        t = i / SAMPLE_RATE
-        freq = f1 + (f0 - f1) * math.exp(-t * 28.0)
-        phase += 2.0 * math.pi * freq / SAMPLE_RATE
-        env = math.exp(-t * 11.5) * (1.0 - math.exp(-t * 500.0))
-        click = math.sin(2.0 * math.pi * 1600.0 * t) * math.exp(-t * 220.0) * 0.14
-        out[i] = soft_clip((math.sin(phase) * 1.15 + click) * env)
-    return out
-
-
-def synth_rim_tick(dur: float = 0.055, freq: float = 1850.0, pan: float = 0.0):
-    n = int(dur * SAMPLE_RATE)
-    l, r = [0.0] * n, [0.0] * n
-    gl = math.sqrt(0.5 * (1.0 - pan))
-    gr = math.sqrt(0.5 * (1.0 + pan))
-    rng = random.Random(int(freq * 100))
-    for i in range(n):
-        t = i / SAMPLE_RATE
-        env = math.exp(-t * 85.0)
-        tone = math.sin(2.0 * math.pi * freq * t) * 0.65 + math.sin(2.0 * math.pi * freq * 2.41 * t) * 0.22
-        noise = (rng.random() * 2.0 - 1.0) * math.exp(-t * 240.0) * 0.35
-        s = (tone + noise) * env
-        l[i] = s * gl
-        r[i] = s * gr
-    return l, r
-
-
-def synth_glass_pluck(freq: float, dur: float = 1.4, pan: float = 0.0, brightness: float = 1.0):
-    n = int(dur * SAMPLE_RATE)
-    l, r = [0.0] * n, [0.0] * n
-    gl = math.sqrt(0.5 * (1.0 - pan))
-    gr = math.sqrt(0.5 * (1.0 + pan))
-    for i in range(n):
-        t = i / SAMPLE_RATE
-        attack = 1.0 - math.exp(-t * 320.0)
-        decay = math.exp(-t * 3.1)
-        mod_env = math.exp(-t * 9.5) * brightness
-        mod = math.sin(2.0 * math.pi * freq * 2.0 * t) * (1.4 * mod_env)
-        carrier = math.sin(2.0 * math.pi * freq * t + mod)
-        overtone = math.sin(2.0 * math.pi * freq * 3.0 * t) * 0.16 * math.exp(-t * 7.0) * brightness
-        s = (carrier * 0.78 + overtone) * attack * decay
-        l[i] = s * gl
-        r[i] = s * gr
-    return l, r
-
-
-def synth_shutter_click():
-    """Authentic mechanical rangefinder / titanium leaf shutter click (two-stage crisp transient)."""
-    dur = 0.22
-    n = int(dur * SAMPLE_RATE)
-    l, r = [0.0] * n, [0.0] * n
-    rng = random.Random(8008)
-    for i in range(n):
-        t = i / SAMPLE_RATE
-        # Stage 1: Front curtain release (t=0.0s)
-        e1 = math.exp(-t * 160.0)
-        s1 = (
-            math.sin(2.0 * math.pi * 2450.0 * t) * 0.45
-            + math.sin(2.0 * math.pi * 4120.0 * t) * 0.25
-            + (rng.random() * 2.0 - 1.0) * 0.55
-        ) * e1
-        # Stage 2: Rear curtain damped stop (t=0.032s)
-        s2 = 0.0
-        if t >= 0.032:
-            t2 = t - 0.032
-            e2 = math.exp(-t2 * 135.0)
-            s2 = (
-                math.sin(2.0 * math.pi * 1480.0 * t2) * 0.50
-                + math.sin(2.0 * math.pi * 760.0 * t2) * 0.35
-                + (rng.random() * 2.0 - 1.0) * 0.40
-            ) * e2
-        # Subtle metallic chassis resonance
-        res = math.sin(2.0 * math.pi * 310.0 * t) * math.exp(-t * 36.0) * 0.18
-        sig = soft_clip((s1 * 0.95 + s2 * 0.85 + res) * 1.15)
-        l[i] = sig * 0.96
-        r[i] = sig * 1.00
-    return l, r
-
-
-def synth_whoosh(dur: float = 0.95, f_start: float = 160.0, f_end: float = 980.0, pan_sweep: float = 0.45):
-    n = int(dur * SAMPLE_RATE)
-    l, r = [0.0] * n, [0.0] * n
-    rng = random.Random(int(dur * 1000 + f_start))
-    lp = 0.0
-    bp = 0.0
-    for i in range(n):
-        t = i / SAMPLE_RATE
-        u = t / dur
-        env = math.sin(math.pi * u) ** 1.6
-        cutoff = f_start + (f_end - f_start) * (math.sin(math.pi * u) ** 1.1)
-        alpha = min(0.95, 2.0 * math.pi * cutoff / SAMPLE_RATE)
-        noise = rng.random() * 2.0 - 1.0
-        lp += alpha * (noise - lp)
-        bp += alpha * 0.45 * (lp - bp)
-        sub = math.sin(2.0 * math.pi * (55.0 + 40.0 * u) * t) * 0.25
-        sig = ((lp - bp) * 0.85 + sub) * env
-        pan = -pan_sweep + 2.0 * pan_sweep * u
-        l[i] = sig * math.sqrt(0.5 * (1.0 - pan))
-        r[i] = sig * math.sqrt(0.5 * (1.0 + pan))
-    return l, r
-
-
-def synth_chime(freqs, dur: float = 0.85):
-    n = int(dur * SAMPLE_RATE)
-    l, r = [0.0] * n, [0.0] * n
+def synth_pad_chord(freqs, dur_s: float, amp: float, dark: bool = False):
+    """Lush detuned glass-pad chord with smooth cosine attack/release."""
+    m = int(dur_s * SR)
+    l = [0.0] * m
+    r = [0.0] * m
+    atk = min(1.4, dur_s * 0.28)
+    rel = min(1.6, dur_s * 0.30)
+    atk_n = max(1, int(atk * SR))
+    rel_n = max(1, int(rel * SR))
+    inv_sr = 1.0 / SR
+    n_f = max(1, len(freqs))
+    # Precompute stereo harmonic pairs
+    voices = []
     for k, f in enumerate(freqs):
-        offset = int(k * 0.075 * SAMPLE_RATE)
-        pan = -0.25 if k % 2 == 0 else 0.25
-        gl = math.sqrt(0.5 * (1.0 - pan))
-        gr = math.sqrt(0.5 * (1.0 + pan))
-        for i in range(offset, n):
-            t = (i - offset) / SAMPLE_RATE
-            env = (1.0 - math.exp(-t * 280.0)) * math.exp(-t * 4.5)
-            s = (math.sin(2.0 * math.pi * f * t) * 0.7 + math.sin(2.0 * math.pi * f * 2.0 * t) * 0.22) * env
-            l[i] += s * gl
-            r[i] += s * gr
-    return l, r
+        pan = 0.36 + 0.28 * (k / max(1, n_f - 1))
+        gl = math.cos(pan * math.pi * 0.5)
+        gr = math.sin(pan * math.pi * 0.5)
+        voices.append((f * 0.9985 * TWO_PI, f * 1.0015 * TWO_PI, f * 2.0 * TWO_PI, gl, gr))
 
+    harm2 = 0.08 if dark else 0.16
+    scale = amp / (n_f ** 0.72)
 
-def synth_pad_chord(freqs, dur: float, fade_in: float = 1.2, fade_out: float = 1.5):
-    n = int(dur * SAMPLE_RATE)
-    l, r = [0.0] * n, [0.0] * n
-    for idx, f in enumerate(freqs):
-        detune_l = f * (1.0 - 0.0022 * (idx % 2 + 1))
-        detune_r = f * (1.0 + 0.0024 * (idx % 2 + 1))
-        for i in range(n):
-            t = i / SAMPLE_RATE
+    for i in range(m):
+        t = i * inv_sr
+        if i < atk_n:
+            env = 0.5 - 0.5 * math.cos(math.pi * i / atk_n)
+        elif i > m - rel_n:
+            env = 0.5 - 0.5 * math.cos(math.pi * (m - i) / rel_n)
+        else:
             env = 1.0
-            if t < fade_in:
-                env *= 0.5 - 0.5 * math.cos(math.pi * t / fade_in)
-            if t > dur - fade_out:
-                rem = max(0.0, dur - t)
-                env *= 0.5 - 0.5 * math.cos(math.pi * rem / fade_out)
-            shimmer = 0.88 + 0.12 * math.sin(2.0 * math.pi * (0.28 + idx * 0.07) * t)
-            sl = (math.sin(2.0 * math.pi * detune_l * t) + 0.22 * math.sin(2.0 * math.pi * detune_l * 2.0 * t)) * shimmer
-            sr = (math.sin(2.0 * math.pi * detune_r * t) + 0.22 * math.sin(2.0 * math.pi * detune_r * 2.0 * t)) * shimmer
-            l[i] += sl * env / len(freqs)
-            r[i] += sr * env / len(freqs)
+        shimmer = 0.92 + 0.08 * math.sin(TWO_PI * 0.35 * t)
+        g = scale * env * shimmer
+        sl = 0.0
+        sr_v = 0.0
+        for w1, w2, w3, gl, gr in voices:
+            s1 = math.sin(w1 * t)
+            s2 = math.sin(w2 * t)
+            s3 = math.sin(w3 * t) * harm2
+            sl += (s1 + s3) * gl
+            sr_v += (s2 + s3) * gr
+        l[i] = sl * g
+        r[i] = sr_v * g
     return l, r
 
 
-def synth_sub_bass_note(freq: float, dur: float):
-    n = int(dur * SAMPLE_RATE)
-    out = [0.0] * n
-    for i in range(n):
-        t = i / SAMPLE_RATE
-        attack = 1.0 - math.exp(-t * 35.0)
-        release = 1.0 if t < dur - 0.18 else max(0.0, (dur - t) / 0.18)
-        # subtle rhythmic sidechain ducking on quarter notes
-        beat_pos = (t % BEAT) / BEAT
-        duck = 0.65 + 0.35 * min(1.0, beat_pos * 3.2)
-        s = math.sin(2.0 * math.pi * freq * t) * 0.85 + math.sin(2.0 * math.pi * freq * 2.0 * t) * 0.15
-        out[i] = s * attack * release * duck
-    return out
+def synth_glass_pluck(freq: float, dur_s: float, amp: float, pan: float = 0.5):
+    """Crisp crystalline FM glass pluck (Apple Industrial Design signature timbre)."""
+    m = int(dur_s * SR)
+    l = [0.0] * m
+    r = [0.0] * m
+    gl = math.cos(pan * math.pi * 0.5) * amp
+    gr = math.sin(pan * math.pi * 0.5) * amp
+    w = freq * TWO_PI
+    wm = freq * 3.0 * TWO_PI
+    inv_sr = 1.0 / SR
+    for i in range(m):
+        t = i * inv_sr
+        atk = min(1.0, t / 0.0045)
+        dec = math.exp(-t * 5.2)
+        mod = math.exp(-t * 14.0) * 1.35 * math.sin(wm * t)
+        v = (math.sin(w * t + mod) + 0.22 * math.sin(2.0 * w * t) * math.exp(-t * 9.0)) * atk * dec
+        l[i] = v * gl
+        r[i] = v * gr
+    return l, r
 
 
-def apply_simple_reverb(buf_l, buf_r, mix: float = 0.18):
-    delays = [int(SAMPLE_RATE * d) for d in (0.043, 0.079, 0.127, 0.191)]
-    gains = [0.42, 0.31, 0.22, 0.15]
-    wet_l = [0.0] * NUM_SAMPLES
-    wet_r = [0.0] * NUM_SAMPLES
-    for d, g in zip(delays, gains):
-        for i in range(d, NUM_SAMPLES):
-            wet_l[i] += buf_r[i - d] * g
-            wet_r[i] += buf_l[i - d] * g
-    for i in range(NUM_SAMPLES):
-        buf_l[i] = buf_l[i] * (1.0 - mix * 0.35) + wet_l[i] * mix
-        buf_r[i] = buf_r[i] * (1.0 - mix * 0.35) + wet_r[i] * mix
+def synth_soft_kick(amp: float = 0.28):
+    """Subtle, tight Apple-Keynote sub-kick pulse."""
+    dur_s = 0.28
+    m = int(dur_s * SR)
+    l = [0.0] * m
+    inv_sr = 1.0 / SR
+    phase = 0.0
+    for i in range(m):
+        t = i * inv_sr
+        f = 44.0 + 78.0 * math.exp(-t * 28.0)
+        phase += TWO_PI * f * inv_sr
+        env = min(1.0, t / 0.003) * math.exp(-t * 11.5)
+        l[i] = math.sin(phase) * env * amp
+    return l, l
+
+
+def synth_tick(freq: float = 2400.0, amp: float = 0.14, pan: float = 0.5):
+    """Tactile Apple CoreHaptics glass tick / dial click."""
+    dur_s = 0.045
+    m = int(dur_s * SR)
+    l = [0.0] * m
+    r = [0.0] * m
+    gl = math.cos(pan * math.pi * 0.5) * amp
+    gr = math.sin(pan * math.pi * 0.5) * amp
+    w1 = freq * TWO_PI
+    w2 = freq * 1.52 * TWO_PI
+    inv_sr = 1.0 / SR
+    for i in range(m):
+        t = i * inv_sr
+        env = min(1.0, t / 0.0012) * math.exp(-t * 95.0)
+        v = (0.72 * math.sin(w1 * t) + 0.28 * math.sin(w2 * t)) * env
+        l[i] = v * gl
+        r[i] = v * gr
+    return l, r
+
+
+def synth_shutter(amp: float = 0.44):
+    """Precision mechanical Leica/Apple leaf-shutter double-curtain click."""
+    dur_s = 0.14
+    m = int(dur_s * SR)
+    l = [0.0] * m
+    r = [0.0] * m
+    rng = random.Random(8080)
+    inv_sr = 1.0 / SR
+    for i in range(m):
+        t = i * inv_sr
+        n = rng.uniform(-1.0, 1.0)
+        # Curtain 1 (0ms) + mechanical thud + Curtain 2 (32ms)
+        e1 = math.exp(-t * 165.0)
+        thud = math.sin(TWO_PI * 195.0 * t) * math.exp(-t * 85.0) * 0.55
+        t2 = t - 0.032
+        e2 = math.exp(-t2 * 210.0) if t2 >= 0 else 0.0
+        click1 = (n * 0.58 + math.sin(TWO_PI * 3200.0 * t) * 0.42) * e1
+        click2 = (n * 0.45 + math.sin(TWO_PI * 4100.0 * max(0.0, t2)) * 0.35) * e2
+        v = (click1 + thud + click2 * 0.72) * amp
+        l[i] = v * 0.96
+        r[i] = v * 1.04
+    return l, r
+
+
+def synth_swell(dur_s: float, f0: float, f1: float, amp: float):
+    """Smooth crystalline riser / eclipse transition swell."""
+    m = int(dur_s * SR)
+    l = [0.0] * m
+    r = [0.0] * m
+    inv_sr = 1.0 / SR
+    p1 = 0.0
+    p2 = 0.0
+    for i in range(m):
+        u = i / max(1, m - 1)
+        f = f0 + (f1 - f0) * (u * u * (3 - 2 * u))
+        p1 += TWO_PI * f * inv_sr
+        p2 += TWO_PI * (f * 1.004) * inv_sr
+        env = math.sin(math.pi * u) ** 1.6
+        l[i] = (math.sin(p1) + 0.3 * math.sin(2.0 * p1)) * env * amp
+        r[i] = (math.sin(p2) + 0.3 * math.sin(2.0 * p2)) * env * amp
+    return l, r
 
 
 def main():
-    buf_l = [0.0] * NUM_SAMPLES
-    buf_r = [0.0] * NUM_SAMPLES
+    out_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "public",
+        "assets",
+        "keynote-score.wav",
+    )
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    # 1. Lush Atmospheric Pad Progression (C minor / Abmaj7 / Eb / Gm9 — Apple Keynote cinema harmony)
+    buf_l = array.array("f", [0.0]) * N
+    buf_r = array.array("f", [0.0]) * N
+
+    # Harmonic progression in D major / B minor (Radiant Silver Gallery <-> Warm Obsidian Darkroom)
     chords = [
-        (0.0, 6.2, [130.81, 196.00, 293.66, 311.13], 0.22),       # Cm9 Awakening
-        (5.5, 8.8, [130.81, 196.00, 233.08, 311.13, 392.00], 0.26),  # Cm7 Hardware Rise
-        (13.5, 8.2, [103.83, 155.56, 207.65, 293.66, 392.00], 0.25), # Abmaj7#11 Neural Engine
-        (21.0, 8.8, [155.56, 233.08, 293.66, 392.00, 466.16], 0.29), # Ebmaj9 65^3 LUT Bloom
-        (29.0, 8.2, [116.54, 174.61, 233.08, 293.66, 349.23], 0.24), # Bbadd9 Depth Bokeh
-        (36.5, 7.2, [103.83, 155.56, 233.08, 311.13, 466.16], 0.30), # Abmaj9 Native Landscape
-        (43.0, 7.2, [130.81, 196.00, 233.08, 311.13, 392.00], 0.28), # Cm9 Bento Grid Finale
-        (49.5, 4.9, [130.81, 196.00, 261.63, 392.00], 0.26),         # C5 Pure Resolution
+        # Silver Gallery opening (0s - 37.5s)
+        (0.0, 9.2, [146.83, 220.00, 277.18, 329.63, 440.00], 0.22, False),   # Dmaj9
+        (8.4, 10.6, [123.47, 185.00, 220.00, 293.66, 369.99], 0.21, False),  # Bm9
+        (18.2, 10.4, [98.00, 146.83, 196.00, 246.94, 329.63], 0.22, False),  # Gmaj9
+        (27.8, 10.2, [110.00, 164.81, 220.00, 277.18, 329.63], 0.21, False), # A6/9
+        # Optical Darkroom chapter (37.5s - 67.5s) — deeper, warmer sub-anchored voicings
+        (37.2, 11.4, [73.42, 146.83, 220.00, 277.18, 369.99], 0.24, True),   # Dmaj9 dark
+        (47.8, 10.8, [61.74, 123.47, 185.00, 293.66, 369.99], 0.23, True),   # Bm9 dark
+        (57.8, 10.2, [82.41, 164.81, 246.94, 293.66, 369.99], 0.23, True),   # Em9 dark
+        # Silver Gallery Dawn & Grand Finale (67.0s - 90.0s)
+        (67.2, 9.4, [98.00, 196.00, 246.94, 329.63, 440.00], 0.23, False),   # Gmaj9 bright
+        (75.8, 8.8, [110.00, 220.00, 277.18, 329.63, 493.88], 0.24, False),  # A9sus
+        (83.6, 6.2, [146.83, 220.00, 293.66, 369.99, 554.37], 0.25, False),  # Dmaj9 resolution
     ]
-    for start, dur, notes, g in chords:
-        pl, pr = synth_pad_chord(notes, dur, fade_in=1.1, fade_out=1.6)
-        add_stereo(buf_l, buf_r, start, pl, pr, gain=g)
 
-    # 2. Deep Sub-Bass Spine (Act 2 through Act 7)
-    bass_lines = [
-        (5.5, 4.0, 65.41),   # C2
-        (9.5, 4.0, 65.41),   # C2
-        (13.5, 4.0, 51.91),  # Ab1
-        (17.5, 3.5, 58.27),  # Bb1
-        (21.0, 4.0, 77.78),  # Eb2
-        (25.0, 4.0, 65.41),  # C2
-        (29.0, 4.0, 58.27),  # Bb1
-        (33.0, 3.5, 49.00),  # G1
-        (36.5, 3.5, 51.91),  # Ab1
-        (40.0, 3.0, 58.27),  # Bb1
-        (43.0, 3.5, 65.41),  # C2
-        (46.5, 3.0, 65.41),  # C2
-        (49.5, 3.2, 65.41),  # C2 Resolve
-    ]
-    for start, dur, freq in bass_lines:
-        sub = synth_sub_bass_note(freq, dur)
-        add_stereo(buf_l, buf_r, start, sub, sub, gain=0.28)
+    for start_s, dur_s, freqs, amp, dark in chords:
+        ev_l, ev_r = synth_pad_chord(freqs, dur_s, amp, dark=dark)
+        add_event(buf_l, buf_r, start_s, ev_l, ev_r)
 
-    # 3. Minimalist Apple-Keynote Percussion Pulse (Kick + Precision Glass Rim Ticks)
-    kick = synth_kick()
-    t = 5.5
+    # Subtle 108 BPM heartbeat pulse across active kinetic acts (9.0s -> 83.2s)
+    beat = 60.0 / 108.0
+    kick_l, kick_r = synth_soft_kick(0.22)
+    hat_l, hat_r = synth_tick(5800.0, 0.045, 0.56)
+
+    t = 9.0
     step = 0
-    while t < 49.4:
-        # Four-on-the-floor gentle pulse during kinetic sections, sparse during Act 5 bokeh
-        in_bokeh = 29.0 <= t < 35.5
-        if not in_bokeh and (step % 4 == 0 or (step % 8 == 6 and 13.5 <= t < 29.0)):
-            add_stereo(buf_l, buf_r, t, kick, kick, gain=0.34 if t < 43.0 else 0.40)
-        # Crisp high-precision clockwork micro-ticks on off-beats
-        if step % 2 == 1:
-            pan = -0.35 if (step // 2) % 2 == 0 else 0.35
-            tl, tr = synth_rim_tick(freq=2100.0 if step % 4 == 1 else 2650.0, pan=pan)
-            add_stereo(buf_l, buf_r, t, tl, tr, gain=0.11 if not in_bokeh else 0.06)
-        t += BEAT / 2.0
+    while t < 83.2:
+        # Pause briefly at the Act 4->5 eclipse breath (36.8s - 37.8s)
+        if not (36.8 <= t <= 37.8):
+            if step % 2 == 0:
+                add_event(buf_l, buf_r, t, kick_l, kick_r)
+            if step % 2 == 1:
+                add_event(buf_l, buf_r, t, hat_l, hat_r)
+        t += beat * 0.5
         step += 1
 
-    # 4. Crystalline FM Glass Arpeggio Motif (Signature Apple industrial precision)
-    arp_scale = [523.25, 622.25, 783.99, 932.33, 1046.50, 783.99, 622.25, 587.33]  # C5 Eb5 G5 Bb5 C6 G5 Eb5 D5
-    arp_t = 1.2
-    idx = 0
-    while arp_t < 49.0:
-        # Skip a breath right before Act 8 resolve
-        if not (48.4 <= arp_t < 49.5):
-            note = arp_scale[idx % len(arp_scale)]
-            if 21.0 <= arp_t < 29.0:
-                note *= 1.1892  # lift brightness on 65^3 LUT scene
-            pan = math.sin(idx * 0.9) * 0.55
-            gain = 0.085 if arp_t < 5.5 else (0.125 if arp_t < 43.0 else 0.145)
-            pl, pr = synth_glass_pluck(note, dur=1.2, pan=pan, brightness=0.85 if arp_t < 21.0 else 1.2)
-            add_stereo(buf_l, buf_r, arp_t, pl, pr, gain=gain)
-            # Subtle stereo echo
-            add_stereo(buf_l, buf_r, arp_t + BEAT * 0.75, pr, pl, gain=gain * 0.32)
-        arp_t += BEAT * (1.0 if arp_t < 13.5 else 0.5)
-        idx += 1
+    # Crystalline minimalist arpeggio notes in Silver Gallery & Darkroom highlights
+    arp_scale = [587.33, 659.25, 739.99, 880.00, 1108.73, 1174.66]  # D5 E5 F#5 A5 C#6 D6
+    arp_windows = [
+        (2.4, 7.2, 0.065),
+        (19.2, 26.8, 0.075),
+        (39.0, 46.8, 0.060),
+        (69.5, 75.2, 0.070),
+        (76.6, 83.0, 0.078),
+    ]
+    pluck_cache = {}
+    for w_start, w_end, amp in arp_windows:
+        tt = w_start
+        idx = 0
+        while tt < w_end:
+            f = arp_scale[idx % len(arp_scale)]
+            pan = 0.25 + 0.50 * ((idx % 4) / 3.0)
+            key = (f, round(amp, 3), round(pan, 2))
+            if key not in pluck_cache:
+                pluck_cache[key] = synth_glass_pluck(f, 0.85, amp, pan)
+            add_event(buf_l, buf_r, tt, *pluck_cache[key])
+            tt += beat * 0.5
+            idx += 1
 
-    # 5. Frame-Accurate Apple Keynote Foley & Acoustic Accents
-    shutter_l, shutter_r = synth_shutter_click()
+    # --- FRAME-SYNCED MECHANICAL & OPTICAL FOLEY CUES ---
+    # Act 1: Focal pearl crystal chime (2.08s) + light hairline whoosh (2.60s)
+    add_event(buf_l, buf_r, 2.08, *synth_glass_pluck(1174.66, 1.4, 0.14, 0.62))
+    add_event(buf_l, buf_r, 2.55, *synth_swell(1.6, 220.0, 660.0, 0.07))
 
-    # Act 1: 0.35s Optical Aperture Awakening
-    wl, wr = synth_whoosh(1.4, 110.0, 520.0, 0.3)
-    add_stereo(buf_l, buf_r, 0.25, wl, wr, gain=0.22)
-    cl, cr = synth_chime([523.25, 783.99], dur=1.1)
-    add_stereo(buf_l, buf_r, 1.35, cl, cr, gain=0.14)
+    # Act 2: DINOv2 precision lock chime (12.25s) + Mechanical shutter click (15.80s)
+    add_event(buf_l, buf_r, 12.25, *synth_glass_pluck(1318.51, 0.9, 0.13, 0.45))
+    add_event(buf_l, buf_r, 12.37, *synth_glass_pluck(1760.00, 1.0, 0.11, 0.55))
+    shutter_l, shutter_r = synth_shutter(0.42)
+    add_event(buf_l, buf_r, 15.80, shutter_l, shutter_r)
 
-    # Act 2: 5.5s Titanium iPhone Rise, 9.6s DINOv2 Lock Chime, 11.7s Optimal Shutter Click
-    wl, wr = synth_whoosh(0.85, 140.0, 820.0, 0.5)
-    add_stereo(buf_l, buf_r, 5.25, wl, wr, gain=0.26)
-    cl, cr = synth_chime([880.0, 1318.51], dur=0.75)
-    add_stereo(buf_l, buf_r, 9.55, cl, cr, gain=0.18)
-    add_stereo(buf_l, buf_r, 11.70, shutter_l, shutter_r, gain=0.68)
+    # Act 4 -> Act 5: Smooth Eclipse sub-bass transition swell (35.8s - 37.8s)
+    add_event(buf_l, buf_r, 35.8, *synth_swell(2.0, 140.0, 62.0, 0.16))
 
-    # Act 3: 13.5s Dive into Hyperion Neural Core
-    wl, wr = synth_whoosh(0.95, 180.0, 1100.0, -0.5)
-    add_stereo(buf_l, buf_r, 13.25, wl, wr, gain=0.28)
+    # Act 5: LUT blade crystalline shimmer (38.3s)
+    add_event(buf_l, buf_r, 38.3, *synth_swell(2.4, 330.0, 880.0, 0.06))
 
-    # Act 4: 21.0s 65^3 Hardware LUT Glass Curtain Wipe
-    wl, wr = synth_whoosh(1.15, 220.0, 1450.0, 0.65)
-    add_stereo(buf_l, buf_r, 20.85, wl, wr, gain=0.24)
-    cl, cr = synth_chime([622.25, 932.33, 1244.51], dur=1.2)
-    add_stereo(buf_l, buf_r, 23.0, cl, cr, gain=0.15)
+    # Act 6: DepthAnythingV2 scan shimmer (48.6s) + AI Copilot chimes (51.5s, 53.2s)
+    add_event(buf_l, buf_r, 48.6, *synth_swell(2.2, 260.0, 740.0, 0.065))
+    add_event(buf_l, buf_r, 51.50, *synth_tick(2100.0, 0.15, 0.65))
+    add_event(buf_l, buf_r, 53.17, *synth_tick(2600.0, 0.15, 0.68))
 
-    # Act 5: 29.0s Optical Bokeh Focus Glide + Copilot Tap
-    wl, wr = synth_whoosh(0.8, 160.0, 740.0, -0.4)
-    add_stereo(buf_l, buf_r, 28.85, wl, wr, gain=0.22)
-    tl, tr = synth_rim_tick(0.06, 1520.0, 0.2)
-    add_stereo(buf_l, buf_r, 32.8, tl, tr, gain=0.28)
+    # Act 7: 5-Mode dial subtle clicks settling into Night Architecture (59.4s, 60.6s, 61.75s, 62.92s)
+    for k, mt in enumerate([59.42, 60.58, 61.75, 62.92]):
+        add_event(buf_l, buf_r, mt, *synth_tick(1700.0 + k * 240.0, 0.14, 0.4 + k * 0.06))
 
-    # Act 6: 36.5s 90-Degree Zero-Flicker Native Landscape Rotation
-    wl, wr = synth_whoosh(1.05, 150.0, 1020.0, 0.6)
-    add_stereo(buf_l, buf_r, 36.4, wl, wr, gain=0.30)
-    cl, cr = synth_chime([783.99, 1046.50], dur=0.9)
-    add_stereo(buf_l, buf_r, 39.2, cl, cr, gain=0.16)
+    # Act 8: Silver Gallery Dawn lifting swell (67.8s) + 0.0° level lock chime (71.8s)
+    add_event(buf_l, buf_r, 67.8, *synth_swell(2.4, 180.0, 520.0, 0.09))
+    add_event(buf_l, buf_r, 71.83, *synth_glass_pluck(1479.98, 1.1, 0.13, 0.5))
 
-    # Act 7: 43.2s – 45.2s 6 Bento Grid Tile Haptic Pops
-    for b in range(6):
-        bt = 43.20 + b * 0.22
-        tl, tr = synth_rim_tick(0.05, 1300.0 + b * 140.0, -0.45 + b * 0.18)
-        add_stereo(buf_l, buf_r, bt, tl, tr, gain=0.25)
+    # Act 9: 6 Bento Tile Haptic Pops synced to frames 72 + i*14 inside Act 9 (76.0s + (72 + i*14)/60)
+    for i in range(6):
+        bt = 76.0 + (72 + i * 14) / 60.0
+        add_event(buf_l, buf_r, bt, *synth_tick(1950.0 + i * 180.0, 0.17, 0.32 + i * 0.07))
 
-    # Act 8: 49.5s Finale Resolve + 53.35s Final Iconic Mechanical Shutter Click
-    wl, wr = synth_whoosh(1.2, 120.0, 680.0, 0.0)
-    add_stereo(buf_l, buf_r, 49.25, wl, wr, gain=0.28)
-    cl, cr = synth_chime([523.25, 783.99, 1046.50], dur=2.2)
-    add_stereo(buf_l, buf_r, 49.65, cl, cr, gain=0.20)
-    add_stereo(buf_l, buf_r, 53.35, shutter_l, shutter_r, gain=0.72)
+    # Act 10: Icon glass glint chime (85.3s) + Final iconic mechanical leaf-shutter click (88.20s)
+    add_event(buf_l, buf_r, 85.30, *synth_glass_pluck(1760.00, 1.6, 0.13, 0.52))
+    add_event(buf_l, buf_r, 88.20, shutter_l, shutter_r)
 
-    # Subtle spacious hall reverb & mastering limiter
-    apply_simple_reverb(buf_l, buf_r, mix=0.16)
+    # Master soft-limiter & fade-out to pure silence over final 1.2s
+    fade_out_n = int(1.2 * SR)
+    pcm = array.array("h", [0]) * (N * 2)
+    peak = 0.0
+    for i in range(N):
+        a = abs(buf_l[i])
+        b = abs(buf_r[i])
+        if a > peak:
+            peak = a
+        if b > peak:
+            peak = b
+    norm = min(1.0, 0.88 / max(1e-6, peak))
 
-    # Normalize & soft-limit to -1.2 dBFS peak with clean fade-in/out
-    peak = max(max(abs(x) for x in buf_l), max(abs(x) for x in buf_r), 1e-6)
-    target = 0.87 / peak
-    fade_out_samples = int(0.9 * SAMPLE_RATE)
-
-    out_path = os.path.join(os.path.dirname(__file__), "..", "public", "assets", "keynote-score.wav")
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    for i in range(N):
+        g = norm
+        if i > N - fade_out_n:
+            g *= (N - i) / fade_out_n
+        vl = math.tanh(buf_l[i] * g)
+        vr = math.tanh(buf_r[i] * g)
+        pcm[i * 2] = int(max(-32767, min(32767, vl * 32767.0)))
+        pcm[i * 2 + 1] = int(max(-32767, min(32767, vr * 32767.0)))
 
     with wave.open(out_path, "wb") as wf:
         wf.setnchannels(2)
         wf.setsampwidth(2)
-        wf.setframerate(SAMPLE_RATE)
-        frames = bytearray()
-        for i in range(NUM_SAMPLES):
-            fo = 1.0
-            if i > NUM_SAMPLES - fade_out_samples:
-                fo = max(0.0, (NUM_SAMPLES - i) / fade_out_samples)
-            sl = clamp(soft_clip(buf_l[i] * target * 1.12) * fo)
-            sr = clamp(soft_clip(buf_r[i] * target * 1.12) * fo)
-            frames += struct.pack("<hh", int(sl * 32767), int(sr * 32767))
-        wf.writeframes(frames)
+        wf.setframerate(SR)
+        wf.writeframes(pcm.tobytes())
 
-    print(f"AUDIO_READY: {os.path.abspath(out_path)} ({os.path.getsize(out_path) / (1024*1024):.2f} MB)")
+    size_mb = os.path.getsize(out_path) / (1024 * 1024)
+    print(f"Generated 90.0s 48kHz stereo score -> {out_path} ({size_mb:.2f} MB)")
 
 
 if __name__ == "__main__":
