@@ -16,18 +16,17 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v7.0.0%20(Build%2015)-0F172A?style=flat-square&logo=apple&logoColor=38BDF8" alt="Release v7.0.0" />
+      <img src="https://img.shields.io/badge/Release-v8.0.0%20(Build%2016)-0F172A?style=flat-square&logo=apple&logoColor=38BDF8" alt="Release v8.0.0" />
     </a>
-    <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B%20%7C%20Camera%20Control-111827?style=flat-square" alt="Platform" />
-    <img src="https://img.shields.io/badge/Color%20Pipeline-16--bit%20Display%20P3%20%C2%B7%20EXIF-111827?style=flat-square" alt="16-bit Display P3" />
-    <img src="https://img.shields.io/badge/Neural%20Engine-8--Model%20Dual--Track-111827?style=flat-square" alt="8-Model Dual-Track CoreML" />
-    <img src="https://img.shields.io/badge/Color-48%20%C3%97%2033%C2%B3%20%2F%2065%C2%B3%203D%20LUTs-111827?style=flat-square" alt="48 3D LUTs" />
-    <img src="https://img.shields.io/badge/Privacy-100%25%20Offline%20(383%20MB)-064E3B?style=flat-square" alt="100% Offline" />
+    <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B%20%7C%20120Hz%20ProMotion-111827?style=flat-square" alt="Platform" />
+    <img src="https://img.shields.io/badge/Color%20Pipeline-16--bit%20Display%20P3%20%C2%B7%2065%C2%B3%20Metal%20LUT-111827?style=flat-square" alt="16-bit Display P3" />
+    <img src="https://img.shields.io/badge/Neural%20Engine-12--Model%203--Track%20%2B%20DINOv2-111827?style=flat-square" alt="12-Model 3-Track CoreML" />
+    <img src="https://img.shields.io/badge/Privacy-100%25%20Offline%20(848%20MB)-064E3B?style=flat-square" alt="100% Offline" />
     <img src="https://img.shields.io/badge/License-MIT-1F2937?style=flat-square" alt="MIT License" />
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v7.0.0 IPA</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v8.0.0 IPA</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#flagship-capabilities"><strong>Capabilities</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -41,9 +40,9 @@
 
 ## Overview
 
-**GS Frame (`GSGuanZhen`)** is a native iOS computational photography camera engineered from first principles for Apple Silicon. Every neural network, 3D color lattice, physical film grain texture, and mechanical shutter profile is compiled directly into the self-contained **383 MB** application bundle—delivering studio-grade optics, real-time aesthetic guidance, and multi-frame computational imaging with **zero cloud APIs, zero subscriptions, and zero telemetry**.
+**GS Frame (`GSGuanZhen`)** is a native iOS computational photography camera engineered from first principles for Apple Silicon. Every neural network, 3D color lattice, ultra-fine physical film grain plate, and mechanical shutter profile is compiled directly into the self-contained **847.7 MB** application bundle—delivering studio-grade optics, real-time aesthetic guidance, and multi-frame computational imaging with **zero cloud APIs, zero subscriptions, and zero telemetry**.
 
-Built on a **Dual-Track 8-Model CoreML architecture**, a **zero-copy 60 Hz Metal GPU 3D LUT viewfinder**, a **Zero-Glitch Native Landscape Engine**, and an **AI Smart Suite Copilot**, GS Frame bridges precision manual camera hardware with quiet, intelligent on-device assistance.
+Built on a **12-Model 3-Track Hyperion CoreML architecture** (`YOLO11x` + `DINOv2-Small Re-ID` + `DepthAnythingV2-Base 518²` + `DeepLabV3-ResNet101`), a **120 Hz ProMotion Liquid-Glass HUD Interpolator**, a **zero-copy hardware `65³` Metal GPU 3D LUT viewfinder**, a **Zero-Glitch Native Landscape Engine**, and an **AI Smart Suite Copilot**, GS Frame bridges precision manual camera hardware with rock-steady on-device intelligence.
 
 ---
 
@@ -55,7 +54,7 @@ Built on a **Dual-Track 8-Model CoreML architecture**, a **zero-copy 60 Hz Metal
 | :--- | :--- | :--- |
 | **Photo** | 16-bit Linear Display P3 GPU + Full EXIF HEIF/JPEG | 48MP / Apple ProRAW / wide-gamut HEIF & JPEG, 3 optical rendering profiles, skin-tone protection & high-ISO shadow denoise |
 | **Smart HDR** | Sub-Pixel Registered 3-Frame Bracket (`-1.5 / 0 / +1.5 EV`) | Vision translational alignment + dual-scale anti-halo 16-bit Display P3 fusion with zero handheld ghosting |
-| **Aperture Bokeh** | `DepthAnythingV2` Metric Depth + Instance Mask + Specular Orbs | True front-to-back progressive optical bokeh (`f/1.0 – f/5.6`) with circular specular bokeh bloom & crisp foreground edges |
+| **Aperture Bokeh** | `DepthAnythingV2-Base` (518²) + Instance Mask + Specular Orbs | True front-to-back progressive optical bokeh (`f/1.0 – f/5.6`) with razor-sharp hair/foliage edges, circular specular bloom, and automatic RAM unloading |
 | **Slow Shutter** | Handheld Multi-Frame Registration (`Vision` Alignment) | Tripod-free **Silky Water**, **Light Trails**, and **Night Stack** computational long exposures |
 | **AI Burst** | High-Speed Burst + Multi-Metric Quality Scorer | Automatic best-shot selection scoring Laplacian sharpness, eye-openness, and compositional alignment |
 
@@ -71,8 +70,8 @@ Built on a **Dual-Track 8-Model CoreML architecture**, a **zero-copy 60 Hz Metal
 
 ### 4. Master Optics, 16-bit Display P3 Color Science & Zero-Friction Ergonomics
 - **16-bit Linear Display P3 & Three Optical Profiles**: Eliminates harsh smartphone digital oversharpening with three switchable optical finishing profiles (**Organic Optical**, **Crisp Vivid**, **Pure Negative**), intelligent face **skin-tone protection** under stylized LUTs, **high-ISO shadow chroma denoise**, and full **EXIF/GPS/Lens preservation** in HEIF & JPEG exports.
-- **GS Universal Aesthetic Engine & Anti-Jump Lock**: Synthesizes global photographic grammar across 7 compositional paradigms with **ByteTrack** persistent IDs, 60 Hz IMU gyro prediction, and **Casiez One-Euro** adaptive filtering so moving intruders never hijack your locked subject.
-- **Dual-Resolution Cinema Color & Tactile Ergonomics**: Single-pass zero-copy Display P3 Metal shader driving **48 × `33³` live LUTs at 60 fps** (with long-press favorites pinning, inline mix slider, and **Zen Clean Viewfinder Mode**), non-blocking rapid-fire background render queue, **48 × `65³` export LUTs**, **2048×2048 physical silver-halide grain**, optical halation, **4 adaptive watermarks**, and **6 mechanical shutters** with `CoreHaptics`.
+- **GS Universal Aesthetic Engine & DINOv2 Neural Re-ID Lock**: Synthesizes global photographic grammar across 7 compositional paradigms with **ByteTrack** persistent IDs, **DINOv2-Small 384-D dual-prototype visual embeddings** (immutable initial anchor + slow lighting-adaptive prototype), full-frame occlusion re-acquisition, **120 Hz ProMotion Kalman + critically-damped HUD interpolation**, lens-switch anti-fly-box protection, and strict composition rule/target hysteresis.
+- **Hardware `65³` Live Cinema Color & Tactile Ergonomics**: Single-pass zero-copy Display P3 Metal shader binding **48 × `65³` hardware 3D LUTs live in the viewfinder** (8× lattice precision eliminating sky banding, auto-stepping to `33³` under thermal throttling), long-press favorites pinning, inline mix slider, **Zen Clean Viewfinder Mode**, non-blocking rapid-fire capture queue, **3072×3072 physical silver-halide grain plates**, optical halation, **4 adaptive watermarks**, and **6 mechanical shutters** with `CoreHaptics`.
 
 ### 5. True Non-Destructive Offline Ecosystem
 - **Non-Destructive GS Film Roll Studio**: Saves wide-gamut negatives + EXIF alongside every capture—re-develop any photo after shooting by swapping 48 LUTs, mix intensity, optical rendering profile, `DepthAnythingV2` bokeh `f/1.0–f/5.6`, aspect ratio, and watermarks, inspect with pinch-zoom & interactive split-curtain compare, and re-export Display P3 + EXIF to Photos.
@@ -92,31 +91,31 @@ flowchart LR
         CTRL["iOS 18 Camera Control\nHardware Shutter & Haptics"]
     end
 
-    subgraph Perception["2. Dual-Track Neural Perception & Thermal Governor"]
-        GOV["ThermalPerformanceGovernor\nExtreme · Balanced · Cool · Idle Cruise"]
-        PRO["Pro Track (5 Models)\nYOLO11m · DeepLabV3 · DepthAnythingV2\nAestheticSceneNet · DarkroomSuperRes"]
+    subgraph Perception["2. 12-Model 3-Track Hyperion Perception & Thermal Governor"]
+        GOV["ThermalPerformanceGovernor\nUltra · Pro · Cool Lite · Idle Cruise · RAM Relief"]
+        ULTRA["Ultra / Pro Tracks (9 Models)\nYOLO11x · YOLO11m · DINOv2 Re-ID\nDeepLabV3-R101/R50 · DepthAnythingV2 Base/Small\nAestheticSceneNet · DarkroomSuperRes"]
         LITE["Cool Lite Track (3 Models)\nYOLO11n · DeepLabV3Lite\nAestheticSceneNetLite"]
-        TRACK["SubjectTracker\nByteTrack · Gyro Predict · One-Euro"]
+        TRACK["SubjectTracker + 120Hz HUD\nByteTrack · DINOv2 Dual-Prototype · Gyro\nKalman 120Hz Critically-Damped Interpolation"]
     end
 
     subgraph Reasoning["3. Aesthetic & Copilot Engine"]
-        COMP["CompositionEngine\nUniversal Aesthetic Grammar\nPortrait & Landscape Remap"]
+        COMP["CompositionEngine\nUniversal Aesthetic Grammar\nRule & Anchor Hysteresis · Landscape Remap"]
         COPILOT["AISmartSuiteDirector\nOne-Tap Copilot Pills\nAI Auto-Pilot EV Guard"]
     end
 
-    subgraph Imaging["4. 60 Hz Metal GPU & 5-Mode Capture"]
-        PREVIEW["MetalLUTPreviewView\nSingle-Pass 33³ 3D LUT @ 60fps"]
+    subgraph Imaging["4. Hardware 65³ Metal GPU & 5-Mode Capture"]
+        PREVIEW["MetalLUTPreviewView\nSingle-Pass 65³/33³ Display P3 3D LUT"]
         MODES["5 Flagship Modes\nPhoto · Smart HDR · Bokeh\nSlow Shutter · AI Burst"]
-        EXPORT["MasterToneProcessor\n65³ Cinema LUT · 2K Grain\nHalation · Adaptive Watermark"]
+        EXPORT["MasterToneProcessor\n16-bit P3 · 65³ LUT · 3K Grain\nSkin Protection · Full EXIF"]
     end
 
     subgraph Ecosystem["5. Offline Ecosystem"]
-        ECO["AI Darkroom · Film Roll\nGSFRAME://R1/ QR Recipes"]
+        ECO["Non-Destructive Film Roll · AI Darkroom\nGSFRAME://R1/ QR Recipes"]
     end
 
-    CAM --> PRO & LITE & PREVIEW & MODES
-    GOV -.-> PRO & LITE
-    PRO & LITE --> TRACK --> COMP
+    CAM --> ULTRA & LITE & PREVIEW & MODES
+    GOV -.-> ULTRA & LITE
+    ULTRA & LITE --> TRACK --> COMP
     IMU --> TRACK & COMP & COPILOT
     COMP --> COPILOT
     CTRL --> CAM
@@ -131,11 +130,12 @@ All neural weights, color cubes, textures, and acoustics are compiled into `GSGu
 
 | Component | Specification | Precision / Format | Role |
 | :--- | :--- | :--- | :--- |
-| **Pro Track (5 Models)** | `YOLO11m`, `DeepLabV3` (ResNet-50), `DepthAnythingV2`, `AestheticSceneNet` (1000-class), `DarkroomSuperRes` | FP16 `.mlmodelc` (Apple Neural Engine) | High-precision detection, semantic segmentation, metric depth bokeh, scene aesthetics, and darkroom super-resolution |
-| **Cool Lite Track (3 Models)** | `YOLO11n`, `DeepLabV3Lite` (MobileNetV3-L), `AestheticSceneNetLite` (MobileNetV3-L) | FP16 `.mlmodelc` (Apple Neural Engine) | Seamless thermal fallback under sustained outdoor/summer shooting without dropping viewfinder fluidity |
-| **Real-Time & Export LUTs** | `48 × 33³` live + `48 × 65³` export | Contiguous binary `Float32` `.gslut` / `.gslut65` | Zero-copy 60 Hz Metal preview & cinema-grade full-resolution export |
-| **Optical & Acoustic Assets** | `2048×2048` silver-halide grain textures + 6 mechanical shutter packs | Lossless bundled textures & PCM audio | Luminance-aware analog grain & dual-curtain `CoreHaptics` shutter acoustics |
-| **Verified Release Bundle** | `GSGuanZhen-v7.0.0-unsigned.ipa` (Build 15) | Universal ARM64 iOS IPA (**383.5 MB**) | 100% self-contained offline deployment |
+| **Hyperion Ultra Track (4 Models)** | `YOLO11x` (mAP 54.7), `SubjectReID` (DINOv2-Small 384-D), `DepthAnythingV2Base` (518×518), `DeepLabV3Ultra` (ResNet-101 512×512) | FP16 `.mlmodelc` (Apple Neural Engine) | Flagship-nominal maximum detection accuracy, unbreakable neural Re-ID lock, hair-edge 3D depth bokeh (lazy-unloaded), and ultra-sharp segmentation |
+| **Pro Balanced Track (5 Models)** | `YOLO11m`, `DeepLabV3` (ResNet-50), `DepthAnythingV2` (Small 392²), `AestheticSceneNet` (1000-class), `DarkroomSuperRes` (Real-ESRGAN x2+) | FP16 `.mlmodelc` (Apple Neural Engine) | Zero-hitch warm-state fallback, fast depth estimation, 1000-class scene atmosphere analysis, and offline 2× neural super-resolution |
+| **Cool Lite Track (3 Models)** | `YOLO11n`, `DeepLabV3Lite` (MobileNetV3-L), `AestheticSceneNetLite` (MobileNetV3-L) | FP16 `.mlmodelc` (Apple Neural Engine) | Low-power thermal guard under sustained outdoor/summer shooting while preserving fluid Metal preview |
+| **Dual-Resolution 3D LUTs** | `48 × 65³` live & export + `48 × 33³` low-power fallback | Contiguous binary `.gslut65` / `.gslut` | Hardware `65³` zero-banding Display P3 Metal preview (8× precision) & 16-bit cinema export |
+| **Optical & Acoustic Assets** | `4 × 3072×3072` physical silver-halide grain plates + 6 lossless mechanical shutter packs | Lossless bundled textures & 48 kHz PCM audio | Zero-tiling 48MP analog film grain & dual-curtain `CoreHaptics` shutter acoustics |
+| **Verified Release Bundle** | `GSGuanZhen-v8.0.0-unsigned.ipa` (Build 16) | Universal ARM64 iOS IPA (**847.7 MB**) | 100% self-contained offline deployment with strict single-active-heavy-track RAM management |
 
 ---
 
@@ -148,12 +148,12 @@ All neural weights, color cubes, textures, and acoustics are compiled into `GSGu
 
 `ThermalPerformanceGovernor` continuously monitors `ProcessInfo.processInfo.thermalState`, battery level, and frame cadence, dynamically transitioning across four states:
 
-| Governor State | Active Model Track | Inference Cadence | Behavior |
+| Governor State | Active Model Track | Rendering & HUD | Behavior |
 | :--- | :--- | :--- | :--- |
-| **Extreme** | Pro 5-Model Track | Full flagship budget (up to 60 Hz tracking) | Maximum depth, segmentation, and detection precision on nominal thermals |
-| **Balanced** | Pro Track (throttled Tier 2/3) | Adaptive mid-frequency cadence | Smooth battery/thermal equilibrium for extended sessions |
-| **Cool** | Cool Lite 3-Model Track | Lightweight ANE scheduling | Prevents screen dimming and thermal throttling while preserving 60 fps Metal viewfinder |
-| **Idle Cruise** | Minimal keep-alive | Low-power standby | Automatically lowers inference load when the camera is stationary and unengaged |
+| **Extreme / Flagship Nominal** | Ultra (`YOLO11x` + `DINOv2 Re-ID` + `ResNet-101/50`) | `65³` Metal LUT · **120 Hz** HUD | Full out-of-the-box flagship precision; heavy darkroom/bokeh models lazy-loaded & auto-unloaded after 18s |
+| **Warm Guard (`.fair`)** | Pro (`YOLO11m` + `DINOv2 Re-ID` + `DeepLabV3Lite`) | `65³` Metal LUT · **120 Hz** HUD | Unloads `YOLO11x` seamlessly to stay cool while preserving Re-ID lock and 120 Hz feel |
+| **Cool / Serious Thermal** | Cool Lite 3-Model Track (`YOLO11n` + Lite) | `33³` Metal LUT · 60 Hz HUD | Releases all heavy weights immediately via `memoryReliefNotification` to prevent dimming or throttling |
+| **Idle Cruise** | Minimal keep-alive | Low-power standby | Automatically lowers inference load when stationary; wakes within 16 ms on hand motion or touch |
 
 </details>
 
@@ -162,10 +162,10 @@ All neural weights, color cubes, textures, and acoustics are compiled into `GSGu
 
 <br />
 
-- **Visible-Viewport Letterboxing**: `VisionAnalyzer` crops frames strictly to `visibleSensorRect` with distortion-free `114/255` gray letterboxing before `YOLO11` inference, eliminating aspect-ratio coordinate skew.
-- **Persistent Identity & Intruder Immunity**: `SubjectTracker` pairs `ByteTrack` ID association with 60 Hz IMU gyro pan prediction and optical-flow spike gating—rejecting sudden cross-frame intruders so locked targets stay rock-steady.
-- **Casiez One-Euro Adaptive Filtering**: Suppresses micro hand-tremor inside the dead zone while remaining instantly responsive during deliberate camera pans.
-- **Hysteresis Anchor Locking**: Rule-of-Thirds intersections and Golden Spiral quadrants require a strict hysteresis margin before flipping, eliminating midline flicker in both portrait and landscape orientations.
+- **Visible-Viewport Letterboxing**: `VisionAnalyzer` crops frames strictly to `visibleSensorRect` with distortion-free `114/255` gray letterboxing before `YOLO11x / m / n` inference, eliminating aspect-ratio coordinate skew.
+- **DINOv2-Small Dual-Prototype Neural Re-ID**: `VisualReIDEngine` extracts 384-D L2-normalized visual embeddings (`anchorEmbedding` frozen at lock + slow EMA `adaptiveEmbedding`), enabling full-frame re-acquisition after complete pillar/passerby occlusions and rejecting cross-frame intruders even under severe backlighting.
+- **120 Hz ProMotion Liquid-Glass HUD Interpolation**: `OverlayDisplayInterpolator` runs a lightweight local `TimelineView` with velocity-clamped Kalman micro-prediction and critically-damped exponential smoothing—eliminating 30 Hz discrete stepping on 120 Hz displays with zero full-view SwiftUI invalidations.
+- **Lens-Switch Anti-Fly-Box & Composition Hysteresis**: Crossing physical lens boundaries (`0.5× / 1× / 2× / 3×`) flushes stale optical flow pyramids cleanly, while rule/master/target hysteresis prevents midline or optimal-lock flickering.
 
 </details>
 
@@ -174,21 +174,21 @@ All neural weights, color cubes, textures, and acoustics are compiled into `GSGu
 
 ```text
 GSGuanZhen/
-├── project.yml                         # XcodeGen spec (iOS 16.0+, Swift 5.9, v7.0.0 / Build 15)
-├── .github/workflows/build-ipa.yml     # Cached macOS-15 CI pipeline (8 CoreML models + 48x2 LUTs + IPA)
+├── project.yml                         # XcodeGen spec (iOS 16.0+, Swift 5.9, v8.0.0 / Build 16)
+├── .github/workflows/build-ipa.yml     # Cached macOS-15 CI pipeline (12 CoreML models + 48x2 LUTs + IPA)
 ├── docs/assets/                        # Hero banner & documentation visuals
 ├── scripts/
-│   ├── export_coreml_models.py         # Exports 8 dual-track FP16 CoreML packages
+│   ├── export_coreml_models.py         # Exports 12 3-track FP16 CoreML packages (incl. YOLO11x, DINOv2, DepthV2-Base)
 │   ├── generate_luts.py                # Synthesizes 48 x 33³ + 48 x 65³ binary 3D LUTs
-│   └── generate_film_assets.py         # Generates 2K film grain textures & 6 shutter audio packs
+│   └── generate_film_assets.py         # Generates 3072×3072 film grain plates & 6 shutter audio packs
 └── GSGuanZhen/
     ├── App/                            # Entry point & trilingual Info.plist (EN / ZH / JA)
     ├── Core/                           # AppSettingsStore, FilmRollStore, GSTheme, LocalizationManager, RecipeManager
-    ├── AI/                             # VisionAnalyzer, SubjectTracker, CompositionEngine, AISmartSuiteDirector,
-    │                                   # CoreMLDetector, CoreMLSegmenter, DepthAnythingEngine, AestheticSceneAnalyzer,
-    │                                   # DarkroomSuperResEngine, ForegroundSubjectDetector, PortraitPoseDirector,
-    │                                   # LightAndEdgeAnalyzer, MasterPhotographyLibrary, SemanticClassifier,
-    │                                   # MotionManager, TrackingOverlayStore, CompositionModels
+    ├── AI/                             # VisionAnalyzer, VisualReIDEngine, SubjectTracker, CompositionEngine,
+    │                                   # AISmartSuiteDirector, CoreMLDetector, CoreMLSegmenter, DepthAnythingEngine,
+    │                                   # AestheticSceneAnalyzer, DarkroomSuperResEngine, ForegroundSubjectDetector,
+    │                                   # PortraitPoseDirector, LightAndEdgeAnalyzer, MasterPhotographyLibrary,
+    │                                   # SemanticClassifier, MotionManager, TrackingOverlayStore, CompositionModels
     ├── Camera/                         # CameraManager, MetalLUTPreviewView, SmartHDREngine, ApertureBokehEngine,
     │                                   # LongExposureEngine, BurstSelectorEngine, ThermalPerformanceGovernor,
     │                                   # DeviceCapabilityManager, FilmLUTLibrary, MasterToneProcessor,
@@ -206,18 +206,18 @@ GSGuanZhen/
 ## Quick Start
 
 ### Option 1 — Direct Sideload (Recommended)
-1. Download **`GSGuanZhen-v7.0.0-unsigned.ipa`** from [**GitHub Releases**](https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest).
+1. Download **`GSGuanZhen-v8.0.0-unsigned.ipa`** from [**GitHub Releases**](https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest).
 2. Sign and install onto any physical iPhone running **iOS 16.0+** via **AltStore**, **SideStore**, **Sideloadly**, or **TrollStore**.
 
 ### Option 2 — Zero-Mac Cloud Build (GitHub Actions)
 1. Fork this repository and trigger **Actions → `Build Unsigned IPA` → Run workflow**.
-2. The `macos-15-intel` pipeline caches all 8 CoreML models, 96 LUT volumes, 2K film textures, and shutter packs automatically (**~4.5 min** warm build).
+2. The `macos-15-intel` pipeline caches all 12 CoreML models, 96 LUT volumes, 3K film grain plates, and shutter packs automatically.
 3. Download the `GSGuanZhen-unsigned-ipa` artifact directly from the completed workflow run.
 
 ### Option 3 — Local Build on macOS
 
 ```bash
-# 1. Generate 48x 33³/65³ LUTs, 2K film assets & export 8 dual-track CoreML models
+# 1. Generate 48x 33³/65³ LUTs, 3K film assets & export 12 3-track CoreML models
 python3 -m pip install "numpy<2.0" "torch==2.2.2" "torchvision==0.17.2" "coremltools>=7.2,<9.0" "ultralytics>=8.3.0" "transformers>=4.42.0,<5.0"
 python3 scripts/generate_luts.py GSGuanZhen/Resources/LUTs
 python3 scripts/generate_film_assets.py GSGuanZhen/Resources
@@ -241,4 +241,4 @@ xcodebuild clean build \
 ## Privacy & License
 
 - **100% On-Device Privacy**: GS Frame performs zero network calls for inference, analytics, or asset loading. Every frame stays exclusively on your iPhone.
-- **License**: Released under the [**MIT License**](./LICENSE). Bundled upstream neural architectures (`YOLO11`, `DeepLabV3`, `DepthAnythingV2`, `MobileNetV3`) remain subject to their respective upstream licenses.
+- **License**: Released under the [**MIT License**](./LICENSE). Bundled upstream neural architectures (`YOLO11`, `DINOv2`, `DeepLabV3`, `DepthAnythingV2`, `MobileNetV3`, `Real-ESRGAN`) remain subject to their respective upstream licenses.
