@@ -16,10 +16,10 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v6.0.0%20(Build%2014)-0F172A?style=flat-square&logo=apple&logoColor=38BDF8" alt="Release v6.0.0" />
+      <img src="https://img.shields.io/badge/Release-v7.0.0%20(Build%2015)-0F172A?style=flat-square&logo=apple&logoColor=38BDF8" alt="Release v7.0.0" />
     </a>
     <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B%20%7C%20Camera%20Control-111827?style=flat-square" alt="Platform" />
-    <img src="https://img.shields.io/badge/Stack-Swift%205.9%20%C2%B7%20Metal%20%C2%B7%20CoreML-111827?style=flat-square" alt="Tech Stack" />
+    <img src="https://img.shields.io/badge/Color%20Pipeline-16--bit%20Display%20P3%20%C2%B7%20EXIF-111827?style=flat-square" alt="16-bit Display P3" />
     <img src="https://img.shields.io/badge/Neural%20Engine-8--Model%20Dual--Track-111827?style=flat-square" alt="8-Model Dual-Track CoreML" />
     <img src="https://img.shields.io/badge/Color-48%20%C3%97%2033%C2%B3%20%2F%2065%C2%B3%203D%20LUTs-111827?style=flat-square" alt="48 3D LUTs" />
     <img src="https://img.shields.io/badge/Privacy-100%25%20Offline%20(383%20MB)-064E3B?style=flat-square" alt="100% Offline" />
@@ -27,7 +27,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v6.0.0 IPA</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v7.0.0 IPA</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#flagship-capabilities"><strong>Capabilities</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -53,9 +53,9 @@ Built on a **Dual-Track 8-Model CoreML architecture**, a **zero-copy 60 Hz Metal
 
 | Mode | Core Pipeline | Key Capabilities |
 | :--- | :--- | :--- |
-| **Photo** | Native `AVCapturePhotoOutput` + Metal GPU Grade | 48MP / Apple ProRAW / HEIF / JPEG, live WYSIWYG 3D LUT grading, optical halation & film grain |
-| **Smart HDR** | 3-Frame Hardware Exposure Bracketing (`-1.5 / 0 / +1.5 EV`) | GPU luminance-weighted multi-band fusion with automatic single-frame local tone-mapping fallback |
-| **Aperture Bokeh** | `DepthAnythingV2` + iOS Foreground Mask + `CIDiscBlur` | Continuous simulated optical aperture (`f/1.0 – f/5.6`) with clean edge-aware depth falloff |
+| **Photo** | 16-bit Linear Display P3 GPU + Full EXIF HEIF/JPEG | 48MP / Apple ProRAW / wide-gamut HEIF & JPEG, 3 optical rendering profiles, skin-tone protection & high-ISO shadow denoise |
+| **Smart HDR** | Sub-Pixel Registered 3-Frame Bracket (`-1.5 / 0 / +1.5 EV`) | Vision translational alignment + dual-scale anti-halo 16-bit Display P3 fusion with zero handheld ghosting |
+| **Aperture Bokeh** | `DepthAnythingV2` Metric Depth + Instance Mask + Specular Orbs | True front-to-back progressive optical bokeh (`f/1.0 – f/5.6`) with circular specular bokeh bloom & crisp foreground edges |
 | **Slow Shutter** | Handheld Multi-Frame Registration (`Vision` Alignment) | Tripod-free **Silky Water**, **Light Trails**, and **Night Stack** computational long exposures |
 | **AI Burst** | High-Speed Burst + Multi-Metric Quality Scorer | Automatic best-shot selection scoring Laplacian sharpness, eye-openness, and compositional alignment |
 
@@ -69,14 +69,14 @@ Built on a **Dual-Track 8-Model CoreML architecture**, a **zero-copy 60 Hz Metal
 - **AI Auto-Pilot**: Optional damped EV highlight protection that quietly prevents blown highlights in high-contrast scenes.
 - **Live Optical Telemetry & Pro Manual Drawer**: Real-time `Focal mm · ISO · Shutter · EV` HUD with clip/shake alerts, full manual `ISO / S / WB / MF / EV` controls, **Focus Peaking**, **Zebra Overexposure Warnings**, **32-Bin Live Histogram**, and native **iOS 18 Camera Control** integration.
 
-### 4. GS Universal Aesthetic Engine & 60 Hz Metal Color Science
-- **GS Universal Aesthetic Engine**: Synthesizes global photographic grammar across 7 compositional paradigms (*Rule of Thirds*, *Golden Spiral*, *Negative Space*, *Frame-in-Frame*, *Diagonal*, *Symmetry*, *Leading Lines*) with gaze-aware lead room and skeletal joint-crop avoidance.
-- **Anti-Jump Subject Lock**: Combines visible-viewport letterboxed `YOLO11`, foreground pixel masks, eye-pupil landmarks, **ByteTrack** persistent IDs, 60 Hz IMU gyro pan prediction, and **Casiez One-Euro** adaptive filtering so moving intruders never hijack your locked subject.
-- **Dual-Resolution Cinema Color Engine**: Single-pass zero-copy `CVMetalTextureCache` shader driving **48 × `33³` live Metal 3D LUTs at 60 fps**, paired with **48 × `65³` cinema-grade export LUTs**, **2048×2048 physical silver-halide grain textures**, optical highlight halation, **4 adaptive gallery watermarks**, and **6 procedural mechanical shutter profiles** with synchronized `CoreHaptics`.
+### 4. Master Optics, 16-bit Display P3 Color Science & Zero-Friction Ergonomics
+- **16-bit Linear Display P3 & Three Optical Profiles**: Eliminates harsh smartphone digital oversharpening with three switchable optical finishing profiles (**Organic Optical**, **Crisp Vivid**, **Pure Negative**), intelligent face **skin-tone protection** under stylized LUTs, **high-ISO shadow chroma denoise**, and full **EXIF/GPS/Lens preservation** in HEIF & JPEG exports.
+- **GS Universal Aesthetic Engine & Anti-Jump Lock**: Synthesizes global photographic grammar across 7 compositional paradigms with **ByteTrack** persistent IDs, 60 Hz IMU gyro prediction, and **Casiez One-Euro** adaptive filtering so moving intruders never hijack your locked subject.
+- **Dual-Resolution Cinema Color & Tactile Ergonomics**: Single-pass zero-copy Display P3 Metal shader driving **48 × `33³` live LUTs at 60 fps** (with long-press favorites pinning, inline mix slider, and **Zen Clean Viewfinder Mode**), non-blocking rapid-fire background render queue, **48 × `65³` export LUTs**, **2048×2048 physical silver-halide grain**, optical halation, **4 adaptive watermarks**, and **6 mechanical shutters** with `CoreHaptics`.
 
-### 5. Complete Offline Ecosystem
-- **AI Darkroom**: Non-destructive post-capture re-composition, horizon leveling, `DarkroomSuperRes` neural upscaling, 48-LUT re-grading, and interactive split-screen Before/After review.
-- **Built-in GS Film Roll**: Instant in-app gallery with press-and-hold Original vs. Graded comparison.
+### 5. True Non-Destructive Offline Ecosystem
+- **Non-Destructive GS Film Roll Studio**: Saves wide-gamut negatives + EXIF alongside every capture—re-develop any photo after shooting by swapping 48 LUTs, mix intensity, optical rendering profile, `DepthAnythingV2` bokeh `f/1.0–f/5.6`, aspect ratio, and watermarks, inspect with pinch-zoom & interactive split-curtain compare, and re-export Display P3 + EXIF to Photos.
+- **AI Darkroom**: Post-capture horizon leveling, smart re-composition, `DarkroomSuperRes` neural upscaling, and lossless export.
 - **Serverless QR Recipe Protocol (`GSFRAME://R1/`)**: Export and import complete look recipes as 1080×1440 Swiss-grid QR cards completely offline.
 - **Trilingual Native UI**: Full `English`, `简体中文`, and `日本語` localization inside an Aqua Glacier × Liquid Glass interface.
 
@@ -135,7 +135,7 @@ All neural weights, color cubes, textures, and acoustics are compiled into `GSGu
 | **Cool Lite Track (3 Models)** | `YOLO11n`, `DeepLabV3Lite` (MobileNetV3-L), `AestheticSceneNetLite` (MobileNetV3-L) | FP16 `.mlmodelc` (Apple Neural Engine) | Seamless thermal fallback under sustained outdoor/summer shooting without dropping viewfinder fluidity |
 | **Real-Time & Export LUTs** | `48 × 33³` live + `48 × 65³` export | Contiguous binary `Float32` `.gslut` / `.gslut65` | Zero-copy 60 Hz Metal preview & cinema-grade full-resolution export |
 | **Optical & Acoustic Assets** | `2048×2048` silver-halide grain textures + 6 mechanical shutter packs | Lossless bundled textures & PCM audio | Luminance-aware analog grain & dual-curtain `CoreHaptics` shutter acoustics |
-| **Verified Release Bundle** | `GSGuanZhen-v6.0.0-unsigned.ipa` (Build 14) | Universal ARM64 iOS IPA (**383.48 MB**) | 100% self-contained offline deployment |
+| **Verified Release Bundle** | `GSGuanZhen-v7.0.0-unsigned.ipa` (Build 15) | Universal ARM64 iOS IPA (**383.5 MB**) | 100% self-contained offline deployment |
 
 ---
 
@@ -174,7 +174,7 @@ All neural weights, color cubes, textures, and acoustics are compiled into `GSGu
 
 ```text
 GSGuanZhen/
-├── project.yml                         # XcodeGen spec (iOS 16.0+, Swift 5.9, v6.0.0 / Build 14)
+├── project.yml                         # XcodeGen spec (iOS 16.0+, Swift 5.9, v7.0.0 / Build 15)
 ├── .github/workflows/build-ipa.yml     # Cached macOS-15 CI pipeline (8 CoreML models + 48x2 LUTs + IPA)
 ├── docs/assets/                        # Hero banner & documentation visuals
 ├── scripts/
@@ -206,7 +206,7 @@ GSGuanZhen/
 ## Quick Start
 
 ### Option 1 — Direct Sideload (Recommended)
-1. Download **`GSGuanZhen-v6.0.0-unsigned.ipa`** from [**GitHub Releases**](https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest).
+1. Download **`GSGuanZhen-v7.0.0-unsigned.ipa`** from [**GitHub Releases**](https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest).
 2. Sign and install onto any physical iPhone running **iOS 16.0+** via **AltStore**, **SideStore**, **Sideloadly**, or **TrollStore**.
 
 ### Option 2 — Zero-Mac Cloud Build (GitHub Actions)

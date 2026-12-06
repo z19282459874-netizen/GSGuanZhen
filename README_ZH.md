@@ -16,10 +16,10 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/版本-v6.0.0%20(Build%2014)-0F172A?style=flat-square&logo=apple&logoColor=38BDF8" alt="版本 v6.0.0" />
+      <img src="https://img.shields.io/badge/版本-v7.0.0%20(Build%2015)-0F172A?style=flat-square&logo=apple&logoColor=38BDF8" alt="版本 v7.0.0" />
     </a>
     <img src="https://img.shields.io/badge/平台-iOS%2016.0%2B%20%7C%20相机控制键-111827?style=flat-square" alt="平台" />
-    <img src="https://img.shields.io/badge/技术栈-Swift%205.9%20%C2%B7%20Metal%20%C2%B7%20CoreML-111827?style=flat-square" alt="技术栈" />
+    <img src="https://img.shields.io/badge/成像管线-16--bit%20Display%20P3%20%C2%B7%20完整%20EXIF-111827?style=flat-square" alt="16-bit Display P3" />
     <img src="https://img.shields.io/badge/神经引擎-8%20模型双轨架构-111827?style=flat-square" alt="8 模型双轨架构" />
     <img src="https://img.shields.io/badge/色彩科学-48%20%C3%97%2033%C2%B3%20%2F%2065%C2%B3%203D%20LUT-111827?style=flat-square" alt="48 套 3D LUT" />
     <img src="https://img.shields.io/badge/隐私-100%25%20本地离线%20(383%20MB)-064E3B?style=flat-square" alt="100% 本地离线" />
@@ -27,7 +27,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v6.0.0 成品 IPA</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v7.0.0 成品 IPA</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#旗舰核心能力"><strong>核心能力</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
@@ -53,9 +53,9 @@
 
 | 拍摄模式 | 核心管线 | 能力亮点 |
 | :--- | :--- | :--- |
-| **照片（Photo）** | 原生 `AVCapturePhotoOutput` + Metal GPU 调色 | 支持 48MP / Apple ProRAW / HEIF / JPEG，所见即所得实时 3D LUT 胶片成像、高光光晕与银盐颗粒 |
-| **Smart HDR** | 三帧硬件包围曝光（`-1.5 / 0 / +1.5 EV`） | GPU 亮度加权多频段融合，高反差场景保留完整高光与暗部层次，并内置单帧局部色调映射兜底 |
-| **光学大光圈** | `DepthAnythingV2` 深度 + 前景遮罩 + `CIDiscBlur` | 模拟 `f/1.0 – f/5.6` 连续光学景深虚化，发丝与主体边缘过渡自然锐利 |
+| **照片（Photo）** | 16-bit 线性 Display P3 GPU + 完整 EXIF HEIF/JPEG | 支持 48MP / Apple ProRAW / 广色域 HEIF 与 JPEG，三档光学影调、人像肤色保护与高 ISO 暗部降噪 |
+| **Smart HDR** | 亚像素配准三帧包围曝光（`-1.5 / 0 / +1.5 EV`） | Vision 亚像素位移对齐 + 双尺度抗光晕 16-bit Display P3 融合，彻底消除手持微抖重影与灰蒙感 |
+| **光学大光圈** | `DepthAnythingV2` 连续深度 + 发丝抠图 + 高光圆斑 | 真镜头级近实远虚渐进虚化（`f/1.0 – f/5.6`）+ 物理圆形高光散景光斑 + 前景发丝零溢色 |
 | **手持慢门** | 多帧视觉配准（`Vision` 位移对齐融合） | 无需三脚架即可拍摄 **丝绸流水**、**车流光轨** 与 **夜景多帧堆栈** |
 | **AI 智能连拍** | 高速连拍 + 多维画质评分器 | 自动综合拉普拉斯清晰度、睁眼状态与构图对齐度，一键挑出最佳成片 |
 
@@ -69,14 +69,14 @@
 - **AI 全托管护航（Auto-Pilot）**：可选阻尼式高光保护，在大光比环境下悄然压制高光溢出。
 - **专业光学遥测与 M 档抽屉**：实时显示 `焦段 mm · ISO · 快门 · EV` 光学参数与过曝/抖动预警；滑出专业抽屉即可精调 `ISO / 快门 / 色温 / 手动对焦 / 曝光补偿`，配齐 **峰值对焦**、**斑马纹过曝警示**、**32 分区实时直方图** 与原生 **iOS 18 相机控制键** 支持。
 
-### 4. GS 普世美学引擎与 60 Hz Metal 色彩科学
-- **GS 普世美学引擎**：摒弃单一摄影师标签，融合全球经典摄影构图语法与 7 大构图范式（三分法、黄金螺旋、留白、框中框、对角线、对称、引导线），结合视线留白与人像关节防裁切引导。
-- **抗闯入稳态追踪**：可见视口无畸变灰边 Letterbox `YOLO11` + 前景像素掩码 + 眼瞳地标，配合 **ByteTrack** 持久 ID、60 Hz IMU 陀螺仪预测与 **Casiez One-Euro** 自适应滤波，画面中突然闯入移动物体时锁定主体与引导点依然纹丝不动。
-- **双精度影院级色彩管线**：基于 `CVMetalTextureCache` 单 Pass 零拷贝着色器驱动 **48 套 `33³` 60fps 实时 Metal 3D LUT**，成片导出无缝切换 **48 套 `65³` 影院级高精度 LUT**，叠加 **2048×2048 物理银盐颗粒纹理**、钨丝高光光晕、**4 款自适应画廊水印** 与 **6 套程序化机械快门声效**（同步 `CoreHaptics` 双帘触感）。
+### 4. 大师光学质感、16-bit Display P3 色彩与零阻尼操控
+- **16-bit 线性 Display P3 与三档光学影调**：告别手机生硬数码锐化，内置 **光学自然 / 通透鲜明 / 纯净底片** 三档可切影调、浓郁电影 LUT 下自动守护健康肤色的 **人像肤色保护**、**高 ISO 暗部彩噪抑制**，并在 HEIF / JPEG 导出时 100% 保留原始相机 EXIF/GPS/镜头信息。
+- **GS 普世美学引擎与抗闯入稳态追踪**：融合全球摄影构图语法与 7 大构图范式，结合 **ByteTrack** 持久 ID、60 Hz IMU 陀螺仪预测与 **Casiez One-Euro** 滤波，画面闯入干扰物体时锁定主体纹丝不动。
+- **双精度色彩与旗舰手感**：Display P3 零拷贝 Metal 着色器驱动 **48 套 `33³` 60fps 实时 LUT**（支持长按收藏置顶、内联强度微调与 **一键纯净取景模式**），**非阻塞后台渲染快门队列**（随按随拍零等待 + 缩略图进度环）、**48 套 `65³` 影院导出 LUT**、**2K 物理银盐颗粒**、高光光晕、**4 款自适应画廊水印** 与 **6 套机械快门触感**。
 
-### 5. 全链路离线生态
-- **AI 离线暗房**：导入相册照片进行智能水平校正、构图重构、`DarkroomSuperRes` 神经超分、48 套 LUT 重调色与滑动对比导出。
-- **内置 GS 胶卷相册**：拍摄后即刻预览，支持长按原图 / 成片瞬间对比。
+### 5. 真·无损离线影像生态
+- **无损观帧胶卷工作室**：每拍一张自动保留广色域原底片与 EXIF——拍后可直接在胶卷内无损重换 48 套 LUT、强度、光学影调、`DepthAnythingV2` 大光圈 f 值、画幅与水印，支持双指缩放与丝滑滑动对比帘，并以 Display P3 完整 EXIF 重导出至相册。
+- **AI 离线暗房**：导入照片进行智能水平校正、构图重构、`DarkroomSuperRes` 神经超分与无损导出。
 - **无服务器二维码配方协议（`GSFRAME://R1/`）**：将完整调色与光学参数编码为 1080×1440 瑞士网格二维码卡片，完全离线分享与扫码导入。
 - **原生三语界面**：内置 **简体中文 / English / 日本語**，采用冰川湖蓝 × Liquid Glass 极简交互语言。
 
@@ -135,7 +135,7 @@ flowchart LR
 | **冷静 Lite 轨（3 模型）** | `YOLO11n`、`DeepLabV3Lite` (MobileNetV3-L)、`AestheticSceneNetLite` (MobileNetV3-L) | FP16 `.mlmodelc`（Apple 神经引擎） | 户外高温或长时拍摄自动无感切轨，守住 60fps 流畅度与低发热 |
 | **双精度 3D LUT 矩阵** | `48 × 33³` 实时预览 + `48 × 65³` 成片导出 | 连续二进制 `Float32` `.gslut` / `.gslut65` | 零拷贝 60 Hz Metal 实时预览与无断层影院级成片输出 |
 | **光学颗粒与机械声学** | `2048×2048` 物理银盐颗粒纹理 + 6 套机械快门音效 | 无损内置纹理与 PCM 音频 | 亮度感知胶片质感与同步 `CoreHaptics` 双帘快门反馈 |
-| **已验证发布包** | `GSGuanZhen-v6.0.0-unsigned.ipa` (Build 14) | 通用 ARM64 iOS IPA（**383.48 MB**） | 100% 离线独立部署成品包 |
+| **已验证发布包** | `GSGuanZhen-v7.0.0-unsigned.ipa` (Build 15) | 通用 ARM64 iOS IPA（**383.5 MB**） | 100% 离线独立部署成品包 |
 
 ---
 
@@ -174,7 +174,7 @@ flowchart LR
 
 ```text
 GSGuanZhen/
-├── project.yml                         # XcodeGen 工程配置（iOS 16.0+, Swift 5.9, v6.0.0 / Build 14）
+├── project.yml                         # XcodeGen 工程配置（iOS 16.0+, Swift 5.9, v7.0.0 / Build 15）
 ├── .github/workflows/build-ipa.yml     # 带资产缓存的 macOS-15 云端自动打包流水线
 ├── docs/assets/                        # 旗舰 Hero 横幅与文档视觉资源
 ├── scripts/
@@ -201,7 +201,7 @@ GSGuanZhen/
 ## 快速上手
 
 ### 方式一：直接下载安装（推荐）
-1. 前往 [**GitHub Releases**](https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest) 下载最新成品包 **`GSGuanZhen-v6.0.0-unsigned.ipa`**。
+1. 前往 [**GitHub Releases**](https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest) 下载最新成品包 **`GSGuanZhen-v7.0.0-unsigned.ipa`**。
 2. 使用 **AltStore**、**SideStore**、**Sideloadly** 或 **TrollStore** 签名安装至运行 **iOS 16.0+** 的 iPhone 真机。
 
 ### 方式二：无 Mac 云端编译（GitHub Actions）
