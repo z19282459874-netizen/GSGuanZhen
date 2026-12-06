@@ -79,7 +79,7 @@ def export_depth_anything(hf_id: str, filename: str, size: int):
         print(f"[Cache Hit] {dst}")
         return
     print(f"[Export] {hf_id} ({size}x{size}) -> {dst}")
-    hf_model = AutoModelForDepthEstimation.from_pretrained(hf_id).eval()
+    hf_model = AutoModelForDepthEstimation.from_pretrained(hf_id, attn_implementation="eager").eval()
     wrapper = DepthAnythingWrapper(hf_model).eval()
     dummy = torch.rand(1, 3, size, size)
     tmp = dst + ".fp32.onnx"
