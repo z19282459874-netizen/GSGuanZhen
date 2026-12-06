@@ -165,7 +165,7 @@ enum AspectRatioMode: String, CaseIterable, Identifiable, Codable {
         switch self {
         case .full: return nil
         case .leica3x2: return isLandscape ? (3.0 / 2.0) : (2.0 / 3.0)
-        case .wide16x9: return 16.0 / 9.0
+        case .wide16x9: return isLandscape ? (16.0 / 9.0) : (9.0 / 16.0)
         case .square1x1: return 1.0
         case .xpan65x24: return 65.0 / 24.0
         case .cinema239: return 2.39

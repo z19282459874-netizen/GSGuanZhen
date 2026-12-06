@@ -16,3 +16,15 @@ GSGuanZhen/Resources/Models/
 GSGuanZhen/Resources/LUTs/
 GSGuanZhen/Resources/FilmTextures/
 GSGuanZhen/Resources/Sounds/
+
+# Android Gradle & generated ONNX/LUT/Film assets
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/app/src/main/assets/models/
+android/app/src/main/assets/luts/
+android/app/src/main/assets/FilmTextures/
+android/app/src/main/assets/Sounds/
+*.keystore
+*.jks

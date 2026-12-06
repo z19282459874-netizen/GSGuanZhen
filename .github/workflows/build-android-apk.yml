@@ -1,0 +1,92 @@
+name: Build Android Flagship APK (GS 观帧 / GS Frame v8.2)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Build Android Signed Flagship APK (7 ONNX Models + 48 65³ LUTs + 3K Film Grain)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python 3.11 for ONNX Models, 65³ LUTs & Film Assets
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache Android ONNX Models, 48 65³ LUTs, 3K Film Textures & Shutters
+        id: cache-android-assets
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/assets/models
+            android/app/src/main/assets/luts
+            android/app/src/main/assets/FilmTextures
+            android/app/src/main/assets/Sounds
+          key: gs-frame-android-v82-assets-${{ hashFiles('scripts/export_android_models.py', 'scripts/generate_luts.py', 'scripts/generate_film_assets.py') }}
+          restore-keys: |
+            gs-frame-android-v82-assets-
+
+      - name: Generate 48 65³ LUTs, 3K Film Grain, 6 Shutters & Export 7 Flagship ONNX Models
+        if: steps.cache-android-assets.outputs.cache-hit != 'true'
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            "numpy<2.0" "torch==2.2.2+cpu" "torchvision==0.17.2+cpu" \
+            "ultralytics>=8.3.0" "transformers>=4.42.0,<5.0" "huggingface_hub>=0.23.0" \
+            "onnx>=1.15.0,<1.18.0" "onnxconverter-common>=1.14.0"
+          python3 scripts/generate_luts.py android/app/src/main/assets/luts
+          rm -f android/app/src/main/assets/luts/*.gslut
+          python3 scripts/generate_film_assets.py android/app/src/main/assets
+          python3 scripts/export_android_models.py android/app/src/main/assets/models
+
+      - name: Verify Bundled Android Flagship Assets
+        run: |
+          du -sh android/app/src/main/assets/luts
+          du -sh android/app/src/main/assets/FilmTextures
+          du -sh android/app/src/main/assets/Sounds
+          du -sh android/app/src/main/assets/models/*
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Generate Release Signing Keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore /tmp/gsframe-release.jks \
+            -alias gsframe \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass gsframe820 -keypass gsframe820 \
+            -dname "CN=GS Frame Studio, OU=Optical AI, O=GS Frame, L=Tokyo, C=JP"
+
+      - name: Build Signed Flagship Release APK
+        working-directory: android
+        env:
+          GS_KEYSTORE_PATH: /tmp/gsframe-release.jks
+          GS_KEYSTORE_PASSWORD: gsframe820
+          GS_KEY_ALIAS: gsframe
+          GS_KEY_PASSWORD: gsframe820
+        run: |
+          gradle assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk ../GSGuanZhen-v8.2.0-android.apk
+          ls -lh ../GSGuanZhen-v8.2.0-android.apk
+
+      - name: Upload Signed Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GSGuanZhen-android-apk
+          path: GSGuanZhen-v8.2.0-android.apk
+          retention-days: 30

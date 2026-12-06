@@ -5,6 +5,7 @@ import Metal
 import MetalKit
 import QuartzCore
 import SwiftUI
+import UIKit
 
 /// 60fps 原生 Metal 3D Texture Shader 实时取景渲染器（v5.2 冰芯零拷贝架构）：
 /// - 采用 `CVMetalTextureCache` 零拷贝绑定相机 `CVPixelBuffer`，单次 Fullscreen Triangle Pass 完成：
@@ -92,18 +93,30 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         sampler linearSampler [[sampler(0)]],
         constant Uniforms &u [[buffer(0)]]
     ) {
-        // AspectFill UV mapping around screen center
+        // AspectFill UV mapping around screen center（全向支持竖屏 / 左横屏 / 右横屏）
         float2 centered = (in.uv - 0.5) * float2(u.scaleX, u.scaleY) + 0.5;
         float2 rawUV;
         if (u.orientationMode == 0) {
-            // Back camera (.right): 90° CW
+            // Portrait Back (.right): 90° CW
             rawUV = float2(centered.y, 1.0 - centered.x);
         } else if (u.orientationMode == 1) {
-            // Front camera mirrored (.leftMirrored): transpose
+            // Portrait Front mirrored (.leftMirrored)
             rawUV = float2(centered.y, centered.x);
-        } else {
-            // Front camera unmirrored (.left): 90° CCW
+        } else if (u.orientationMode == 2) {
+            // Portrait Front unmirrored (.left)
             rawUV = float2(1.0 - centered.y, centered.x);
+        } else if (u.orientationMode == 3) {
+            // LandscapeRight Back (.up) / Front unmirrored
+            rawUV = centered;
+        } else if (u.orientationMode == 4) {
+            // LandscapeRight Front mirrored (.upMirrored)
+            rawUV = float2(1.0 - centered.x, centered.y);
+        } else if (u.orientationMode == 5) {
+            // LandscapeLeft Back (.down) / Front unmirrored
+            rawUV = float2(1.0 - centered.x, 1.0 - centered.y);
+        } else {
+            // LandscapeLeft Front mirrored (.downMirrored)
+            rawUV = float2(centered.x, 1.0 - centered.y);
         }
 
         half4 src = cameraTex.sample(linearSampler, clamp(rawUV, 0.0, 1.0));
@@ -280,8 +293,12 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         stateLock.unlock()
     }
 
-    /// 相机视频流回调入口（非阻塞立即返回 < 0.05ms；内置温控帧率门控 + 原生 MSL 零拷贝 3D LUT 单 Pass 渲染）
-    func enqueueFrame(pixelBuffer: CVPixelBuffer, isFrontCamera: Bool) {
+    /// 相机视频流回调入口（非阻塞立即返回 < 0.05ms；支持竖屏/左横屏/右横屏全向零拷贝 3D LUT 渲染）
+    func enqueueFrame(
+        pixelBuffer: CVPixelBuffer,
+        isFrontCamera: Bool,
+        interfaceOrientation: UIInterfaceOrientation = .portrait
+    ) {
         guard isSupported, let layer = metalLayer else { return }
 
         let now = CACurrentMediaTime()
@@ -355,6 +372,7 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
                     optics: optics,
                     isFrontCamera: isFrontCamera,
                     isMirroredFront: mirrored,
+                    interfaceOrientation: interfaceOrientation,
                     drawableSize: targetDrawableSize
                 )
                 return
@@ -371,6 +389,7 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
                 toneOn: toneOn,
                 isFrontCamera: isFrontCamera,
                 isMirroredFront: mirrored,
+                interfaceOrientation: interfaceOrientation,
                 drawableSize: targetDrawableSize,
                 pixelFormat: pixelFormat
             )
@@ -439,6 +458,7 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         optics: FilmOpticsSettings,
         isFrontCamera: Bool,
         isMirroredFront: Bool,
+        interfaceOrientation: UIInterfaceOrientation,
         drawableSize: CGSize
     ) {
         autoreleasepool {
@@ -466,9 +486,9 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
                 return
             }
 
-            // 旋转 90° 后的逻辑竖屏尺寸为 (rawH, rawW)，与 AVCaptureVideoPreviewLayer.resizeAspectFill 1:1 对齐
-            let rotW = Float(rawH)
-            let rotH = Float(rawW)
+            let isLandscape = (interfaceOrientation == .landscapeLeft || interfaceOrientation == .landscapeRight)
+            let rotW = Float(isLandscape ? rawW : rawH)
+            let rotH = Float(isLandscape ? rawH : rawW)
             let dstW = Float(drawableSize.width)
             let dstH = Float(drawableSize.height)
             let fillScale = max(dstW / max(1.0, rotW), dstH / max(1.0, rotH))
@@ -476,10 +496,17 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
             let scaleY = dstH / max(1.0, rotH * fillScale)
 
             let orientMode: Int32
-            if isFrontCamera {
-                orientMode = isMirroredFront ? 1 : 2
-            } else {
-                orientMode = 0
+            switch interfaceOrientation {
+            case .landscapeRight:
+                orientMode = (isFrontCamera && isMirroredFront) ? 4 : 3
+            case .landscapeLeft:
+                orientMode = (isFrontCamera && isMirroredFront) ? 6 : 5
+            default:
+                if isFrontCamera {
+                    orientMode = isMirroredFront ? 1 : 2
+                } else {
+                    orientMode = 0
+                }
             }
 
             let renderModeInt: Int32
@@ -535,6 +562,7 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
         toneOn: Bool,
         isFrontCamera: Bool,
         isMirroredFront: Bool,
+        interfaceOrientation: UIInterfaceOrientation,
         drawableSize: CGSize,
         pixelFormat: MTLPixelFormat
     ) {
@@ -546,10 +574,17 @@ final class MetalLUTRenderer: NSObject, MTKViewDelegate {
             }
 
             let orientation: CGImagePropertyOrientation
-            if isFrontCamera {
-                orientation = isMirroredFront ? .leftMirrored : .left
-            } else {
-                orientation = .right
+            switch interfaceOrientation {
+            case .landscapeRight:
+                orientation = (isFrontCamera && isMirroredFront) ? .upMirrored : .up
+            case .landscapeLeft:
+                orientation = (isFrontCamera && isMirroredFront) ? .downMirrored : .down
+            default:
+                if isFrontCamera {
+                    orientation = isMirroredFront ? .leftMirrored : .left
+                } else {
+                    orientation = .right
+                }
             }
 
             var ciImage = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)

@@ -198,14 +198,12 @@ struct ContentView: View {
                     .ignoresSafeArea()
             }
 
-            // 3. 倒计时自拍 / AI 连拍实时进度提示（全横竖屏自适应旋转）
-            let overlayRot = Angle.degrees(camera.deviceOrientation.uiRotationDegrees)
+            // 3. 倒计时自拍 / AI 连拍实时进度提示（系统级原生旋转，零双重旋转）
             if camera.timerCountdownRemaining > 0 {
                 Text("\(camera.timerCountdownRemaining)")
                     .font(.system(size: 118, weight: .ultraLight, design: .rounded))
                     .foregroundStyle(GSTheme.lakeGradient)
                     .shadow(color: GSTheme.lakePrimary.opacity(0.55), radius: 22)
-                    .rotationEffect(overlayRot)
                     .allowsHitTesting(false)
             } else if let hdrText = camera.smartHDRProgressText {
                 HStack(spacing: 6) {
@@ -219,7 +217,6 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
                 .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.58, shadowRadius: 14)
-                .rotationEffect(overlayRot)
                 .allowsHitTesting(false)
             } else if let burstText = camera.burstProgressText {
                 HStack(spacing: 6) {
@@ -233,7 +230,6 @@ struct ContentView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
                 .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.56, shadowRadius: 14)
-                .rotationEffect(overlayRot)
                 .allowsHitTesting(false)
             } else if camera.longExposureProgress > 0.01 {
                 HStack(spacing: 7) {
@@ -247,7 +243,6 @@ struct ContentView: View {
                 .padding(.horizontal, 15)
                 .padding(.vertical, 8)
                 .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.58, shadowRadius: 14)
-                .rotationEffect(overlayRot)
                 .allowsHitTesting(false)
             }
 
@@ -259,49 +254,258 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
 
-            // 5. 上下液态玻璃浮岛、模式参数胶囊与 PRO 抽屉
-            VStack(spacing: 8) {
-                GuidanceHUDView(
+            // 5. 横竖屏自适应液态玻璃控制台（竖屏经典上下排布 / 横屏专业电影监视器左右分栏）
+            GeometryReader { layoutGeo in
+                let isLandscape = layoutGeo.size.width > layoutGeo.size.height
+                if isLandscape {
+                    landscapeCinemaMonitorHUD
+                } else {
+                    portraitStandardHUD
+                }
+            }
+        }
+    }
+
+    // MARK: - 竖屏标准控制台
+
+    private var portraitStandardHUD: some View {
+        VStack(spacing: 8) {
+            GuidanceHUDView(
+                camera: camera,
+                onOpenMasterLibrary: { showMasterLibrary = true },
+                onOpenRecipes: { showRecipeSheet = true },
+                onOpenSettings: {
+                    showSettingsSheet = true
+                    AcousticHapticEngine.shared.playDialTick()
+                }
+            )
+            .padding(.top, 8)
+
+            // 可选实时 32 通道液态玻璃亮度直方图（右上悬浮）
+            if camera.isHistogramVisible {
+                HStack {
+                    Spacer()
+                    LiveHistogramView(store: camera.overlayStore)
+                        .padding(.trailing, 16)
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)))
+            }
+
+            Spacer()
+
+            // 轻盈液态玻璃 Toast 提示
+            if let toast = camera.saveToastMessage {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(GSTheme.lakeMist)
+                        .frame(width: 5, height: 5)
+                    Text(toast)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.95))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7.5)
+                .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.56, shadowRadius: 12)
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            // PRO 专业液态玻璃抽屉（手动 M 档 / 48 套 3D LUT 与胶片光学 / 专业辅助）
+            if camera.isProDrawerOpen && !settings.isZenViewfinderMode {
+                ProControlsDrawerView(
                     camera: camera,
-                    onOpenMasterLibrary: { showMasterLibrary = true },
-                    onOpenRecipes: { showRecipeSheet = true },
                     onOpenSettings: {
                         showSettingsSheet = true
                         AcousticHapticEngine.shared.playDialTick()
                     }
                 )
-                .padding(.top, 8)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
 
-                // 可选实时 32 通道液态玻璃亮度直方图（右上悬浮）
-                if camera.isHistogramVisible {
-                    HStack {
-                        Spacer()
-                        LiveHistogramView(store: camera.overlayStore)
-                            .padding(.trailing, 16)
+            // 专属模式情境微调胶囊（仅在非纯净模式下按需浮出）
+            if !camera.isProDrawerOpen && !settings.isZenViewfinderMode {
+                modeContextualBar
+            }
+
+            // 清透浅湖蓝液态玻璃变焦轮盘
+            if !settings.isZenViewfinderMode && camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
+                ZoomWheelView(
+                    currentZoom: camera.displayZoomFactor,
+                    minZoom: camera.minDisplayZoomFactor,
+                    maxZoom: camera.maxDisplayZoomFactor,
+                    presets: camera.availableZoomPresets,
+                    onSelectPreset: { preset in
+                        camera.setZoom(displayFactor: preset, ramp: true)
+                        pinchStartZoom = preset
+                        AcousticHapticEngine.shared.playDialTick()
+                    },
+                    onDragZoom: { zoom in
+                        camera.setZoom(displayFactor: zoom, ramp: false)
+                        pinchStartZoom = zoom
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .topTrailing)))
+                )
+                .padding(.bottom, 1)
+            }
+
+            // 底部：四大模式切换条 + 大师流 + 严格对称快门控制台
+            bottomControlPanel
+        }
+    }
+
+    // MARK: - 横屏专业电影监视器控制台（左工具栏 · 中央超宽视野与 AI 导演 · 右手拇指快门区）
+
+    private var landscapeCinemaMonitorHUD: some View {
+        HStack(spacing: 0) {
+            // 1. 左侧液态玻璃专业工具竖栏（设置 / 闪光 / 画幅 / 纯净 / PRO / AI）
+            VStack(spacing: 10) {
+                Button {
+                    showSettingsSheet = true
+                    AcousticHapticEngine.shared.playDialTick()
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.88))
+                        .frame(width: 38, height: 34)
+                }
+
+                Button {
+                    camera.cycleFlashMode()
+                    AcousticHapticEngine.shared.playDialTick()
+                } label: {
+                    let sym: String = (camera.flashMode == .on) ? "bolt.fill" : (camera.flashMode == .auto ? "bolt.badge.a.fill" : "bolt.slash")
+                    Image(systemName: sym)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(camera.flashMode == .on ? GSTheme.lakeMist : .white.opacity(0.86))
+                        .frame(width: 38, height: 34)
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        camera.aspectRatioMode = camera.aspectRatioMode.next
+                    }
+                    AcousticHapticEngine.shared.playDialTick()
+                } label: {
+                    Text(camera.aspectRatioMode.rawValue)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(camera.aspectRatioMode == .full ? .white.opacity(0.90) : GSTheme.lakeMist)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 6)
+                        .frame(height: 30)
+                        .background(Color.white.opacity(camera.aspectRatioMode == .full ? 0.08 : 0.16), in: Capsule())
+                }
+
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                        settings.isZenViewfinderMode.toggle()
+                        if settings.isZenViewfinderMode { camera.isProDrawerOpen = false }
+                    }
+                    AcousticHapticEngine.shared.playDialTick()
+                } label: {
+                    Image(systemName: settings.isZenViewfinderMode ? "eye.slash.fill" : "viewfinder")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundColor(settings.isZenViewfinderMode ? GSTheme.lakeMist : .white.opacity(0.84))
+                        .frame(width: 38, height: 32)
+                }
+
+                Divider()
+                    .background(Color.white.opacity(0.18))
+                    .frame(width: 24)
+
+                Button {
+                    withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+                        camera.isProDrawerOpen.toggle()
+                    }
+                    AcousticHapticEngine.shared.playDialTick()
+                } label: {
+                    Text("PRO")
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .foregroundColor(camera.isProDrawerOpen ? GSTheme.deepInk : GSTheme.lakeMist)
+                        .frame(width: 40, height: 26)
+                        .background(camera.isProDrawerOpen ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.white.opacity(0.08)), in: Capsule())
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        camera.isAIEnabled.toggle()
+                    }
+                    AcousticHapticEngine.shared.playDialTick()
+                } label: {
+                    Text("AI")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundColor(camera.isAIEnabled ? GSTheme.deepInk : .white.opacity(0.60))
+                        .frame(width: 40, height: 26)
+                        .background(camera.isAIEnabled ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.white.opacity(0.08)), in: Capsule())
+                }
+            }
+            .padding(.vertical, 12)
+            .padding(.horizontal, 7)
+            .gsLiquidGlassCard(cornerRadius: 24, highlighted: camera.isProDrawerOpen, tintOpacity: 0.44, shadowRadius: 10)
+            .padding(.leading, 12)
+
+            // 2. 中央超宽视野（顶部：风格模板 + AI 导演胶囊；底部：焦段条 / 胶片快捷条 / PRO 抽屉）
+            VStack(spacing: 6) {
+                if !settings.isZenViewfinderMode {
+                    HStack(spacing: 8) {
+                        Button {
+                            showMasterLibrary = true
+                            AcousticHapticEngine.shared.playDialTick()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: camera.masterSelection.manualMaster?.domain.symbolName ?? "sparkles")
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundColor(GSTheme.lakeMist)
+                                Text(camera.masterSelection.manualMaster?.localizedName ?? loc.t("风格模板", en: "Styles", ja: "スタイル"))
+                                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                                    .foregroundColor(.white.opacity(0.95))
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundColor(GSTheme.lakeMist.opacity(0.85))
+                            }
+                            .padding(.horizontal, 11)
+                            .frame(height: 30)
+                        }
+                        .gsLiquidGlassCapsule(highlighted: camera.masterSelection.manualMaster != nil)
+
+                        if camera.isAIEnabled {
+                            let fb = camera.feedback
+                            let accent = fb.isOptimal ? GSTheme.lakeMist : GSTheme.lakePrimary
+                            HStack(spacing: 7) {
+                                Text(fb.activeMaster.localizedName)
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(accent)
+                                Text("·")
+                                    .foregroundColor(.white.opacity(0.35))
+                                Text(fb.primaryHint)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(.white.opacity(0.94))
+                                    .lineLimit(1)
+                                Text("\(fb.score)")
+                                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                                    .foregroundColor(accent)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(accent.opacity(0.18), in: Capsule())
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .gsLiquidGlassCapsule(highlighted: fb.isOptimal, tintOpacity: 0.44)
+                        }
+                    }
+                    .padding(.top, 10)
                 }
 
                 Spacer()
 
-                // 轻盈液态玻璃 Toast 提示
                 if let toast = camera.saveToastMessage {
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(GSTheme.lakeMist)
-                            .frame(width: 5, height: 5)
-                        Text(toast)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.white.opacity(0.95))
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 7.5)
-                    .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.56, shadowRadius: 12)
-                    .rotationEffect(.degrees(camera.deviceOrientation.uiRotationDegrees))
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    Text(toast)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.95))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 6)
+                        .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.56)
                 }
 
-                // PRO 专业液态玻璃抽屉（手动 M 档 / 48 套 3D LUT 与胶片光学 / 专业辅助）
                 if camera.isProDrawerOpen && !settings.isZenViewfinderMode {
                     ProControlsDrawerView(
                         camera: camera,
@@ -310,37 +514,142 @@ struct ContentView: View {
                             AcousticHapticEngine.shared.playDialTick()
                         }
                     )
+                    .frame(maxWidth: 480)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
-                // 专属模式情境微调胶囊（仅在非纯净模式下按需浮出）
-                if !camera.isProDrawerOpen && !settings.isZenViewfinderMode {
-                    modeContextualBar
-                }
-
-                // 清透浅湖蓝液态玻璃变焦轮盘
-                if !settings.isZenViewfinderMode && camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
-                    ZoomWheelView(
-                        currentZoom: camera.displayZoomFactor,
-                        minZoom: camera.minDisplayZoomFactor,
-                        maxZoom: camera.maxDisplayZoomFactor,
-                        presets: camera.availableZoomPresets,
-                        onSelectPreset: { preset in
-                            camera.setZoom(displayFactor: preset, ramp: true)
-                            pinchStartZoom = preset
-                            AcousticHapticEngine.shared.playDialTick()
-                        },
-                        onDragZoom: { zoom in
-                            camera.setZoom(displayFactor: zoom, ramp: false)
-                            pinchStartZoom = zoom
+                } else if !settings.isZenViewfinderMode {
+                    HStack(spacing: 10) {
+                        // 横屏焦段快捷切换
+                        if camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
+                            HStack(spacing: 4) {
+                                ForEach(camera.availableZoomPresets, id: \.self) { preset in
+                                    let isSel = abs(camera.displayZoomFactor - preset) < 0.15
+                                    Button {
+                                        camera.setZoom(displayFactor: preset, ramp: true)
+                                        pinchStartZoom = preset
+                                        AcousticHapticEngine.shared.playDialTick()
+                                    } label: {
+                                        let label = preset < 1.0 ? String(format: "%.1f", preset) : "\(Int(preset.rounded()))x"
+                                        Text(label)
+                                            .font(.system(size: 10.5, weight: isSel ? .bold : .medium, design: .monospaced))
+                                            .foregroundColor(isSel ? GSTheme.deepInk : .white.opacity(0.84))
+                                            .padding(.horizontal, 8)
+                                            .frame(height: 24)
+                                            .background(isSel ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.clear), in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 3)
+                            .gsLiquidGlassCapsule(tintOpacity: 0.42)
                         }
-                    )
-                    .padding(.bottom, 1)
+
+                        // 横屏五大拍摄模式快捷条
+                        HStack(spacing: 10) {
+                            ForEach(ShootingMode.allCases) { mode in
+                                let isSel = camera.shootingMode == mode
+                                Button {
+                                    withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                                        camera.shootingMode = mode
+                                    }
+                                    AcousticHapticEngine.shared.playDialTick()
+                                } label: {
+                                    Text(mode.localizedTitle)
+                                        .font(.system(size: 11, weight: isSel ? .bold : .medium))
+                                        .foregroundColor(isSel ? GSTheme.lakeMist : .white.opacity(0.64))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .gsLiquidGlassCapsule(tintOpacity: 0.42)
+                    }
+                    .padding(.bottom, 10)
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            // 3. 右侧拇指快门竖栏（前后摄翻转 + 配方 + 大号液态快门 + 胶卷/AI暗房）
+            VStack(spacing: 16) {
+                HStack(spacing: 8) {
+                    Button {
+                        showRecipeSheet = true
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Image(systemName: "camera.filters")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(camera.selectedLUTID != nil ? GSTheme.lakeMist : .white.opacity(0.84))
+                            .frame(width: 36, height: 36)
+                            .gsLiquidGlassCircle(highlighted: camera.selectedLUTID != nil, tintOpacity: 0.46)
+                    }
+
+                    Button {
+                        camera.switchCamera()
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath.camera")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundColor(.white.opacity(0.94))
+                            .frame(width: 36, height: 36)
+                            .gsLiquidGlassCircle(tintOpacity: 0.46)
+                    }
                 }
 
-                // 底部：四大模式切换条 + 大师流 + 严格对称快门控制台
-                bottomControlPanel
+                LiquidShutterContainer(
+                    store: camera.overlayStore,
+                    isOptimal: camera.isAIEnabled && camera.feedback.isOptimal,
+                    isCapturing: camera.isCapturing,
+                    countdownRemaining: camera.timerCountdownRemaining,
+                    longExposureProgress: camera.longExposureProgress
+                ) {
+                    camera.requestCapturePhoto()
+                }
+
+                HStack(spacing: 8) {
+                    Button {
+                        showFilmRollSheet = true
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Group {
+                            if let img = camera.lastCapturedImage {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                Image(systemName: "film.stack")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundColor(GSTheme.lakeMist)
+                            }
+                        }
+                        .frame(width: 40, height: 40)
+                        .gsLiquidGlassCard(cornerRadius: 11, highlighted: camera.lastCapturedImage != nil, tintOpacity: 0.46, shadowRadius: 6)
+                    }
+
+                    Button {
+                        darkroomInitialImage = camera.lastCapturedImage
+                        showDarkroomSheet = true
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundColor(GSTheme.lakeMist)
+                            .frame(width: 36, height: 36)
+                            .gsLiquidGlassCircle(tintOpacity: 0.44)
+                    }
+                }
             }
+            .padding(.trailing, 16)
+            .padding(.leading, 8)
+            .frame(maxHeight: .infinity)
+            .background(
+                LinearGradient(
+                    colors: [Color.clear, GSTheme.obsidianCanvas.opacity(0.72)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .ignoresSafeArea(edges: .trailing)
+            )
         }
     }
 
@@ -785,8 +1094,7 @@ struct ContentView: View {
                 .padding(.top, 2)
             }
 
-            // 3. 严格对称三件套（随 60Hz 横竖屏重力方向零重载丝滑旋转）：左（胶卷相册 + AI 暗房） · 中（液态快门） · 右（配方 + 翻转镜头）
-            let btnRot = Angle.degrees(camera.deviceOrientation.uiRotationDegrees)
+            // 3. 严格对称三件套（竖屏零旋转）：左（胶卷相册 + AI 暗房） · 中（液态快门） · 右（配方 + 翻转镜头）
             HStack(alignment: .center) {
                 // 左侧 96pt 固定宽度容器，保证快门绝对视觉居中
                 HStack(spacing: 10) {
@@ -833,7 +1141,6 @@ struct ContentView: View {
                                 }
                             }
                         }
-                        .rotationEffect(btnRot)
                     }
 
                     Button {
@@ -844,7 +1151,6 @@ struct ContentView: View {
                         Image(systemName: "wand.and.stars")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(GSTheme.lakeMist)
-                            .rotationEffect(btnRot)
                             .frame(width: 36, height: 36)
                             .gsLiquidGlassCircle(tintOpacity: 0.44)
                     }
@@ -863,7 +1169,6 @@ struct ContentView: View {
                 ) {
                     camera.requestCapturePhoto()
                 }
-                .rotationEffect(btnRot)
 
                 Spacer()
 
@@ -876,7 +1181,6 @@ struct ContentView: View {
                         Image(systemName: "camera.filters")
                             .font(.system(size: 15, weight: .medium))
                             .foregroundColor(camera.isMasterToneEnabled ? GSTheme.lakeMist : .white.opacity(0.75))
-                            .rotationEffect(btnRot)
                             .frame(width: 38, height: 38)
                             .gsLiquidGlassCircle(highlighted: camera.selectedLUTID != nil, tintOpacity: 0.44)
                     }
@@ -888,7 +1192,6 @@ struct ContentView: View {
                         Image(systemName: "arrow.triangle.2.circlepath.camera")
                             .font(.system(size: 17, weight: .medium))
                             .foregroundColor(.white.opacity(0.94))
-                            .rotationEffect(btnRot)
                             .frame(width: 46, height: 46)
                             .gsLiquidGlassCircle(tintOpacity: 0.46)
                     }

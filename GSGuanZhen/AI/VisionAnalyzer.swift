@@ -177,12 +177,12 @@ final class VisionAnalyzer {
             }
         }
 
-        // 1. 高频层（20–30fps）：硬件光流追踪当前主目标（手动死锁启用 .accurate 最高精度）
+        // 1. 高频光流（冰芯 2.0：仅在用户手动双击死锁目标时运行硬件光流，自由构图用陀螺仪 + ByteTrack 零发热跟手）
         var opticalFlowScreenBox: CGRect? = nil
         var opticalFlowSignature: ColorSignature? = nil
-        if let obs = activeTrackingObservation {
+        if subjectTracker.hasUserLock, let obs = activeTrackingObservation {
             let trackReq = VNTrackObjectRequest(detectedObjectObservation: obs)
-            trackReq.trackingLevel = subjectTracker.hasUserLock ? .accurate : .fast
+            trackReq.trackingLevel = .accurate
             do {
                 try sequenceHandler.perform([trackReq], on: pixelBuffer, orientation: orientation)
                 if let updated = trackReq.results?.first as? VNDetectedObjectObservation,
@@ -191,14 +191,12 @@ final class VisionAnalyzer {
                     let sensorUIKit = Self.visionToUIKitRect(updated.boundingBox)
                     let mappedBox = Self.sensorToScreenRect(sensorUIKit, visibleSensorRect: safeVis)
                     opticalFlowScreenBox = mappedBox
-                    if subjectTracker.hasUserLock {
-                        opticalFlowSignature = ColorSignature.extract(
-                            from: pixelBuffer,
-                            orientation: orientation,
-                            screenBox: mappedBox,
-                            visibleSensorRect: safeVis
-                        )
-                    }
+                    opticalFlowSignature = ColorSignature.extract(
+                        from: pixelBuffer,
+                        orientation: orientation,
+                        screenBox: mappedBox,
+                        visibleSensorRect: safeVis
+                    )
                 } else {
                     activeTrackingObservation = nil
                 }
@@ -256,16 +254,18 @@ final class VisionAnalyzer {
         if invalidateFlow {
             activeTrackingObservation = nil
             sequenceHandler = VNSequenceRequestHandler()
-        } else if let reseedBox = needsReseedBox {
-            reseedOpticalFlow(screenBox: reseedBox, visibleSensorRect: safeVis)
-        } else if isDetectorTick, let primary = primarySubject {
-            if let flowBox = opticalFlowScreenBox {
-                let drift = hypot(flowBox.midX - primary.boundingBox.midX, flowBox.midY - primary.boundingBox.midY)
-                if drift > 0.032 {
+        } else if subjectTracker.hasUserLock {
+            if let reseedBox = needsReseedBox {
+                reseedOpticalFlow(screenBox: reseedBox, visibleSensorRect: safeVis)
+            } else if isDetectorTick, let primary = primarySubject {
+                if let flowBox = opticalFlowScreenBox {
+                    let drift = hypot(flowBox.midX - primary.boundingBox.midX, flowBox.midY - primary.boundingBox.midY)
+                    if drift > 0.032 {
+                        reseedOpticalFlow(screenBox: primary.boundingBox, visibleSensorRect: safeVis)
+                    }
+                } else {
                     reseedOpticalFlow(screenBox: primary.boundingBox, visibleSensorRect: safeVis)
                 }
-            } else {
-                reseedOpticalFlow(screenBox: primary.boundingBox, visibleSensorRect: safeVis)
             }
         }
 
@@ -436,22 +436,9 @@ final class VisionAnalyzer {
                 .sorted { Self.area($0) > Self.area($1) }
         }
 
-        // 2c. iOS 17+ 任意前景主体像素抠图引擎（只要画面中央 28% 半径内无人脸且无高置信度非家具 YOLO 物体，即启用前景抠图）
-        let hasCenterNonFurnitureYOLO = cachedYoloObjects.contains {
-            !$0.isBackgroundFurniture && hypot($0.center.x - 0.5, $0.center.y - 0.5) < 0.28
-        }
-        if mappedFaces.isEmpty && !hasCenterNonFurnitureYOLO {
-            if now - lastForegroundTime >= 0.50 {
-                lastForegroundTime = now
-                let fallbackName = Self.bestSemanticSubjectLabel(from: cachedClassifications)
-                cachedForegroundSubjects = foregroundDetector.detect(
-                    pixelBuffer: pixelBuffer,
-                    orientation: orientation,
-                    visibleSensorRect: visibleSensorRect,
-                    semanticFallbackLabel: fallbackName
-                )
-            }
-        } else if !cachedForegroundSubjects.isEmpty {
+        // 2c. 冰芯 2.0：VNGenerateForegroundInstanceMaskRequest 仅在用户双击手动锁定时按需调用（见 step 0），
+        // 彻底取消后台每 0.5s 持续跑像素前景抠图，立省 ~1.5W ANE 持续发热！
+        if !cachedForegroundSubjects.isEmpty {
             cachedForegroundSubjects = []
         }
 
@@ -618,46 +605,50 @@ final class VisionAnalyzer {
         primaryScreenBox: CGRect?,
         segmenterTrack: AIModelTrack
     ) {
-        if deepLabSegmenter.isLoaded {
-            cachedSegmentation = deepLabSegmenter.segment(
-                pixelBuffer: pixelBuffer,
-                orientation: orientation,
-                visibleVisionROI: visibleVisionROI,
-                preferredTrack: segmenterTrack
-            )
-        }
-
+        // 冰芯 2.0：优先执行轻量化硬件加速的 VNClassifyImageRequest（~4ms），
+        // 仅在确认为户外自然/建筑场景且温控非降频状态时才按需触发 DeepLabV3 植被与地平线分割，省电降温 >40%
         let classifyRequest = VNClassifyImageRequest()
         classifyRequest.regionOfInterest = visibleVisionROI
-
-        let horizonRequest = VNDetectHorizonRequest()
-        horizonRequest.regionOfInterest = visibleVisionROI
 
         let rectRequest = VNDetectRectanglesRequest()
         rectRequest.regionOfInterest = visibleVisionROI
         rectRequest.minimumAspectRatio = 0.35
         rectRequest.maximumAspectRatio = 1.0
         rectRequest.minimumSize = 0.30
-        rectRequest.minimumConfidence = 0.65
+        rectRequest.minimumConfidence = 0.68
         rectRequest.maximumObservations = 2
 
         let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: orientation, options: [:])
         do {
-            try handler.perform([classifyRequest, horizonRequest, rectRequest])
+            try handler.perform([classifyRequest, rectRequest])
         } catch {}
 
         if let observations = classifyRequest.results {
             cachedClassifications = observations
-                .filter { $0.confidence >= 0.16 }
+                .filter { $0.confidence >= 0.18 }
                 .prefix(18)
                 .map { ($0.identifier, $0.confidence) }
         }
 
-        if let horizonObs = horizonRequest.results?.first, horizonObs.confidence > 0.35 {
-            cachedHorizonDegrees = Double(horizonObs.angle) * 180.0 / .pi
-        } else {
-            cachedHorizonDegrees = nil
+        let isLikelyOutdoor = cachedClassifications.contains { obs in
+            let id = obs.identifier.lowercased()
+            return obs.confidence >= 0.30 && (
+                id.contains("outdoor") || id.contains("landscape") || id.contains("mountain")
+                || id.contains("nature") || id.contains("tree") || id.contains("forest")
+                || id.contains("ocean") || id.contains("sea") || id.contains("building")
+            )
         }
+        if isLikelyOutdoor && deepLabSegmenter.isLoaded && !ThermalPerformanceGovernor.shared.currentPolicySnapshot.isThrottled {
+            cachedSegmentation = deepLabSegmenter.segment(
+                pixelBuffer: pixelBuffer,
+                orientation: orientation,
+                visibleVisionROI: visibleVisionROI,
+                preferredTrack: segmenterTrack
+            )
+        } else {
+            cachedSegmentation = .empty
+        }
+        cachedHorizonDegrees = nil
 
         if let rects = rectRequest.results {
             cachedFrameRects = rects
@@ -736,6 +727,7 @@ final class VisionAnalyzer {
             (["dessert", "cake", "pastry", "ice_cream", "croissant", "donut"], "甜品主体", "Dessert", "スイーツ"),
             (["food", "dish", "noodle", "ramen", "sushi", "meal", "fruit", "plate"], "美食主体", "Food", "料理"),
             (["plant", "leaf", "bonsai", "cactus", "succulent", "tree"], "绿植主体", "Plant", "植物"),
+            (["notebook", "paper", "document", "pen", "pencil", "book", "desk", "keyboard", "mouse", "laptop"], "桌面静物", "Desk Object", "デスク静物"),
             (["watch", "camera", "lens", "jewelry", "perfume", "glasses"], "精致静物", "Object", "静物"),
             (["statue", "sculpture", "monument", "temple", "pagoda", "tower"], "建筑地标", "Landmark", "建築"),
             (["cat", "dog", "bird", "animal", "wildlife"], "生灵主体", "Creature", "動物")

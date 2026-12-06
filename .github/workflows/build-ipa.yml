@@ -1,4 +1,4 @@
-name: Build Unsigned IPA (GS 观帧 / GS Frame v8.1)
+name: Build Unsigned IPA (GS 观帧 / GS Frame v8.2)
 
 on:
   push:

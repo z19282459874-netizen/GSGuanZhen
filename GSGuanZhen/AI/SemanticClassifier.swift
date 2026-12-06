@@ -35,21 +35,21 @@ final class SemanticClassifier {
     }
 
     private let rules: [Rule] = [
-        // 气象与云雾（高辨识度优先）
-        Rule(keywords: ["fog", "mist", "haze", "smog", "vapor"], id: "fog", title: "云雾", symbol: "cloud.fog.fill", group: .cloudFog, minConfidence: 0.18),
-        Rule(keywords: ["cloud", "cumulus", "overcast", "stratocumulus"], id: "cloud", title: "云海", symbol: "cloud.fill", group: .cloudFog, minConfidence: 0.20),
-        Rule(keywords: ["sunset", "sunrise", "dusk", "twilight", "afterglow", "dawn"], id: "sunset", title: "霞光", symbol: "sun.horizon.fill", group: .sky, minConfidence: 0.18),
-        Rule(keywords: ["rainbow"], id: "rainbow", title: "彩虹", symbol: "rainbow", group: .cloudFog, minConfidence: 0.22),
-        Rule(keywords: ["snow", "glacier", "ice", "frost", "winter", "blizzard"], id: "snow", title: "雪景", symbol: "snowflake", group: .cloudFog, minConfidence: 0.20),
-        Rule(keywords: ["rain", "storm", "lightning", "thunderstorm", "puddle"], id: "rain", title: "雨景", symbol: "cloud.rain.fill", group: .cloudFog, minConfidence: 0.22),
+        // 气象与云雾（提高阈值防室内白墙/白纸误触发）
+        Rule(keywords: ["fog", "mist", "haze", "smog", "vapor"], id: "fog", title: "云雾", symbol: "cloud.fog.fill", group: .cloudFog, minConfidence: 0.34),
+        Rule(keywords: ["cloud", "cumulus", "overcast", "stratocumulus"], id: "cloud", title: "云海", symbol: "cloud.fill", group: .cloudFog, minConfidence: 0.36),
+        Rule(keywords: ["sunset", "sunrise", "dusk", "twilight", "afterglow", "dawn"], id: "sunset", title: "霞光", symbol: "sun.horizon.fill", group: .sky, minConfidence: 0.38),
+        Rule(keywords: ["rainbow"], id: "rainbow", title: "彩虹", symbol: "rainbow", group: .cloudFog, minConfidence: 0.32),
+        Rule(keywords: ["snow", "glacier", "ice", "frost", "winter", "blizzard"], id: "snow", title: "雪景", symbol: "snowflake", group: .cloudFog, minConfidence: 0.32),
+        Rule(keywords: ["rain", "storm", "lightning", "thunderstorm", "puddle"], id: "rain", title: "雨景", symbol: "cloud.rain.fill", group: .cloudFog, minConfidence: 0.34),
 
         // 夜景星月光影
-        Rule(keywords: ["neon", "firework", "lantern", "chandelier", "spotlight", "bokeh"], id: "neon", title: "霓虹光影", symbol: "sparkles", group: .light, minConfidence: 0.20),
-        Rule(keywords: ["night_sky", "star", "milky_way", "aurora", "constellation"], id: "starry", title: "星空", symbol: "sparkles", group: .sky, minConfidence: 0.20),
-        Rule(keywords: ["moon", "lunar"], id: "moon", title: "明月", symbol: "moon.stars.fill", group: .sky, minConfidence: 0.22),
-        Rule(keywords: ["night", "nighttime", "evening"], id: "night", title: "夜色", symbol: "moon.fill", group: .light, minConfidence: 0.24),
-        Rule(keywords: ["silhouette", "shadow", "sunbeam", "sunlight", "sunshine"], id: "sunbeam", title: "光影", symbol: "sun.max.fill", group: .light, minConfidence: 0.22),
-        Rule(keywords: ["blue_sky", "sky", "atmosphere"], id: "sky", title: "晴空", symbol: "sun.max.fill", group: .sky, minConfidence: 0.24),
+        Rule(keywords: ["neon", "firework", "lantern", "chandelier", "spotlight", "bokeh"], id: "neon", title: "霓虹光影", symbol: "sparkles", group: .light, minConfidence: 0.28),
+        Rule(keywords: ["night_sky", "star", "milky_way", "aurora", "constellation"], id: "starry", title: "星空", symbol: "sparkles", group: .sky, minConfidence: 0.34),
+        Rule(keywords: ["moon", "lunar"], id: "moon", title: "明月", symbol: "moon.stars.fill", group: .sky, minConfidence: 0.34),
+        Rule(keywords: ["night", "nighttime", "evening"], id: "night", title: "夜色", symbol: "moon.fill", group: .light, minConfidence: 0.34),
+        Rule(keywords: ["silhouette", "shadow", "sunbeam", "sunlight", "sunshine"], id: "sunbeam", title: "光影", symbol: "sun.max.fill", group: .light, minConfidence: 0.32),
+        Rule(keywords: ["blue_sky", "sky", "atmosphere"], id: "sky", title: "晴空", symbol: "sun.max.fill", group: .sky, minConfidence: 0.44),
 
         // 山川地形
         Rule(keywords: ["mountain", "peak", "volcano", "alps", "ridge", "summit", "highland", "mesa"], id: "mountain", title: "山峦", symbol: "mountain.2.fill", group: .mountain, minConfidence: 0.18),
@@ -96,7 +96,9 @@ final class SemanticClassifier {
         // 交通工具 & 精致静物
         Rule(keywords: ["train", "subway", "tram", "railway", "airplane", "aircraft"], id: "transit", title: "轨交飞影", symbol: "tram.fill", group: .object, minConfidence: 0.22),
         Rule(keywords: ["car", "vehicle", "automobile", "motorcycle", "bicycle", "vespa", "boat", "ship", "sailboat", "yacht"], id: "vehicle", title: "车船光影", symbol: "car.fill", group: .object, minConfidence: 0.24),
-        Rule(keywords: ["camera", "lens", "watch", "perfume", "jewelry", "glasses", "book", "vinyl", "guitar", "piano", "laptop", "keyboard", "desk"], id: "aestheticObject", title: "质感静物", symbol: "sparkles.rectangle.stack", group: .object, minConfidence: 0.24)
+        // 室内桌面、文具、数码与精致静物
+        Rule(keywords: ["notebook", "paper", "document", "text", "handwriting", "pen", "pencil", "stationery", "page", "letter", "receipt", "notepad"], id: "deskStationery", title: "桌面静物", symbol: "doc.text.fill", group: .object, minConfidence: 0.22),
+        Rule(keywords: ["camera", "lens", "watch", "perfume", "jewelry", "glasses", "book", "vinyl", "guitar", "piano", "laptop", "keyboard", "mouse", "monitor", "computer", "desk", "table", "office", "workspace", "electronics", "gadget"], id: "aestheticObject", title: "质感静物", symbol: "sparkles.rectangle.stack", group: .object, minConfidence: 0.22)
     ]
 
     private var smoothedScores: [String: Float] = [:]
@@ -169,23 +171,39 @@ final class SemanticClassifier {
                 frameHits["transit"] = SemanticTag(id: "transit", title: "轨交飞影", symbolName: "tram.fill", group: .object, confidence: obj.confidence * 0.9)
             } else if ["car", "motorcycle", "bicycle", "boat", "bus"].contains(lbl) {
                 frameHits["vehicle"] = SemanticTag(id: "vehicle", title: "车船光影", symbolName: "car.fill", group: .object, confidence: obj.confidence * 0.88)
-            } else if ["book", "laptop", "clock", "cell phone"].contains(lbl) {
-                frameHits["aestheticObject"] = SemanticTag(id: "aestheticObject", title: "质感静物", symbolName: "sparkles.rectangle.stack", group: .object, confidence: obj.confidence * 0.82)
+            } else if ["book", "laptop", "clock", "cell phone", "keyboard", "mouse"].contains(lbl) {
+                frameHits["aestheticObject"] = SemanticTag(id: "aestheticObject", title: "质感静物", symbolName: "sparkles.rectangle.stack", group: .object, confidence: obj.confidence * 0.88)
             }
         }
 
-        // 融合 DeepLabV3 像素级场景分割结果（晴空 / 植被比例）
-        if segmentation.skyRatio >= 0.34 && frameHits["sky"] == nil {
-            frameHits["sky"] = SemanticTag(id: "sky", title: "晴空", symbolName: "sun.max.fill", group: .sky, confidence: Float(min(0.85, segmentation.skyRatio + 0.25)))
+        // 强室内/桌面证据检测（禁止在室内桌面场景误报晴空/霞光/山海）
+        let hasYOLOIndoorEvidence = yoloObjects.contains {
+            $0.confidence >= 0.50 && CoreMLDetector.indoorEvidenceClasses.contains($0.label)
         }
-        if segmentation.vegetationRatio >= 0.22 && frameHits["plant"] == nil {
-            frameHits["plant"] = SemanticTag(id: "plant", title: "绿植草木", symbolName: "leaf.fill", group: .earth, confidence: Float(min(0.82, segmentation.vegetationRatio + 0.3)))
+        let indoorKeywords = [
+            "indoor", "room", "interior", "desk", "office", "table", "furniture",
+            "document", "paper", "notebook", "text", "handwriting", "pen", "pencil",
+            "keyboard", "computer", "laptop", "monitor", "screen", "electronics",
+            "bedroom", "living_room", "kitchen", "classroom", "library", "wall", "ceiling"
+        ]
+        let hasVisionIndoorEvidence = rawObservations.contains { obs in
+            obs.confidence >= 0.24 && indoorKeywords.contains(where: { obs.identifier.lowercased().contains($0) })
+        }
+        let isStrongIndoorScene = hasYOLOIndoorEvidence || hasVisionIndoorEvidence
+
+        // 仅采信真实植被分割比例（不再把 DeepLab VOC class 0 背景误当晴空！）
+        if !isStrongIndoorScene && segmentation.vegetationRatio >= 0.28 && frameHits["plant"] == nil {
+            frameHits["plant"] = SemanticTag(id: "plant", title: "绿植草木", symbolName: "leaf.fill", group: .earth, confidence: Float(min(0.82, segmentation.vegetationRatio + 0.25)))
         }
 
         for obs in rawObservations {
             let lower = obs.identifier.lowercased()
             for rule in rules {
                 guard obs.confidence >= rule.minConfidence else { continue }
+                // 室内/桌面互斥门控：压制白纸/屏幕/墙面引发的户外天空/霞光/山海幻觉
+                if isStrongIndoorScene && (rule.group == .sky || rule.group == .cloudFog || rule.group == .mountain || rule.group == .water) {
+                    guard obs.confidence >= 0.76 else { continue }
+                }
                 if rule.keywords.contains(where: { lower.contains($0) }) {
                     // 若已有精准猫/狗，移除泛化的 pet_detected
                     if rule.id == "cat" || rule.id == "dog" {

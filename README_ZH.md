@@ -7,7 +7,7 @@
 
   <h1>GS Frame · GS 观帧 · GS 観フレーム</h1>
 
-  <p><strong>专为 Apple Silicon 打造的零云端计算摄影与实时神经构图引擎（iOS）。</strong></p>
+  <p><strong>专为 iOS &amp; Android 打造的零云端计算摄影与实时神经构图引擎。</strong></p>
 
   <p>
     <a href="./README.md">English</a> &nbsp;·&nbsp;
@@ -16,17 +16,17 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/版本-v8.1.0%20(Build%2017)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="版本 v8.1.0" />
+      <img src="https://img.shields.io/badge/版本-v8.2.0%20(Build%2018)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="版本 v8.2.0" />
     </a>
-    <img src="https://img.shields.io/badge/平台-iOS%2016.0%2B%20%7C%20120Hz%20ProMotion-111827?style=flat-square" alt="平台" />
-    <img src="https://img.shields.io/badge/成像管线-16--bit%20Display%20P3%20%C2%B7%2065%C2%B3%20实时%20LUT-111827?style=flat-square" alt="16-bit Display P3" />
-    <img src="https://img.shields.io/badge/神经引擎-12%20模型三轨%20%2B%20DINOv2-111827?style=flat-square" alt="12 模型三轨架构" />
-    <img src="https://img.shields.io/badge/隐私-100%25%20本地离线%20(848%20MB)-064E3B?style=flat-square" alt="100% 本地离线" />
+    <img src="https://img.shields.io/badge/平台-iOS%2016.0%2B%20%7C%20Android%208.0%2B%20纯原生-111827?style=flat-square" alt="平台" />
+    <img src="https://img.shields.io/badge/温控架构-冰芯%202.0%20持久冰凉%2060fps-111827?style=flat-square" alt="冰芯 2.0" />
+    <img src="https://img.shields.io/badge/取景交互-电影监视器真横屏%20%2B%2034%20模板-111827?style=flat-square" alt="真横屏与34模板" />
+    <img src="https://img.shields.io/badge/隐私-100%25%20本地离线%20(IPA%20%2B%20APK)-064E3B?style=flat-square" alt="100% 本地离线" />
     <img src="https://img.shields.io/badge/协议-MIT-1F2937?style=flat-square" alt="MIT 协议" />
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v8.1.0 成品 IPA</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v8.2.0 iOS IPA 与 Android APK</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#官方发布会演示片"><strong>观看 1080p60 宣传片</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;

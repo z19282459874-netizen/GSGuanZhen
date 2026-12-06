@@ -1239,7 +1239,23 @@ enum MasterPhotographyLibrary {
             return master(by: "portrait_classic_sidelight") ?? defaultMaster
         }
 
-        // 4. 风景（山川 / 水海 / 云霞）
+        // 3b. 强室内/桌面静物与美食优先判定（绝不让室内桌拍被误路由至户外天空/霞光）
+        let hasIndoorOrDesk = ids.contains("deskStationery") || ids.contains("aestheticObject") || ids.contains("interior")
+        let hasFoodOrDrink = groups.contains(.food) || ids.contains("food") || ids.contains("drink") || ids.contains("dessert")
+        if hasFoodOrDrink {
+            if (ids.contains("drink") || ids.contains("coffee")) && ids.contains("sunbeam") {
+                return master(by: "still_coffee_sunbeam") ?? defaultMaster
+            }
+            return master(by: "still_warm_food") ?? defaultMaster
+        }
+        if hasIndoorOrDesk && !groups.contains(.mountain) && !groups.contains(.water) {
+            if ids.contains("deskStationery") {
+                return master(by: "still_flatlay_table") ?? defaultMaster
+            }
+            return master(by: "still_minimal_object") ?? defaultMaster
+        }
+
+        // 4. 风景（山川 / 水海 / 真实霞光云海）
         if groups.contains(.mountain) || ids.contains("mountain") || ids.contains("snow_mountain") || sceneLUT == "nordic_epic" {
             if ids.contains("fog") || ids.contains("cloud") {
                 return master(by: "landscape_eastern_mist") ?? defaultMaster
@@ -1260,8 +1276,12 @@ enum MasterPhotographyLibrary {
             return master(by: "landscape_epic_leading") ?? defaultMaster
         }
 
-        if groups.contains(.sky) || groups.contains(.cloudFog) || ids.contains("sunset") {
+        // 仅在真正检测到「霞光/日落/晚霞」时才路由至霞光天幕，不再把普通晴空或白墙误判成霞光！
+        if ids.contains("sunset") {
             return master(by: "landscape_sunset_sky") ?? defaultMaster
+        }
+        if (ids.contains("fog") || ids.contains("cloud")) && !groups.contains(.urban) {
+            return master(by: "landscape_eastern_mist") ?? defaultMaster
         }
 
         // 5. 街拍 / 框景 / 夜景
@@ -1292,20 +1312,18 @@ enum MasterPhotographyLibrary {
             return master(by: "arch_modern_grid") ?? defaultMaster
         }
 
-        // 7. 静物与美食
-        if scene == .stillLife || groups.contains(.food) || groups.contains(.object) || ids.contains("flower") {
-            if ids.contains("flower") {
+        // 7. 静物与花卉（兜底）
+        if scene == .stillLife || groups.contains(.object) || ids.contains("flower") || ids.contains("sakura") || ids.contains("plant") {
+            if ids.contains("flower") || ids.contains("sakura") || ids.contains("plant") {
                 return master(by: "still_botanical_closeup") ?? defaultMaster
-            }
-            if ids.contains("coffee") && ids.contains("sunlight") {
-                return master(by: "still_coffee_sunbeam") ?? defaultMaster
-            }
-            if groups.contains(.food) || ids.contains("food") || ids.contains("coffee") {
-                return master(by: "still_warm_food") ?? defaultMaster
             }
             return master(by: "still_minimal_object") ?? defaultMaster
         }
 
-        return defaultMaster
+        if ids.contains("sky") {
+            return master(by: "landscape_mountain_depth") ?? defaultMaster
+        }
+
+        return master(by: "still_minimal_object") ?? defaultMaster
     }
 }

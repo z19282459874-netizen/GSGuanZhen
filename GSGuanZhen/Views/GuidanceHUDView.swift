@@ -14,26 +14,21 @@ struct GuidanceHUDView: View {
 
     @State private var isTemplateChecklistExpanded: Bool = false
 
-    private var iconRotation: Angle {
-        .degrees(camera.deviceOrientation.uiRotationDegrees)
-    }
-
     private var activeManualTemplate: MasterStyle? {
         camera.masterSelection.manualMaster
     }
 
     var body: some View {
         VStack(spacing: 10) {
-            // 1. 分组液态玻璃极简顶栏（高留白、零冗余）
-            HStack(spacing: 8) {
-                // 左液态玻璃浮岛：设置 | 闪光灯 | 画幅比例
+            // 1. 分组液态玻璃极简顶栏（高留白、零截断）
+            HStack(spacing: 6) {
+                // 左液态玻璃浮岛：设置 | 闪光灯 | 画幅比例 | 纯净
                 HStack(spacing: 0) {
                     Button(action: onOpenSettings) {
                         Image(systemName: "gearshape")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(.white.opacity(0.86))
-                            .rotationEffect(iconRotation)
-                            .frame(width: 31, height: 32)
+                            .frame(width: 29, height: 32)
                     }
 
                     Rectangle()
@@ -45,10 +40,9 @@ struct GuidanceHUDView: View {
                         AcousticHapticEngine.shared.playDialTick()
                     } label: {
                         Image(systemName: flashSymbolName)
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundColor(camera.flashMode == .on ? GSTheme.lakeMist : .white.opacity(0.86))
-                            .rotationEffect(iconRotation)
-                            .frame(width: 32, height: 32)
+                            .frame(width: 29, height: 32)
                     }
 
                     Rectangle()
@@ -62,11 +56,14 @@ struct GuidanceHUDView: View {
                         AcousticHapticEngine.shared.playDialTick()
                     } label: {
                         Text(camera.aspectRatioMode.rawValue)
-                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundColor(camera.aspectRatioMode == .full ? .white.opacity(0.88) : GSTheme.lakeMist)
-                            .padding(.horizontal, 9)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 7)
                             .frame(height: 32)
                     }
+
                     Rectangle()
                         .fill(Color.white.opacity(0.16))
                         .frame(width: 0.7, height: 14)
@@ -83,17 +80,16 @@ struct GuidanceHUDView: View {
                         Image(systemName: settings.isZenViewfinderMode ? "eye.slash.fill" : "viewfinder")
                             .font(.system(size: 11.5, weight: .semibold))
                             .foregroundColor(settings.isZenViewfinderMode ? GSTheme.lakeMist : .white.opacity(0.84))
-                            .rotationEffect(iconRotation)
-                            .frame(width: 30, height: 32)
+                            .frame(width: 28, height: 32)
                     }
                 }
                 .gsLiquidGlassCapsule(highlighted: camera.aspectRatioMode != .full || camera.flashMode == .on || settings.isZenViewfinderMode)
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
 
-                // 中央拍摄风格分块与模板快捷浮岛
+                // 中央拍摄风格分块与模板快捷浮岛（移除冗余横屏角标，彻底零截断）
                 Button(action: onOpenMasterLibrary) {
-                    HStack(spacing: 5.5) {
+                    HStack(spacing: 5) {
                         if let manual = activeManualTemplate {
                             Image(systemName: manual.domain.symbolName)
                                 .font(.system(size: 10, weight: .semibold))
@@ -106,33 +102,25 @@ struct GuidanceHUDView: View {
                         }
 
                         Text(activeManualTemplate?.localizedName ?? loc.t("风格模板", en: "Styles", ja: "スタイル"))
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .tracking(0.4)
+                            .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                            .tracking(0.3)
                             .foregroundColor(.white.opacity(0.95))
                             .lineLimit(1)
-
-                        if camera.deviceOrientation.isLandscape {
-                            Text(loc.t("横屏", en: "LAND", ja: "横"))
-                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                                .foregroundColor(GSTheme.deepInk)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(GSTheme.lakeGradient, in: Capsule())
-                        }
+                            .fixedSize(horizontal: true, vertical: false)
 
                         Image(systemName: "chevron.down")
                             .font(.system(size: 8, weight: .bold))
                             .foregroundColor(GSTheme.lakeMist.opacity(0.85))
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 10)
                     .frame(height: 32)
                 }
                 .gsLiquidGlassCapsule(highlighted: activeManualTemplate != nil || camera.isAutoFilmLookEnabled)
 
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
 
                 // 右液态玻璃浮岛：PRO 专业抽屉 | AI 构图总开关
-                HStack(spacing: 3) {
+                HStack(spacing: 2) {
                     Button {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                             camera.isProDrawerOpen.toggle()
@@ -140,9 +128,10 @@ struct GuidanceHUDView: View {
                         AcousticHapticEngine.shared.playDialTick()
                     } label: {
                         Text("PRO")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                             .foregroundColor(camera.isProDrawerOpen ? GSTheme.deepInk : GSTheme.lakeMist)
-                            .padding(.horizontal, 9)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .padding(.horizontal, 7.5)
                             .frame(height: 26)
                             .background {
                                 if camera.isProDrawerOpen {
@@ -163,9 +152,9 @@ struct GuidanceHUDView: View {
                         AcousticHapticEngine.shared.playDialTick()
                     } label: {
                         Text("AI")
-                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
                             .foregroundColor(camera.isAIEnabled ? GSTheme.deepInk : .white.opacity(0.58))
-                            .frame(width: 28, height: 26)
+                            .frame(width: 26, height: 26)
                             .background {
                                 if camera.isAIEnabled {
                                     Capsule().fill(GSTheme.lakeGradient)
@@ -174,11 +163,11 @@ struct GuidanceHUDView: View {
                             .clipShape(Capsule())
                     }
                 }
-                .padding(.horizontal, 4)
+                .padding(.horizontal, 3.5)
                 .frame(height: 32)
                 .gsLiquidGlassCapsule(highlighted: camera.isProDrawerOpen)
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 12)
 
             // 1b. 极简温控/省电护航微提示（仅在机身升温或低电量自动降频时浮现，零打扰）
             if governor.activePolicy.isThrottled, let badge = governor.activePolicy.throttleBadgeText {

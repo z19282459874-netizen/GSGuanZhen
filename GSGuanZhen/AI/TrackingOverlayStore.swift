@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import SwiftUI
+import UIKit
 
 /// 高频取景覆盖层独立状态仓库（v4.3 单次原子刷新架构）：
 /// 将全部 17 个几何与直方图状态合并为单次 `objectWillChange.send()` 原子提交，
@@ -27,10 +28,11 @@ final class TrackingOverlayStore: ObservableObject {
     var autoShutterProgress: Double = 0.0 // 0.0 ~ 1.0（构图完美自动快门 0.6s 充能环）
     var yoloCandidates: [DetectedObject] = []
 
-    /// 线程安全的屏幕可见传感器裁剪框（由 CameraPreviewView 实时校准，供后台 visionQueue 读取）
+    /// 线程安全的屏幕可见传感器裁剪框与实时界面方向（由 CameraPreviewView 实时校准，供后台 visionQueue 读取）
     private let viewportLock = NSLock()
     private var _visibleSensorRect: CGRect = CGRect(x: 0.19, y: 0.0, width: 0.62, height: 1.0)
     private var _previewBoundsSize: CGSize = CGSize(width: 393, height: 852)
+    private var _interfaceOrientation: UIInterfaceOrientation = .portrait
 
     var visibleSensorRect: CGRect {
         viewportLock.lock()
@@ -44,12 +46,23 @@ final class TrackingOverlayStore: ObservableObject {
         return _previewBoundsSize
     }
 
-    func updateViewport(visibleSensorRect: CGRect, boundsSize: CGSize) {
+    var interfaceOrientation: UIInterfaceOrientation {
+        viewportLock.lock()
+        defer { viewportLock.unlock() }
+        return _interfaceOrientation
+    }
+
+    func updateViewport(
+        visibleSensorRect: CGRect,
+        boundsSize: CGSize,
+        interfaceOrientation: UIInterfaceOrientation = .portrait
+    ) {
         viewportLock.lock()
         _visibleSensorRect = visibleSensorRect
         if boundsSize.width > 10 && boundsSize.height > 10 {
             _previewBoundsSize = boundsSize
         }
+        _interfaceOrientation = interfaceOrientation
         viewportLock.unlock()
     }
 
@@ -97,22 +110,42 @@ final class TrackingOverlayStore: ObservableObject {
         self.autoShutterProgress = progress
     }
 
-    /// 计算当前画幅（4:3 / 3:2 / 16:9 / 1:1 / 65:24 / 2.39:1）在屏幕中的归一化有效构图框 [0, 1]×[0, 1]
+    /// 计算当前画幅（4:3 / 3:2 / 16:9 / 1:1 / 65:24 / 2.39:1）在竖屏/横屏下的真实归一化有效构图框 [0, 1]×[0, 1]
+    /// 同时兼容上下遮幅（Letterbox）与左右遮幅（Pillarbox），与成片裁切 1:1 所见即所得！
     static func activeFrameRect(for aspectRatioMode: AspectRatioMode, screenSize: CGSize) -> CGRect {
-        guard let ratio = aspectRatioMode.targetRatio,
-              screenSize.width > 10, screenSize.height > 10 else {
+        guard screenSize.width > 10, screenSize.height > 10 else {
+            return CGRect(x: 0, y: 0, width: 1, height: 1)
+        }
+        let isLandscape = screenSize.width > screenSize.height
+        guard let ratio = aspectRatioMode.targetRatio(isLandscape: isLandscape) else {
             return CGRect(x: 0, y: 0, width: 1, height: 1)
         }
         let w = screenSize.width
         let h = screenSize.height
-        let frameHeight = min(h, w / ratio)
-        let barHeight = max(0, (h - frameHeight) / 2.0)
-        return CGRect(
-            x: 0,
-            y: barHeight / h,
-            width: 1.0,
-            height: max(0.15, frameHeight / h)
-        )
+        let screenAspect = w / h
+
+        if screenAspect > ratio + 0.005 {
+            // 屏幕比目标画幅更宽（如横屏 19.5:9 下拍 16:9 / 3:2 / 1:1）→ 左右优雅遮幅（Pillarbox）
+            let frameWidth = min(w, h * ratio)
+            let sideBar = max(0, (w - frameWidth) / 2.0)
+            return CGRect(
+                x: sideBar / w,
+                y: 0.0,
+                width: max(0.15, frameWidth / w),
+                height: 1.0
+            )
+        } else if screenAspect < ratio - 0.005 {
+            // 屏幕比目标画幅更高（如竖屏拍 2.39:1 / 65:24 / 1:1，或横屏拍 2.39:1 / 65:24）→ 上下优雅遮幅（Letterbox）
+            let frameHeight = min(h, w / ratio)
+            let barHeight = max(0, (h - frameHeight) / 2.0)
+            return CGRect(
+                x: 0.0,
+                y: barHeight / h,
+                width: 1.0,
+                height: max(0.15, frameHeight / h)
+            )
+        }
+        return CGRect(x: 0, y: 0, width: 1, height: 1)
     }
 
     func reset() {

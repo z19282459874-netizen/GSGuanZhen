@@ -204,11 +204,11 @@ struct CompositionOverlayView: View {
             let activeColor = store.isOptimal ? optimalColor : guideAccent
 
             ZStack {
-                // 1. AI 实时动态引导可视化（0.1° 水平仪 + 主体追踪角标 + 目标引导点与箭头，彻底零静态构图线）
+                // 1. 冰芯 2.0 超轻 GPU Canvas 动态引导层（彻底取消 120Hz SwiftUI 整树重绘与高频高斯模糊，发热量直降！）
                 if isAIEnabled {
-                    let targetFPS = max(30.0, ThermalPerformanceGovernor.shared.currentPolicySnapshot.overlayTargetFPS)
-                    let shouldTick120 = (store.subjectRect != nil || store.subjectAnchor != nil || abs(store.horizon.rollDegrees) > 0.08 || store.horizon.isTopDown)
-                    TimelineView(.animation(minimumInterval: 1.0 / targetFPS, paused: !shouldTick120)) { _ in
+                    let targetFPS = min(60.0, max(24.0, ThermalPerformanceGovernor.shared.currentPolicySnapshot.overlayTargetFPS))
+                    let shouldTick = (store.subjectRect != nil || store.subjectAnchor != nil || abs(store.horizon.rollDegrees) > 0.08 || store.horizon.isTopDown)
+                    TimelineView(.animation(minimumInterval: 1.0 / targetFPS, paused: !shouldTick)) { _ in
                         let display = interpolator.step(
                             now: CACurrentMediaTime(),
                             rawRect: store.subjectRect,
@@ -225,140 +225,214 @@ struct CompositionOverlayView: View {
                                     edges: store.clutterEdges,
                                     warningColor: clutterWarningColor
                                 )
-                                .allowsHitTesting(false)
                             }
 
-                            // 框式构图：高亮 Vision 真实检测到的门窗/建筑外框
-                            if store.appliedRule == .frameInFrame, let box = display.framingBox {
-                                let boxRect = screenRect(box, in: size)
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(
-                                        activeColor.opacity(0.72),
-                                        style: StrokeStyle(lineWidth: 1.3, dash: [7, 5])
+                            // 单 Pass GPU Canvas：零视图树 Diff，一次性绘制框景框 / 0.1° 水平仪 / 四角主体框 / 目标圆环 / 指引箭头
+                            Canvas { ctx, canvasSize in
+                                let isLocked = store.isTargetLocked
+                                let isOpt = store.isOptimal
+                                let strokeAccent = isOpt ? optimalColor : guideAccent
+
+                                // 1a. 框式构图外框
+                                if store.appliedRule == .frameInFrame, let box = display.framingBox {
+                                    let r = screenRect(box, in: canvasSize)
+                                    let clamped = CGRect(
+                                        x: r.midX - max(60, r.width) * 0.5,
+                                        y: r.midY - max(60, r.height) * 0.5,
+                                        width: max(60, r.width),
+                                        height: max(60, r.height)
                                     )
-                                    .frame(width: max(60, boxRect.width), height: max(60, boxRect.height))
-                                    .position(x: boxRect.midX, y: boxRect.midY)
+                                    let p = Path(roundedRect: clamped, cornerRadius: 6)
+                                    ctx.stroke(p, with: .color(strokeAccent.opacity(0.72)), style: StrokeStyle(lineWidth: 1.3, dash: [7, 5]))
+                                }
+
+                                // 1b. 0.1° 水平仪（支持俯拍双十字 & 系统原生横竖屏零双重旋转）
+                                let hStatus = display.horizon
+                                let cx = canvasSize.width * 0.5
+                                let cy = canvasSize.height * 0.5
+                                let hColor = hStatus.isLevel ? optimalColor : guideAccent
+                                if hStatus.isTopDown {
+                                    var refCross = Path()
+                                    refCross.move(to: CGPoint(x: cx, y: cy - 13))
+                                    refCross.addLine(to: CGPoint(x: cx, y: cy + 13))
+                                    refCross.move(to: CGPoint(x: cx - 13, y: cy))
+                                    refCross.addLine(to: CGPoint(x: cx + 13, y: cy))
+                                    ctx.stroke(refCross, with: .color(.white.opacity(0.45)), lineWidth: 1.3)
+
+                                    let ox = cx + hStatus.topDownOffset.x * 28
+                                    let oy = cy + hStatus.topDownOffset.y * 28
+                                    var liveCross = Path()
+                                    liveCross.move(to: CGPoint(x: ox, y: oy - 13))
+                                    liveCross.addLine(to: CGPoint(x: ox, y: oy + 13))
+                                    liveCross.move(to: CGPoint(x: ox - 13, y: oy))
+                                    liveCross.addLine(to: CGPoint(x: ox + 13, y: oy))
+                                    ctx.stroke(liveCross, with: .color(hColor), lineWidth: 2.0)
+                                } else if abs(hStatus.rollDegrees) < 28 {
+                                    // 两侧固定参考刻度
+                                    var ticks = Path()
+                                    ticks.move(to: CGPoint(x: cx - 51, y: cy))
+                                    ticks.addLine(to: CGPoint(x: cx - 37, y: cy))
+                                    ticks.move(to: CGPoint(x: cx + 37, y: cy))
+                                    ticks.addLine(to: CGPoint(x: cx + 51, y: cy))
+                                    ctx.stroke(ticks, with: .color(.white.opacity(0.45)), lineWidth: 1.4)
+
+                                    // 倾角旋转主水平线
+                                    let rad = CGFloat(-hStatus.rollDegrees * .pi / 180.0)
+                                    let halfLen: CGFloat = hStatus.isLevel ? 43 : 32
+                                    let dx = cos(rad) * halfLen
+                                    let dy = sin(rad) * halfLen
+                                    var line = Path()
+                                    line.move(to: CGPoint(x: cx - dx, y: cy - dy))
+                                    line.addLine(to: CGPoint(x: cx + dx, y: cy + dy))
+                                    ctx.stroke(line, with: .color(hColor.opacity(0.94)), style: StrokeStyle(lineWidth: hStatus.isLevel ? 2.1 : 1.6, lineCap: .round))
+                                }
+
+                                // 1c. 主体追踪四角光学框
+                                if let rect = display.subjectRect {
+                                    let fr = screenRect(rect, in: canvasSize)
+                                    let bw = max(36, fr.width)
+                                    let bh = max(36, fr.height)
+                                    let minX = fr.midX - bw * 0.5
+                                    let minY = fr.midY - bh * 0.5
+                                    let maxX = minX + bw
+                                    let maxY = minY + bh
+                                    let len = min(22, min(bw, bh) * 0.24)
+                                    var corners = Path()
+                                    corners.move(to: CGPoint(x: minX, y: minY + len))
+                                    corners.addLine(to: CGPoint(x: minX, y: minY))
+                                    corners.addLine(to: CGPoint(x: minX + len, y: minY))
+                                    corners.move(to: CGPoint(x: maxX - len, y: minY))
+                                    corners.addLine(to: CGPoint(x: maxX, y: minY))
+                                    corners.addLine(to: CGPoint(x: maxX, y: minY + len))
+                                    corners.move(to: CGPoint(x: maxX, y: maxY - len))
+                                    corners.addLine(to: CGPoint(x: maxX, y: maxY))
+                                    corners.addLine(to: CGPoint(x: maxX - len, y: maxY))
+                                    corners.move(to: CGPoint(x: minX + len, y: maxY))
+                                    corners.addLine(to: CGPoint(x: minX, y: maxY))
+                                    corners.addLine(to: CGPoint(x: minX, y: maxY - len))
+                                    let boxOp: Double = isLocked ? 0.96 : 0.65
+                                    ctx.stroke(
+                                        corners,
+                                        with: .color(strokeAccent.opacity(boxOp)),
+                                        style: StrokeStyle(lineWidth: (isOpt && isLocked) ? 1.9 : 1.4, lineCap: .round, lineJoin: .round)
+                                    )
+                                }
+
+                                // 1d. 目标锚点圆环 + 磁吸光点 + 动态指引箭头
+                                if let subjectPt = display.subjectAnchor,
+                                   let targetPt = display.targetAnchor {
+                                    let rawStart = screenPoint(subjectPt, in: canvasSize)
+                                    let end = screenPoint(targetPt, in: canvasSize)
+                                    let pixelDistance = hypot(end.x - rawStart.x, end.y - rawStart.y)
+                                    let guideOp: Double = isLocked ? 0.96 : 0.68
+                                    let isNearSnap = pixelDistance < 22
+                                    let snapWeight: CGFloat = isNearSnap ? max(0, (1.0 - pixelDistance / 22.0) * 0.45) : 0
+                                    let start = CGPoint(
+                                        x: rawStart.x + (end.x - rawStart.x) * snapWeight,
+                                        y: rawStart.y + (end.y - rawStart.y) * snapWeight
+                                    )
+                                    let visuallyAligned = isOpt || pixelDistance < 16
+
+                                    // 目标外环 & 内填 & 中心白点
+                                    let ringR: CGFloat = visuallyAligned ? 12 : 14.5
+                                    let ringRect = CGRect(x: end.x - ringR, y: end.y - ringR, width: ringR * 2, height: ringR * 2)
+                                    ctx.fill(Path(ellipseIn: ringRect), with: .color(strokeAccent.opacity(visuallyAligned ? 0.20 : 0.08)))
+                                    ctx.stroke(Path(ellipseIn: ringRect), with: .color(strokeAccent.opacity(guideOp)), lineWidth: visuallyAligned ? 1.8 : 1.2)
+                                    ctx.fill(Path(ellipseIn: CGRect(x: end.x - 2, y: end.y - 2, width: 4, height: 4)), with: .color(.white.opacity(0.95)))
+
+                                    // 自动快门充能环
+                                    if store.autoShutterProgress > 0.02 {
+                                        var arc = Path()
+                                        arc.addArc(
+                                            center: end,
+                                            radius: 22,
+                                            startAngle: .degrees(-90),
+                                            endAngle: .degrees(-90 + 360 * store.autoShutterProgress),
+                                            clockwise: false
+                                        )
+                                        ctx.stroke(arc, with: .color(optimalColor), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                                    }
+
+                                    // 主体圆点
+                                    let dotR: CGFloat = visuallyAligned ? 4.0 : (isLocked ? 3.5 : 2.8)
+                                    let dotRect = CGRect(x: start.x - dotR, y: start.y - dotR, width: dotR * 2, height: dotR * 2)
+                                    ctx.fill(Path(ellipseIn: dotRect), with: .color((visuallyAligned ? optimalColor : strokeAccent).opacity(guideOp)))
+                                    ctx.stroke(Path(ellipseIn: dotRect), with: .color(.white.opacity(isLocked ? 0.92 : 0.72)), lineWidth: 1.0)
+
+                                    // 动态指引箭头
+                                    if !visuallyAligned && pixelDistance > 26 {
+                                        let dx = end.x - start.x
+                                        let dy = end.y - start.y
+                                        let ux = dx / pixelDistance
+                                        let uy = dy / pixelDistance
+                                        let tStart = CGPoint(x: start.x + ux * 10, y: start.y + uy * 10)
+                                        let tEnd = CGPoint(x: end.x - ux * 18, y: end.y - uy * 18)
+                                        let angle = atan2(uy, ux)
+                                        let headLen: CGFloat = 11
+                                        let headAng: CGFloat = .pi / 6
+                                        var arrow = Path()
+                                        arrow.move(to: tStart)
+                                        arrow.addLine(to: tEnd)
+                                        arrow.move(to: CGPoint(x: tEnd.x - headLen * cos(angle - headAng), y: tEnd.y - headLen * sin(angle - headAng)))
+                                        arrow.addLine(to: tEnd)
+                                        arrow.addLine(to: CGPoint(x: tEnd.x - headLen * cos(angle + headAng), y: tEnd.y - headLen * sin(angle + headAng)))
+                                        ctx.stroke(
+                                            arrow,
+                                            with: .color(strokeAccent.opacity(isLocked ? 0.88 : 0.58)),
+                                            style: StrokeStyle(lineWidth: isLocked ? 1.8 : 1.35, lineCap: .round, lineJoin: .round, dash: isLocked ? [] : [5, 4])
+                                        )
+                                    }
+                                }
                             }
 
-                            // 120Hz 丝滑水平仪（常规水平线 / 俯拍双十字）
-                            HorizonIndicatorView(
-                                horizon: display.horizon,
-                                optimalColor: optimalColor,
-                                accentColor: guideAccent
-                            )
-                            .allowsHitTesting(false)
+                            // 极轻量文本徽标（绝不使用实时高斯模糊 ultraThinMaterial，零 GPU 额外开销）
+                            if !display.horizon.isTopDown && !display.horizon.isLevel && abs(display.horizon.rollDegrees) < 28 {
+                                Text(String(format: "%.1f°", abs(display.horizon.rollDegrees)))
+                                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                    .foregroundColor(.white.opacity(0.84))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Color.black.opacity(0.45), in: Capsule())
+                                    .position(x: size.width * 0.5, y: size.height * 0.5 - 18)
+                            }
 
-                            // 主体追踪极细光学四角框（双击死锁高亮实线 vs 自动轻提示柔和半透明）
                             if let rect = display.subjectRect {
                                 let frameRect = screenRect(rect, in: size)
                                 let displayTag = store.isTargetLocked ? store.lockedTargetLabel : store.subjectLabel
-                                let boxOpacity: Double = store.isTargetLocked ? 1.0 : 0.62
-                                ZStack(alignment: .topLeading) {
-                                    SubjectCornerBox(color: activeColor.opacity(boxOpacity), isOptimal: store.isOptimal && store.isTargetLocked)
-
-                                    if let tagText = displayTag, !tagText.isEmpty {
+                                if let tagText = displayTag, !tagText.isEmpty {
+                                    HStack(spacing: 3.5) {
                                         if store.isTargetLocked {
-                                            HStack(spacing: 3.5) {
-                                                Image(systemName: "lock.fill")
-                                                    .font(.system(size: 8, weight: .bold))
-                                                Text(tagText)
-                                                    .font(.system(size: 9.5, weight: .bold))
-                                                    .lineLimit(1)
-                                            }
-                                            .foregroundColor(GSTheme.deepInk)
-                                            .padding(.horizontal, 7.5)
-                                            .padding(.vertical, 2.5)
-                                            .background(GSTheme.lakeGradient)
-                                            .overlay(Capsule().stroke(Color.white.opacity(0.45), lineWidth: 0.6))
-                                            .clipShape(Capsule())
-                                            .shadow(color: GSTheme.lakePrimary.opacity(0.45), radius: 5)
-                                            .offset(y: -21)
+                                            Image(systemName: "lock.fill")
+                                                .font(.system(size: 8, weight: .bold))
                                         } else {
-                                            HStack(spacing: 4) {
-                                                Circle()
-                                                    .fill(activeColor.opacity(0.85))
-                                                    .frame(width: 4, height: 4)
-                                                Text(tagText)
-                                                    .font(.system(size: 9, weight: .medium))
-                                                    .foregroundColor(.white.opacity(0.82))
-                                                    .lineLimit(1)
-                                            }
-                                            .padding(.horizontal, 6.5)
-                                            .padding(.vertical, 2)
-                                            .gsLiquidGlassCapsule(highlighted: false, tintOpacity: 0.34, shadowRadius: 3)
-                                            .offset(y: -20)
+                                            Circle()
+                                                .fill(activeColor.opacity(0.9))
+                                                .frame(width: 4, height: 4)
                                         }
+                                        Text(tagText)
+                                            .font(.system(size: 9.5, weight: store.isTargetLocked ? .bold : .medium))
+                                            .lineLimit(1)
                                     }
-                                }
-                                .frame(width: max(36, frameRect.width), height: max(36, frameRect.height))
-                                .position(x: frameRect.midX, y: frameRect.midY)
-                                .animation(.easeOut(duration: 0.18), value: store.isTargetLocked)
-                                .animation(.easeOut(duration: 0.22), value: store.isOptimal)
-                            }
-
-                            // 120Hz 目标锚点 + 磁吸对齐反馈 + 动态指引箭头
-                            if let subjectPt = display.subjectAnchor,
-                               let targetPt = display.targetAnchor {
-                                let rawStart = screenPoint(subjectPt, in: size)
-                                let end = screenPoint(targetPt, in: size)
-                                let pixelDistance = hypot(end.x - rawStart.x, end.y - rawStart.y)
-                                let guideOpacity: Double = store.isTargetLocked ? 1.0 : 0.68
-
-                                // 进入 22pt 捕获半径时产生细腻的视觉磁吸吸附感
-                                let isNearSnap = pixelDistance < 22
-                                let snapWeight: CGFloat = isNearSnap ? max(0, (1.0 - pixelDistance / 22.0) * 0.45) : 0
-                                let start = CGPoint(
-                                    x: rawStart.x + (end.x - rawStart.x) * snapWeight,
-                                    y: rawStart.y + (end.y - rawStart.y) * snapWeight
-                                )
-                                let visuallyAligned = store.isOptimal || pixelDistance < 16
-
-                                ZStack {
-                                    TargetAnchorRing(color: activeColor.opacity(guideOpacity), isOptimal: visuallyAligned)
-                                        .scaleEffect(visuallyAligned ? 0.92 : (store.isTargetLocked ? 1.0 : 0.92))
-                                        .animation(.spring(response: 0.24, dampingFraction: 0.78), value: visuallyAligned)
-
-                                    if store.autoShutterProgress > 0.02 {
-                                        Circle()
-                                            .trim(from: 0, to: CGFloat(store.autoShutterProgress))
-                                            .stroke(optimalColor, style: StrokeStyle(lineWidth: 2.6, lineCap: .round))
-                                            .rotationEffect(.degrees(-90))
-                                            .frame(width: 44, height: 44)
-                                    }
-                                }
-                                .position(end)
-
-                                Circle()
-                                    .fill((visuallyAligned ? optimalColor : activeColor).opacity(guideOpacity))
-                                    .frame(width: visuallyAligned ? 8 : (store.isTargetLocked ? 7 : 5.5), height: visuallyAligned ? 8 : (store.isTargetLocked ? 7 : 5.5))
-                                    .overlay(
-                                        Circle()
-                                            .stroke(Color.white.opacity(store.isTargetLocked ? 0.94 : 0.72), lineWidth: 1.1)
+                                    .foregroundColor(store.isTargetLocked ? GSTheme.deepInk : .white.opacity(0.90))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(
+                                        Capsule().fill(store.isTargetLocked ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.black.opacity(0.55)))
                                     )
-                                    .shadow(color: (visuallyAligned ? optimalColor : activeColor).opacity(store.isTargetLocked ? 0.75 : 0.45), radius: visuallyAligned ? 7 : 4)
-                                    .position(start)
-                                    .animation(.easeOut(duration: 0.16), value: visuallyAligned)
-
-                                if !visuallyAligned && pixelDistance > 26 {
-                                    AlignmentArrowShape(start: start, end: end)
-                                        .stroke(
-                                            activeColor.opacity(store.isTargetLocked ? 0.88 : 0.56),
-                                            style: StrokeStyle(
-                                                lineWidth: store.isTargetLocked ? 1.8 : 1.35,
-                                                lineCap: .round,
-                                                lineJoin: .round,
-                                                dash: store.isTargetLocked ? [] : [5, 4]
-                                            )
-                                        )
-                                        .shadow(color: activeColor.opacity(store.isTargetLocked ? 0.35 : 0.16), radius: 3.5, x: 0, y: 0)
+                                    .overlay(Capsule().stroke(Color.white.opacity(store.isTargetLocked ? 0.45 : 0.20), lineWidth: 0.6))
+                                    .position(
+                                        x: max(44, min(size.width - 44, frameRect.minX + 34)),
+                                        y: max(22, frameRect.minY - 12)
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                // 3. 6 大经典画幅光学遮幅（3:2 / 16:9 / 1:1 / 65:24 XPan / 2.39:1）
-                if let ratio = aspectRatioMode.targetRatio {
+                // 3. 6 大经典画幅横竖屏自适应 1:1 光学遮幅（自动支持上下 Letterbox 与左右 Pillarbox）
+                let isLandscape = size.width > size.height
+                if let ratio = aspectRatioMode.targetRatio(isLandscape: isLandscape) {
                     CinemaLetterboxOverlay(ratio: ratio, label: aspectRatioMode.badgeSubtitle)
                         .allowsHitTesting(false)
                 }
@@ -438,7 +512,7 @@ private struct ClutterEdgeWarningView: View {
     }
 }
 
-// MARK: - 电影感宽画幅遮幅（16:9 / 2.35:1）
+// MARK: - 横竖屏自适应电影画幅遮幅（自动支持上下 Letterbox 与左右 Pillarbox）
 
 private struct CinemaLetterboxOverlay: View {
     let ratio: CGFloat
@@ -448,38 +522,80 @@ private struct CinemaLetterboxOverlay: View {
         GeometryReader { geo in
             let w = geo.size.width
             let h = geo.size.height
-            let frameHeight = min(h, w / ratio)
-            let barHeight = max(0, (h - frameHeight) / 2.0)
+            let screenAspect = w / max(1, h)
 
-            VStack(spacing: 0) {
-                GSTheme.obsidianCanvas.opacity(0.84)
-                    .frame(height: barHeight)
-                    .overlay(alignment: .bottom) {
-                        Rectangle()
-                            .fill(GSTheme.lakeMist.opacity(0.36))
-                            .frame(height: 0.65)
-                    }
+            if screenAspect > ratio + 0.008 {
+                // 左右优雅遮幅（如横屏 19.5:9 拍 16:9 / 3:2 / 1:1）
+                let frameWidth = min(w, h * ratio)
+                let sideWidth = max(0, (w - frameWidth) / 2.0)
 
-                Spacer()
-                    .frame(height: frameHeight)
-                    .overlay(alignment: .bottomTrailing) {
-                        Text(label)
-                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                            .tracking(1.1)
-                            .foregroundColor(GSTheme.lakeMist.opacity(0.88))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .gsLiquidGlassCapsule(tintOpacity: 0.45, shadowRadius: 6)
-                            .padding(10)
-                    }
+                HStack(spacing: 0) {
+                    GSTheme.obsidianCanvas.opacity(0.84)
+                        .frame(width: sideWidth)
+                        .overlay(alignment: .trailing) {
+                            Rectangle()
+                                .fill(GSTheme.lakeMist.opacity(0.36))
+                                .frame(width: 0.65)
+                        }
 
-                GSTheme.obsidianCanvas.opacity(0.84)
-                    .frame(height: barHeight)
-                    .overlay(alignment: .top) {
-                        Rectangle()
-                            .fill(GSTheme.lakeMist.opacity(0.36))
-                            .frame(height: 0.65)
-                    }
+                    Spacer()
+                        .frame(width: frameWidth)
+                        .overlay(alignment: .bottomTrailing) {
+                            Text(label)
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .tracking(1.1)
+                                .foregroundColor(GSTheme.lakeMist.opacity(0.88))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.55), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
+                                .padding(10)
+                        }
+
+                    GSTheme.obsidianCanvas.opacity(0.84)
+                        .frame(width: sideWidth)
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(GSTheme.lakeMist.opacity(0.36))
+                                .frame(width: 0.65)
+                        }
+                }
+            } else if screenAspect < ratio - 0.008 {
+                // 上下优雅遮幅（如竖屏拍 1:1 / 2.39:1 / 65:24，或横屏拍 2.39:1 / 65:24）
+                let frameHeight = min(h, w / ratio)
+                let barHeight = max(0, (h - frameHeight) / 2.0)
+
+                VStack(spacing: 0) {
+                    GSTheme.obsidianCanvas.opacity(0.84)
+                        .frame(height: barHeight)
+                        .overlay(alignment: .bottom) {
+                            Rectangle()
+                                .fill(GSTheme.lakeMist.opacity(0.36))
+                                .frame(height: 0.65)
+                        }
+
+                    Spacer()
+                        .frame(height: frameHeight)
+                        .overlay(alignment: .bottomTrailing) {
+                            Text(label)
+                                .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                                .tracking(1.1)
+                                .foregroundColor(GSTheme.lakeMist.opacity(0.88))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.55), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
+                                .padding(10)
+                        }
+
+                    GSTheme.obsidianCanvas.opacity(0.84)
+                        .frame(height: barHeight)
+                        .overlay(alignment: .top) {
+                            Rectangle()
+                                .fill(GSTheme.lakeMist.opacity(0.36))
+                                .frame(height: 0.65)
+                        }
+                }
             }
         }
     }

@@ -8,30 +8,30 @@ enum DevicePerformanceTier: String {
     case high = "High"         // A15 / A16
     case standard = "Standard" // A14 及更早
 
-    /// 光流高频追踪间隔（秒，v4.3 极致 60fps 优先：后台 20–30fps + One-Euro 插值兼顾丝滑与零发热）
+    /// 高频步进间隔（冰芯 2.0：15–20fps 后台追踪 + 60Hz GPU Canvas 临界阻尼插值，兼顾丝滑与极致清凉）
     var trackingInterval: CFTimeInterval {
         switch self {
-        case .flagship: return 1.0 / 30.0
-        case .high: return 1.0 / 24.0
-        case .standard: return 1.0 / 20.0
+        case .flagship: return 1.0 / 20.0
+        case .high: return 1.0 / 18.0
+        case .standard: return 1.0 / 15.0
         }
     }
 
-    /// YOLO11m 目标检测中频间隔（秒，错峰调度避免抢占视频流）
+    /// YOLO 目标检测中频间隔（冰芯 2.0：错峰轻载，彻底告别持续满载发热）
     var detectorInterval: CFTimeInterval {
         switch self {
-        case .flagship: return 0.30  // ~3.3 fps
-        case .high: return 0.36      // ~2.8 fps
-        case .standard: return 0.45  // ~2.2 fps
+        case .flagship: return 0.55  // ~1.8 fps
+        case .high: return 0.65      // ~1.5 fps
+        case .standard: return 0.80  // ~1.25 fps
         }
     }
 
-    /// DeepLabV3 场景分割低频间隔（秒，与中频严格错峰）
+    /// 场景分类/低频语义间隔（与中频严格错峰，户外才按需启用分割）
     var segmenterInterval: CFTimeInterval {
         switch self {
-        case .flagship: return 1.10  // ~0.9 fps
-        case .high: return 1.30      // ~0.77 fps
-        case .standard: return 1.60  // ~0.62 fps
+        case .flagship: return 2.40
+        case .high: return 2.80
+        case .standard: return 3.40
         }
     }
 }

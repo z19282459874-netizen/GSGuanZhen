@@ -265,7 +265,7 @@ final class CameraManager: NSObject, ObservableObject {
     private var lockedAIEnabled: Bool = true
     private var lockedFocusPeaking: Bool = false
     private var lockedZebra: Bool = false
-    private var lockedMetalLUTActive: Bool = true
+    private var lockedMetalLUTActive: Bool = false
     private var lockedOverlayPaused: Bool = false
     private var lockedLiveScore: Int = 82
     private var lockedAIAutopilotEnabled: Bool = false
@@ -1502,15 +1502,24 @@ extension CameraManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         }
 
         let now = CACurrentMediaTime()
-        let orientation: CGImagePropertyOrientation = (currentCameraPositionForVision == .front)
-            ? .leftMirrored
-            : .right
+        let ifaceOrient = overlayStore.interfaceOrientation
+        let isFront = (currentCameraPositionForVision == .front)
+        let orientation: CGImagePropertyOrientation
+        switch ifaceOrient {
+        case .landscapeRight:
+            orientation = isFront ? .upMirrored : .up
+        case .landscapeLeft:
+            orientation = isFront ? .downMirrored : .down
+        default:
+            orientation = isFront ? .leftMirrored : .right
+        }
 
-        // 0a. Metal 60fps 实时真 3D LUT 所见即所得取景渲染（非阻塞提交至独立后台 Metal 队列，零阻塞视频流）
+        // 0a. Metal 60fps 实时真 3D LUT 所见即所得取景渲染（全向支持竖屏/左横屏/右横屏；原片态零 GPU 渲染开销）
         if metalActive && !longExposureEngine.isActive {
             metalRenderer.enqueueFrame(
                 pixelBuffer: pixelBuffer,
-                isFrontCamera: currentCameraPositionForVision == .front
+                isFrontCamera: isFront,
+                interfaceOrientation: ifaceOrient
             )
         }
 

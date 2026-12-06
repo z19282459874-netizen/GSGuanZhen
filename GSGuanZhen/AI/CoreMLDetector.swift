@@ -222,7 +222,19 @@ final class CoreMLDetector {
             guard let topLabel = obs.labels.first else { continue }
             let rawLabel = topLabel.identifier.lowercased()
             let isBgFurniture = Self.backgroundFurnitureClasses.contains(rawLabel)
-            let minConf: Float = isBgFurniture ? 0.56 : 0.42
+            let isNoisySmall = Self.noisySmallClasses.contains(rawLabel)
+            let isHero = (rawLabel == "person") || Self.animalClasses.contains(rawLabel)
+            let minConf: Float
+            if isNoisySmall {
+                // 极易把笔/线缆/桌面反光误认成剪刀、牙刷、餐刀等，设置严格高置信门控
+                minConf = 0.78
+            } else if isBgFurniture {
+                minConf = 0.62
+            } else if isHero {
+                minConf = 0.48
+            } else {
+                minConf = 0.56
+            }
             guard topLabel.confidence >= minConf else { continue }
 
             // Vision bottom-left [0,1] -> Letterbox UIKit top-left [0,1]
@@ -395,6 +407,20 @@ final class CoreMLDetector {
     static let backgroundFurnitureClasses: Set<String> = [
         "chair", "couch", "bed", "dining table", "toilet", "tv", "oven",
         "refrigerator", "sink", "bench", "microwave"
+    ]
+
+    /// COCO 80 类中极易在日常桌面/街景中误检的细长小物件（如把笔误认成剪刀/牙刷），需极高置信度才放行
+    static let noisySmallClasses: Set<String> = [
+        "scissors", "toothbrush", "knife", "fork", "spoon", "tie",
+        "hair drier", "remote", "baseball bat", "kite", "frisbee",
+        "skis", "snowboard", "toaster"
+    ]
+
+    /// 强室内/桌面特征物体集合（用于抑制室内场景误报天空/霞光/山海）
+    static let indoorEvidenceClasses: Set<String> = [
+        "keyboard", "mouse", "laptop", "tv", "book", "dining table",
+        "chair", "couch", "bed", "toilet", "oven", "refrigerator",
+        "microwave", "sink", "cell phone", "remote"
     ]
 
     static func localizedLabel(for rawLabel: String) -> String {

@@ -279,11 +279,14 @@ final class CoreMLSegmenter {
             }
         }
 
-        let skyRatio = upperBgCount / total
+        // 注意：DeepLabV3 (PASCAL VOC 21 类) 中 class 0 是所有非前景通用背景（含白纸/墙面/桌面/地面/天空），
+        // 绝不能把上半部分 class 0 误算为天空（否则室内白纸/天花板会误报「晴空 / 霞光天幕」）。
+        // 真实天空识别交由 Apple Vision VNClassifyImageRequest 千类语义 + 室内互斥门控精准判断。
+        let skyRatio = 0.0
         let groundRatio = lowerBgCount / total
         let personRatio = personCount / total
         let vegRatio = plantCount / total
-        let archRatio = max(0, 1.0 - skyRatio - groundRatio - personRatio - vegRatio)
+        let archRatio = max(0, 1.0 - (upperBgCount + lowerBgCount) / total - personRatio - vegRatio)
 
         return SemanticSegmentationSummary(
             skyRatio: skyRatio,

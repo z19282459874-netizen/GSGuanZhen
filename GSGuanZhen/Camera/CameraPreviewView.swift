@@ -133,24 +133,68 @@ struct CameraPreviewView: UIViewRepresentable {
             }
         }
 
-        /// 精确计算当前屏幕上可见区域对应竖屏 3:4 传感器归一化坐标中的裁剪框 visibleSensorRect
+        /// 精确同步系统竖屏/左横屏/右横屏方向至硬件预览层，并计算正向可见视野 visibleSensorRect
         func syncVisibleViewport(for view: PreviewUIView) {
             let bounds = view.bounds
             guard bounds.width > 10, bounds.height > 10 else { return }
 
-            let pTopLeft = view.previewLayer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: 0, y: 0))
-            let pBottomRight = view.previewLayer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: bounds.width, y: bounds.height))
+            let ifaceOrientation: UIInterfaceOrientation
+            if let winOrient = view.window?.windowScene?.interfaceOrientation,
+               winOrient != .unknown {
+                ifaceOrientation = winOrient
+            } else {
+                ifaceOrientation = (bounds.width > bounds.height) ? .landscapeRight : .portrait
+            }
 
-            func deviceToPortrait(_ dp: CGPoint) -> CGPoint {
-                if cameraPosition == .front {
-                    return CGPoint(x: dp.y, y: dp.x)
-                } else {
-                    return CGPoint(x: 1.0 - dp.y, y: dp.x)
+            if let conn = view.previewLayer.connection {
+                if #available(iOS 17.0, *) {
+                    let angle: CGFloat
+                    switch ifaceOrientation {
+                    case .landscapeRight: angle = 0
+                    case .landscapeLeft: angle = 180
+                    case .portraitUpsideDown: angle = 270
+                    default: angle = 90
+                    }
+                    if conn.isVideoRotationAngleSupported(angle), conn.videoRotationAngle != angle {
+                        conn.videoRotationAngle = angle
+                    }
+                } else if conn.isVideoOrientationSupported {
+                    let vOrient: AVCaptureVideoOrientation
+                    switch ifaceOrientation {
+                    case .landscapeRight: vOrient = .landscapeRight
+                    case .landscapeLeft: vOrient = .landscapeLeft
+                    case .portraitUpsideDown: vOrient = .portraitUpsideDown
+                    default: vOrient = .portrait
+                    }
+                    if conn.videoOrientation != vOrient {
+                        conn.videoOrientation = vOrient
+                    }
                 }
             }
 
-            let a = deviceToPortrait(pTopLeft)
-            let b = deviceToPortrait(pBottomRight)
+            let pTopLeft = view.previewLayer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: 0, y: 0))
+            let pBottomRight = view.previewLayer.captureDevicePointConverted(fromLayerPoint: CGPoint(x: bounds.width, y: bounds.height))
+
+            // 将原生 landscape-right 传感器坐标映射到当前界面正向图像的 UIKit [0,1]×[0,1] 坐标
+            func deviceToOriented(_ dp: CGPoint) -> CGPoint {
+                switch ifaceOrientation {
+                case .landscapeRight:
+                    return (cameraPosition == .front)
+                        ? CGPoint(x: 1.0 - dp.x, y: dp.y)
+                        : CGPoint(x: dp.x, y: dp.y)
+                case .landscapeLeft:
+                    return (cameraPosition == .front)
+                        ? CGPoint(x: dp.x, y: 1.0 - dp.y)
+                        : CGPoint(x: 1.0 - dp.x, y: 1.0 - dp.y)
+                default:
+                    return (cameraPosition == .front)
+                        ? CGPoint(x: dp.y, y: dp.x)
+                        : CGPoint(x: 1.0 - dp.y, y: dp.x)
+                }
+            }
+
+            let a = deviceToOriented(pTopLeft)
+            let b = deviceToOriented(pBottomRight)
             let minX = max(0, min(1, min(a.x, b.x)))
             let maxX = max(0, min(1, max(a.x, b.x)))
             let minY = max(0, min(1, min(a.y, b.y)))
@@ -161,12 +205,13 @@ struct CameraPreviewView: UIViewRepresentable {
             if w >= 0.25 && h >= 0.25 {
                 overlayStore.updateViewport(
                     visibleSensorRect: CGRect(x: minX, y: minY, width: w, height: h),
-                    boundsSize: bounds.size
+                    boundsSize: bounds.size,
+                    interfaceOrientation: ifaceOrientation
                 )
             } else {
-                // 会话首帧启动前的几何解析兜底（按 .photo 4:3 传感器竖屏 3:4 与屏幕 .resizeAspectFill 比例精算）
+                let isLandscape = bounds.width > bounds.height
                 let screenAspect = bounds.width / bounds.height
-                let sensorAspect: CGFloat = 3.0 / 4.0
+                let sensorAspect: CGFloat = isLandscape ? (4.0 / 3.0) : (3.0 / 4.0)
                 let fallbackRect: CGRect
                 if screenAspect < sensorAspect {
                     let visW = screenAspect / sensorAspect
@@ -175,7 +220,11 @@ struct CameraPreviewView: UIViewRepresentable {
                     let visH = sensorAspect / screenAspect
                     fallbackRect = CGRect(x: 0, y: (1.0 - visH) * 0.5, width: 1.0, height: visH)
                 }
-                overlayStore.updateViewport(visibleSensorRect: fallbackRect, boundsSize: bounds.size)
+                overlayStore.updateViewport(
+                    visibleSensorRect: fallbackRect,
+                    boundsSize: bounds.size,
+                    interfaceOrientation: ifaceOrientation
+                )
             }
         }
 

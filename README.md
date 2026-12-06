@@ -7,7 +7,7 @@
 
   <h1>GS Frame · GS 观帧 · GS 観フレーム</h1>
 
-  <p><strong>Zero-Cloud Computational Photography &amp; Real-Time Neural Composition Engine for iOS.</strong></p>
+  <p><strong>Zero-Cloud Computational Photography &amp; Real-Time Neural Composition Engine for iOS &amp; Android.</strong></p>
 
   <p>
     <strong>English</strong> &nbsp;·&nbsp;
@@ -16,17 +16,17 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v8.1.0%20(Build%2017)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="Release v8.1.0" />
+      <img src="https://img.shields.io/badge/Release-v8.2.0%20(Build%2018)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="Release v8.2.0" />
     </a>
-    <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B%20%7C%20120Hz%20ProMotion-111827?style=flat-square" alt="Platform" />
-    <img src="https://img.shields.io/badge/Color%20Pipeline-16--bit%20Display%20P3%20%C2%B7%2065%C2%B3%20Metal%20LUT-111827?style=flat-square" alt="16-bit Display P3" />
-    <img src="https://img.shields.io/badge/Neural%20Engine-12--Model%203--Track%20%2B%20DINOv2-111827?style=flat-square" alt="12-Model 3-Track CoreML" />
-    <img src="https://img.shields.io/badge/Privacy-100%25%20Offline%20(848%20MB)-064E3B?style=flat-square" alt="100% Offline" />
+    <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B%20%7C%20Android%208.0%2B%20Native-111827?style=flat-square" alt="Platform" />
+    <img src="https://img.shields.io/badge/Thermal-IceCore%202.0%20Cool%2060fps-111827?style=flat-square" alt="IceCore 2.0" />
+    <img src="https://img.shields.io/badge/Framing-Cinema%20Monitor%20Landscape%20%2B%2034%20Templates-111827?style=flat-square" alt="Cinema Monitor Landscape" />
+    <img src="https://img.shields.io/badge/Privacy-100%25%20Offline%20(IPA%20%2B%20APK)-064E3B?style=flat-square" alt="100% Offline" />
     <img src="https://img.shields.io/badge/License-MIT-1F2937?style=flat-square" alt="MIT License" />
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v8.1.0 IPA</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v8.2.0 IPA &amp; Android APK</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#keynote-film"><strong>Watch 1080p60 Film</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
