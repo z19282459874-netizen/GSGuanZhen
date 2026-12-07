@@ -584,7 +584,7 @@ class GSCameraController(private val context: Context) {
                 startLongExposure(onShutterFlash)
                 return
             }
-            ShootingMode.AI_BURST -> {
+            ShootingMode.BURST -> {
                 startAIBurst(onShutterFlash)
                 return
             }
@@ -948,7 +948,7 @@ class GSCameraController(private val context: Context) {
                 val exifSummary = "${snapTel.focalMM}mm · AI BURST TOP1/${burstTargetFrames} · ISO ${snapTel.iso}"
                 val item = photoProcessor.processAndSave(
                     sourceBitmap = winner,
-                    shootingMode = ShootingMode.AI_BURST,
+                    shootingMode = ShootingMode.BURST,
                     aperturePreset = _aperturePreset.value,
                     lutId = snapLut,
                     optics = snapOptics,

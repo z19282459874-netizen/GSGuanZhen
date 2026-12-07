@@ -661,7 +661,7 @@ private fun PortraitStandardHUD(
         }
 
         // 竖屏选 65:24 / 2.39:1 超宽画幅时悬浮「一键横屏」微胶囊
-        if (!showProDrawer && !isZenMode && (aspectRatio == AspectRatioMode.XPAN_65_24 || aspectRatio == AspectRatioMode.CINEMA_239)) {
+        if (!showProDrawer && !isZenMode && (aspectRatio == AspectRatioMode.XPAN_65X24 || aspectRatio == AspectRatioMode.CINEMA_239)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier

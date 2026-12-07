@@ -452,7 +452,7 @@ fun FilmRollAndDarkroomOverlay(
     var isExporting by remember { mutableStateOf(false) }
 
     var enable3DBokeh by remember { mutableStateOf(false) }
-    var bokehPreset by remember { mutableStateOf(AperturePreset.F18) }
+    var bokehPreset by remember { mutableStateOf(AperturePreset.F14) }
     var focusX by remember { mutableFloatStateOf(0.5f) }
     var focusY by remember { mutableFloatStateOf(0.5f) }
     var straightenDeg by remember { mutableFloatStateOf(0f) }
@@ -579,6 +579,8 @@ fun FilmRollAndDarkroomOverlay(
                             }
                         }
                 ) {
+                    val canvasW = maxWidth
+                    val canvasH = maxHeight
                     if (shownBmp != null) {
                         Image(
                             bitmap = shownBmp.asImageBitmap(),
@@ -598,7 +600,7 @@ fun FilmRollAndDarkroomOverlay(
                                 bitmap = origBmp.asImageBitmap(),
                                 contentDescription = "Original",
                                 contentScale = ContentScale.Fit,
-                                modifier = Modifier.size(maxWidth, maxHeight)
+                                modifier = Modifier.size(canvasW, canvasH)
                             )
                         }
                         Box(
