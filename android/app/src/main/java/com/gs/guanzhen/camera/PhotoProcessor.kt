@@ -234,15 +234,170 @@ class PhotoProcessor(
         return Bitmap.createBitmap(src, x, y, cw, ch)
     }
 
-    private fun applyDepthBokeh(
+    /**
+     * v9.0 真多帧包围曝光智能 HDR 融合（Mertens 曝光权重局部色调融合：同时保留高光云层与暗部纹理）
+     */
+    fun fuseSmartHDR(frames: List<Bitmap>): Bitmap {
+        if (frames.isEmpty()) throw IllegalArgumentException("Empty HDR frames")
+        if (frames.size == 1) return frames[0].copy(Bitmap.Config.ARGB_8888, false)
+
+        val base = frames[frames.size / 2]
+        val w = base.width
+        val h = base.height
+        val total = w * h
+        val accR = FloatArray(total)
+        val accG = FloatArray(total)
+        val accB = FloatArray(total)
+        val accW = FloatArray(total)
+        val buf = IntArray(total)
+
+        for (frame in frames) {
+            val aligned = if (frame.width == w && frame.height == h) {
+                frame
+            } else {
+                Bitmap.createScaledBitmap(frame, w, h, true)
+            }
+            aligned.getPixels(buf, 0, w, 0, 0, w, h)
+            if (aligned !== frame) aligned.recycle()
+
+            for (i in 0 until total) {
+                val p = buf[i]
+                val r = ((p shr 16) and 0xFF) / 255f
+                val g = ((p shr 8) and 0xFF) / 255f
+                val b = (p and 0xFF) / 255f
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                val diff = luma - 0.5f
+                // 高斯曝光适中度权重 + 防零保护
+                val wellExposed = kotlin.math.exp(-(diff * diff) / 0.095f) + 0.02f
+                val maxC = max(r, max(g, b))
+                val minC = min(r, min(g, b))
+                val satWeight = 0.85f + 0.35f * (maxC - minC)
+                val weight = wellExposed * satWeight
+                accR[i] += r * weight
+                accG[i] += g * weight
+                accB[i] += b * weight
+                accW[i] += weight
+            }
+        }
+
+        val outPixels = IntArray(total)
+        for (i in 0 until total) {
+            val inv = 1f / accW[i].coerceAtLeast(0.001f)
+            // 轻微局部微反差提升，避免 HDR 发灰
+            fun tone(v: Float): Int {
+                val c = (v * inv).coerceIn(0f, 1f)
+                val s = c * c * (3f - 2f * c)
+                val mixed = (c * 0.84f + s * 0.16f).coerceIn(0f, 1f)
+                return (mixed * 255f).roundToInt()
+            }
+            outPixels[i] = Color.rgb(tone(accR[i]), tone(accG[i]), tone(accB[i]))
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(outPixels, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /**
+     * v9.0 AI 优选连拍清晰度打分（中心加权拉普拉斯高频锐度方差，极速抗手抖选片）
+     */
+    fun computeLaplacianSharpness(bitmap: Bitmap): Double {
+        val sw = 160
+        val sh = max(90, (bitmap.height * sw / max(1, bitmap.width)))
+        val small = Bitmap.createScaledBitmap(bitmap, sw, sh, true)
+        val px = IntArray(sw * sh)
+        small.getPixels(px, 0, sw, 0, 0, sw, sh)
+        small.recycle()
+
+        val luma = FloatArray(sw * sh)
+        for (i in px.indices) {
+            val p = px[i]
+            luma[i] = 0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)
+        }
+        var sum = 0.0
+        var sumSq = 0.0
+        var count = 0
+        for (y in 2 until sh - 2) {
+            val row = y * sw
+            for (x in 2 until sw - 2) {
+                val lap = (4f * luma[row + x] - luma[row + x - 1] - luma[row + x + 1] - luma[row - sw + x] - luma[row + sw + x]).toDouble()
+                sum += lap
+                sumSq += lap * lap
+                count++
+            }
+        }
+        if (count == 0) return 0.0
+        val mean = sum / count
+        return (sumSq / count) - mean * mean
+    }
+
+    /**
+     * v9.0 实时 PRO 对焦峰值（冰川浅蓝边缘高亮）与高光过曝斑马纹叠加图
+     */
+    fun renderProAssistOverlay(src: Bitmap, focusPeaking: Boolean, zebra: Boolean): Bitmap {
+        val sw = 240
+        val sh = max(135, (src.height * sw / max(1, src.width)))
+        val small = Bitmap.createScaledBitmap(src, sw, sh, false)
+        val px = IntArray(sw * sh)
+        small.getPixels(px, 0, sw, 0, 0, sw, sh)
+        small.recycle()
+
+        val luma = IntArray(sw * sh)
+        for (i in px.indices) {
+            val p = px[i]
+            luma[i] = (((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8
+        }
+
+        val outPx = IntArray(sw * sh)
+        val peakColor = Color.argb(215, 124, 196, 250) // Glacier Ice Blue
+        val zebraColor = Color.argb(185, 255, 107, 107) // Alert Coral
+
+        for (y in 1 until sh - 1) {
+            val row = y * sw
+            for (x in 1 until sw - 1) {
+                val idx = row + x
+                val l = luma[idx]
+                if (zebra && l >= 242 && ((x + y) % 6 < 3)) {
+                    outPx[idx] = zebraColor
+                } else if (focusPeaking) {
+                    val gx = abs(luma[idx + 1] - luma[idx - 1])
+                    val gy = abs(luma[idx + sw] - luma[idx - sw])
+                    if (gx + gy >= 68) {
+                        outPx[idx] = peakColor
+                    }
+                }
+            }
+        }
+        val out = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888)
+        out.setPixels(outPx, 0, sw, 0, 0, sw, sh)
+        return out
+    }
+
+    /**
+     * v9.0 AI 暗房一键水平拉直（自动按旋转角内切裁切零黑边）
+     */
+    fun autoStraighten(src: Bitmap, degrees: Float): Bitmap {
+        if (abs(degrees) < 0.3f) return src.copy(Bitmap.Config.ARGB_8888, false)
+        val m = android.graphics.Matrix().apply { postRotate(degrees) }
+        val rotated = Bitmap.createBitmap(src, 0, 0, src.width, src.height, m, true)
+        val rad = Math.toRadians(abs(degrees).toDouble())
+        val scale = (kotlin.math.cos(rad) + kotlin.math.sin(rad) * (max(src.width, src.height).toDouble() / min(src.width, src.height).toDouble())).toFloat()
+        val cw = (rotated.width / scale.coerceAtLeast(1f)).roundToInt().coerceIn(32, rotated.width)
+        val ch = (rotated.height / scale.coerceAtLeast(1f)).roundToInt().coerceIn(32, rotated.height)
+        val cropped = Bitmap.createBitmap(rotated, (rotated.width - cw) / 2, (rotated.height - ch) / 2, cw, ch)
+        if (cropped !== rotated) rotated.recycle()
+        return cropped
+    }
+
+    fun applyDepthBokeh(
         src: Bitmap,
         depthMap: FloatArray,
         depthSize: Int,
-        preset: AperturePreset
+        preset: AperturePreset,
+        focusX: Float = 0.5f,
+        focusY: Float = 0.5f
     ): Bitmap {
         val w = src.width
         val h = src.height
-        // 生成柔美散景底层（高效下采样再双线性上采样，极速且光斑丝滑）
         val downScale = (preset.blurRadius / 3.5f).coerceIn(2.5f, 9f)
         val bw = (w / downScale).roundToInt().coerceAtLeast(32)
         val bh = (h / downScale).roundToInt().coerceAtLeast(32)
@@ -256,11 +411,14 @@ class PhotoProcessor(
         blurred.getPixels(blurPixels, 0, w, 0, 0, w, h)
         blurred.recycle()
 
-        // 中心焦平面深度均值
+        // 按点击焦平面坐标采样深度均值（支持暗房任意点按 3D 重对焦）
+        val cx = (focusX.coerceIn(0.08f, 0.92f) * depthSize).toInt()
+        val cy = (focusY.coerceIn(0.08f, 0.92f) * depthSize).toInt()
+        val rWin = max(4, (depthSize * 0.06f).toInt())
         var focusDepth = 0f
         var count = 0
-        for (dy in (depthSize * 0.42).toInt()..(depthSize * 0.58).toInt()) {
-            for (dx in (depthSize * 0.42).toInt()..(depthSize * 0.58).toInt()) {
+        for (dy in max(0, cy - rWin)..min(depthSize - 1, cy + rWin)) {
+            for (dx in max(0, cx - rWin)..min(depthSize - 1, cx + rWin)) {
                 focusDepth += depthMap[dy * depthSize + dx]
                 count++
             }

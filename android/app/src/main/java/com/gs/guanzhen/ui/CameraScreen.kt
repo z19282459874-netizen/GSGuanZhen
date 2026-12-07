@@ -1,10 +1,14 @@
 package com.gs.guanzhen.ui
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -34,8 +38,11 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.List
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
@@ -45,6 +52,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,11 +61,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -68,12 +79,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import com.gs.guanzhen.camera.GSCameraController
 import com.gs.guanzhen.core.AperturePreset
+import com.gs.guanzhen.core.AspectRatioMode
 import com.gs.guanzhen.core.FilmLUTCatalog
 import com.gs.guanzhen.core.FlashState
 import com.gs.guanzhen.core.GSTheme
 import com.gs.guanzhen.core.ShootingMode
 import com.gs.guanzhen.render.GL3DLUTPreviewView
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * GS Frame v8.2 Android 主相机界面
@@ -100,6 +114,10 @@ fun CameraScreen(controller: GSCameraController) {
     val minZoom by controller.minZoom.collectAsState()
     val maxZoom by controller.maxZoom.collectAsState()
     val isCapturing by controller.isCapturing.collectAsState()
+    val captureProgress by controller.captureProgressText.collectAsState()
+    val longExpPreview by controller.longExposurePreview.collectAsState()
+    val proAssistOverlay by controller.proAssistOverlay.collectAsState()
+    val isLightTrailMode by controller.isLightTrailMode.collectAsState()
     val toastMsg by controller.toastMessage.collectAsState()
     val filmRoll by controller.filmRoll.collectAsState()
     val thermalPolicy by controller.thermalPolicy.collectAsState()
@@ -110,8 +128,13 @@ fun CameraScreen(controller: GSCameraController) {
     var showFilmRoll by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showChecklist by remember { mutableStateOf(false) }
+    var showPrecisionDial by remember { mutableStateOf(false) }
+    var dialParamIdx by remember { mutableIntStateOf(0) } // 0=EV, 1=ZOOM, 2=LUT
+    var isOrientationLocked by remember { mutableStateOf(false) }
     var shutterFlash by remember { mutableStateOf(false) }
     var focusIndicator by remember { mutableStateOf<Offset?>(null) }
+
+    val activity = context as? Activity
 
     val glPreview = remember { GL3DLUTPreviewView(context) }
 
@@ -185,6 +208,26 @@ fun CameraScreen(controller: GSCameraController) {
                 }
         )
 
+        // 1a. 手持流光慢门实时渐进预览层
+        longExpPreview?.let { previewBmp ->
+            Image(
+                bitmap = previewBmp.asImageBitmap(),
+                contentDescription = "Long Exposure Preview",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // 1b. PRO 对焦峰值 & 高光过曝斑马纹叠加层
+        proAssistOverlay?.let { assistBmp ->
+            Image(
+                bitmap = assistBmp.asImageBitmap(),
+                contentDescription = "PRO Assist",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
         // 2. 单 Pass GPU Canvas 引导与 1:1 遮幅层
         ViewfinderOverlay(
             feedback = feedback,
@@ -192,6 +235,22 @@ fun CameraScreen(controller: GSCameraController) {
             isAIEnabled = isAIEnabled,
             focusPoint = focusIndicator
         )
+
+        // 2b. 智能 HDR / 慢门 / AI 优选连拍实时进度居中胶囊
+        if (captureProgress != null) {
+            Text(
+                text = captureProgress ?: "",
+                color = GSTheme.LakeMist,
+                fontSize = 13.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .background(GSTheme.SmokedGlassBase.copy(alpha = 0.88f), RoundedCornerShape(50))
+                    .border(0.8.dp, GSTheme.LakeMist.copy(alpha = 0.55f), RoundedCornerShape(50))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+        }
 
         // 3. 快门暗闪反馈
         if (shutterFlash) {
@@ -207,6 +266,20 @@ fun CameraScreen(controller: GSCameraController) {
                 flashState = flashState,
                 isZenMode = isZenMode,
                 showProDrawer = showProDrawer,
+                showPrecisionDial = showPrecisionDial,
+                dialParamIdx = dialParamIdx,
+                onSelectDialParam = { dialParamIdx = it },
+                onTogglePrecisionDial = { showPrecisionDial = !showPrecisionDial },
+                isOrientationLocked = isOrientationLocked,
+                onToggleOrientationLock = {
+                    isOrientationLocked = !isOrientationLocked
+                    activity?.requestedOrientation = if (isOrientationLocked) {
+                        ActivityInfo.SCREEN_ORIENTATION_LOCKED
+                    } else {
+                        ActivityInfo.SCREEN_ORIENTATION_SENSOR
+                    }
+                    controller.showToast(if (isOrientationLocked) "已锁定当前横屏方向" else "已恢复重力自由横竖屏")
+                },
                 isAIEnabled = isAIEnabled,
                 selectedTemplateName = selectedTemplate?.name,
                 shootingMode = shootingMode,
@@ -226,10 +299,19 @@ fun CameraScreen(controller: GSCameraController) {
             PortraitStandardHUD(
                 controller = controller,
                 feedback = feedback,
-                aspectLabel = aspectRatio.label,
+                aspectRatio = aspectRatio,
                 flashState = flashState,
                 isZenMode = isZenMode,
                 showProDrawer = showProDrawer,
+                showPrecisionDial = showPrecisionDial,
+                dialParamIdx = dialParamIdx,
+                onSelectDialParam = { dialParamIdx = it },
+                onTogglePrecisionDial = { showPrecisionDial = !showPrecisionDial },
+                onForceLandscape = {
+                    activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    isOrientationLocked = false
+                },
+                isLightTrailMode = isLightTrailMode,
                 isAIEnabled = isAIEnabled,
                 selectedTemplate = selectedTemplate,
                 showChecklist = showChecklist,
@@ -270,10 +352,16 @@ fun CameraScreen(controller: GSCameraController) {
 private fun PortraitStandardHUD(
     controller: GSCameraController,
     feedback: com.gs.guanzhen.core.CompositionFeedback,
-    aspectLabel: String,
+    aspectRatio: AspectRatioMode,
     flashState: FlashState,
     isZenMode: Boolean,
     showProDrawer: Boolean,
+    showPrecisionDial: Boolean,
+    dialParamIdx: Int,
+    onSelectDialParam: (Int) -> Unit,
+    onTogglePrecisionDial: () -> Unit,
+    onForceLandscape: () -> Unit,
+    isLightTrailMode: Boolean,
     isAIEnabled: Boolean,
     selectedTemplate: com.gs.guanzhen.core.ShootingTemplate?,
     showChecklist: Boolean,
@@ -295,6 +383,7 @@ private fun PortraitStandardHUD(
     onOpenSettings: () -> Unit,
     onCapture: () -> Unit
 ) {
+    val aspectLabel = aspectRatio.label
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -479,18 +568,37 @@ private fun PortraitStandardHUD(
             }
 
             if (selectedTemplate != null && showChecklist) {
+                val posDone = feedback.horizon.isLevel || feedback.horizon.isTopDown
+                val lightDone = feedback.score >= 70
+                val frameDone = feedback.isOptimal || feedback.score >= 82
+                val doneCount = (if (posDone) 1 else 0) + (if (lightDone) 1 else 0) + (if (frameDone) 1 else 0)
                 Spacer(Modifier.height(6.dp))
                 Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(GSTheme.SmokedGlassBase.copy(alpha = 0.88f))
-                        .border(0.7.dp, GSTheme.LakeMist.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+                        .border(0.7.dp, if (doneCount == 3) GSTheme.LakeMist else GSTheme.LakeMist.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
                         .padding(10.dp)
                 ) {
-                    Text("① 机位：${selectedTemplate.cameraPositionTip}", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp)
-                    Text("② 光线：${selectedTemplate.lightingTip}", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp)
-                    Text("③ 构图：${selectedTemplate.framingTip}", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(selectedTemplate.name, color = GSTheme.LakeMist, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(
+                            text = if (doneCount == 3) "3/3 完美成片" else "$doneCount/3 通关",
+                            color = if (doneCount == 3) GSTheme.DeepInk else GSTheme.LakeMist,
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (doneCount == 3) GSTheme.LakePrimary else GSTheme.LakePrimary.copy(alpha = 0.20f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                    Text("${if (posDone) "✓" else "○"} 机位：${selectedTemplate.cameraPositionTip}", color = if (posDone) GSTheme.LakeMist else Color.White.copy(alpha = 0.86f), fontSize = 11.sp)
+                    Text("${if (lightDone) "✓" else "○"} 光线：${selectedTemplate.lightingTip}", color = if (lightDone) GSTheme.LakeMist else Color.White.copy(alpha = 0.86f), fontSize = 11.sp)
+                    Text("${if (frameDone) "✓" else "○"} 构图：${selectedTemplate.framingTip}", color = if (frameDone) GSTheme.LakeMist else Color.White.copy(alpha = 0.86f), fontSize = 11.sp)
                 }
             }
 
@@ -552,7 +660,63 @@ private fun PortraitStandardHUD(
             Spacer(Modifier.height(6.dp))
         }
 
-        // 焦段切换胶囊
+        // 竖屏选 65:24 / 2.39:1 超宽画幅时悬浮「一键横屏」微胶囊
+        if (!showProDrawer && !isZenMode && (aspectRatio == AspectRatioMode.XPAN_65_24 || aspectRatio == AspectRatioMode.CINEMA_239)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(GSTheme.SmokedGlassBase.copy(alpha = 0.84f))
+                    .border(0.7.dp, GSTheme.LakeMist.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .clickable(onClick = onForceLandscape)
+                    .padding(horizontal = 12.dp, vertical = 5.dp)
+            ) {
+                Icon(Icons.Rounded.ScreenRotation, "Landscape", tint = GSTheme.LakeMist, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("点此一键横屏 · 展开全宽电影画幅", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+
+        // 慢门风格快捷切换（丝绢流水 vs 车轨流光）
+        if (!showProDrawer && !isZenMode && shootingMode == ShootingMode.LONG_EXPOSURE) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(GSTheme.SmokedGlassBase.copy(alpha = 0.72f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                listOf(false to "丝绢流水", true to "车轨流光").forEach { (trail, title) ->
+                    val sel = isLightTrailMode == trail
+                    Text(
+                        text = title,
+                        color = if (sel) GSTheme.DeepInk else Color.White.copy(alpha = 0.82f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (sel) GSTheme.LakePrimary else Color.Transparent)
+                            .clickable { if (isLightTrailMode != trail) controller.toggleLightTrailMode() }
+                            .padding(horizontal = 9.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+
+        // 精密触觉滚轮（EV / ZOOM / LUT 三模）
+        if (showPrecisionDial && !showProDrawer && !isZenMode) {
+            AndroidPrecisionDial(
+                controller = controller,
+                activeParam = dialParamIdx,
+                onSelectParam = onSelectDialParam,
+                modifier = Modifier.fillMaxWidth(0.92f)
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        // 焦段切换胶囊 + 精密滚轮开关
         if (!isZenMode) {
             val presets = remember(minZoom, maxZoom) {
                 buildList {
@@ -562,28 +726,41 @@ private fun PortraitStandardHUD(
                     if (maxZoom >= 5.0f) add(5.0f)
                 }
             }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(GSTheme.SmokedGlassBase.copy(alpha = 0.72f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-            ) {
-                presets.forEach { z ->
-                    val sel = kotlin.math.abs(zoomRatio - z) < 0.18f
-                    Text(
-                        text = if (z < 1f) "0.5" else "${z.toInt()}x",
-                        color = if (sel) GSTheme.DeepInk else Color.White.copy(alpha = 0.85f),
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (sel) GSTheme.LakePrimary else Color.Transparent)
-                            .clickable { controller.setZoom(z) }
-                            .padding(horizontal = 9.dp, vertical = 3.dp)
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(GSTheme.SmokedGlassBase.copy(alpha = 0.72f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    presets.forEach { z ->
+                        val sel = kotlin.math.abs(zoomRatio - z) < 0.18f
+                        Text(
+                            text = if (z < 1f) "0.5" else "${z.toInt()}x",
+                            color = if (sel) GSTheme.DeepInk else Color.White.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (sel) GSTheme.LakePrimary else Color.Transparent)
+                                .clickable { controller.setZoom(z) }
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(if (showPrecisionDial) GSTheme.LakePrimary else GSTheme.SmokedGlassBase.copy(alpha = 0.74f))
+                        .border(0.6.dp, GSTheme.LakeMist.copy(alpha = 0.35f), CircleShape)
+                        .clickable(onClick = onTogglePrecisionDial)
+                ) {
+                    Icon(Icons.Rounded.Tune, "Dial", tint = if (showPrecisionDial) GSTheme.DeepInk else GSTheme.LakeMist, modifier = Modifier.size(16.dp))
                 }
             }
 
@@ -673,6 +850,12 @@ private fun LandscapeCinemaHUD(
     flashState: FlashState,
     isZenMode: Boolean,
     showProDrawer: Boolean,
+    showPrecisionDial: Boolean,
+    dialParamIdx: Int,
+    onSelectDialParam: (Int) -> Unit,
+    onTogglePrecisionDial: () -> Unit,
+    isOrientationLocked: Boolean,
+    onToggleOrientationLock: () -> Unit,
     isAIEnabled: Boolean,
     selectedTemplateName: String?,
     shootingMode: ShootingMode,
@@ -723,6 +906,12 @@ private fun LandscapeCinemaHUD(
                     .background(Color.White.copy(alpha = 0.10f))
                     .clickable { controller.cycleAspectRatio() }
                     .padding(horizontal = 6.dp, vertical = 4.dp)
+            )
+            Icon(
+                if (isOrientationLocked) Icons.Rounded.Lock else Icons.Rounded.ScreenRotation,
+                "OrientationLock",
+                tint = if (isOrientationLocked) GSTheme.LakeMist else Color.White,
+                modifier = Modifier.size(18.dp).clickable(onClick = onToggleOrientationLock)
             )
             Icon(
                 if (isZenMode) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -815,10 +1004,20 @@ private fun LandscapeCinemaHUD(
                 Spacer(Modifier.height(6.dp))
             }
 
+            if (showPrecisionDial && !showProDrawer && !isZenMode) {
+                AndroidPrecisionDial(
+                    controller = controller,
+                    activeParam = dialParamIdx,
+                    onSelectParam = onSelectDialParam,
+                    modifier = Modifier.fillMaxWidth(0.76f)
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+
             if (showProDrawer && !isZenMode) {
                 ProManualAndLutDrawer(controller = controller, modifier = Modifier.fillMaxWidth(0.86f))
             } else if (!isZenMode) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     val presets = buildList {
                         if (minZoom <= 0.65f) add(0.5f)
                         add(1.0f)
@@ -847,6 +1046,18 @@ private fun LandscapeCinemaHUD(
                                     .padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(if (showPrecisionDial) GSTheme.LakePrimary else GSTheme.SmokedGlassBase.copy(alpha = 0.74f))
+                            .border(0.6.dp, GSTheme.LakeMist.copy(alpha = 0.35f), CircleShape)
+                            .clickable(onClick = onTogglePrecisionDial)
+                    ) {
+                        Icon(Icons.Rounded.Tune, "Dial", tint = if (showPrecisionDial) GSTheme.DeepInk else GSTheme.LakeMist, modifier = Modifier.size(15.dp))
                     }
 
                     Row(
@@ -941,5 +1152,139 @@ private fun FilmRollThumb(photoPath: String?, onClick: () -> Unit) {
         } else {
             Icon(Icons.Rounded.PhotoLibrary, "Film Roll", tint = GSTheme.LakeMist, modifier = Modifier.size(22.dp))
         }
+    }
+}
+
+/**
+ * v9.0 电影监视器精密触觉滚轮（EV 曝光 / 光学变焦 / 65³ LUT 强度三模直调 + 刻度表冠触觉阻尼）
+ */
+@Composable
+private fun AndroidPrecisionDial(
+    controller: GSCameraController,
+    activeParam: Int,
+    onSelectParam: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val ev by controller.exposureBias.collectAsState()
+    val zoom by controller.zoomRatio.collectAsState()
+    val minZoom by controller.minZoom.collectAsState()
+    val maxZoom by controller.maxZoom.collectAsState()
+    val optics by controller.optics.collectAsState()
+    val haptic = LocalHapticFeedback.current
+
+    val labels = listOf("EV", "ZOOM", "LUT")
+    val rangeMin = when (activeParam) {
+        0 -> -2.0f
+        1 -> minZoom
+        else -> 0f
+    }
+    val rangeMax = when (activeParam) {
+        0 -> 2.0f
+        1 -> maxZoom.coerceAtLeast(2.0f)
+        else -> 1f
+    }
+    val currentVal = when (activeParam) {
+        0 -> ev
+        1 -> zoom
+        else -> optics.lutIntensity
+    }
+    val norm = ((currentVal - rangeMin) / (rangeMax - rangeMin).coerceAtLeast(0.01f)).coerceIn(0f, 1f)
+    val valueText = when (activeParam) {
+        0 -> String.format("%+.1f EV", ev)
+        1 -> String.format("%.1fx", zoom)
+        else -> "${(optics.lutIntensity * 100f).roundToInt()}%"
+    }
+
+    var lastTick by remember(activeParam) { mutableIntStateOf((norm * 36f).roundToInt()) }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(GSTheme.SmokedGlassBase.copy(alpha = 0.84f))
+            .border(0.7.dp, GSTheme.LakeMist.copy(alpha = 0.30f), RoundedCornerShape(50))
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            labels.forEachIndexed { idx, title ->
+                val sel = idx == activeParam
+                Text(
+                    text = title,
+                    color = if (sel) GSTheme.DeepInk else Color.White.copy(alpha = 0.68f),
+                    fontSize = 9.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (sel) GSTheme.LakePrimary else Color.White.copy(alpha = 0.08f))
+                        .clickable { onSelectParam(idx) }
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+        }
+
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(24.dp)
+                .pointerInput(activeParam, rangeMin, rangeMax) {
+                    detectHorizontalDragGestures { _, dragAmount ->
+                        val span = rangeMax - rangeMin
+                        val delta = (dragAmount / size.width.toFloat().coerceAtLeast(80f)) * span * 1.15f
+                        val cur = when (activeParam) {
+                            0 -> controller.exposureBias.value
+                            1 -> controller.zoomRatio.value
+                            else -> controller.optics.value.lutIntensity
+                        }
+                        val next = (cur + delta).coerceIn(rangeMin, rangeMax)
+                        val tick = (((next - rangeMin) / span.coerceAtLeast(0.01f)) * 36f).roundToInt()
+                        if (tick != lastTick) {
+                            lastTick = tick
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        when (activeParam) {
+                            0 -> controller.setExposureBias((next * 10f).roundToInt() / 10f)
+                            1 -> controller.setZoom((next * 10f).roundToInt() / 10f)
+                            else -> controller.updateOptics(controller.optics.value.copy(lutIntensity = next))
+                        }
+                    }
+                }
+        ) {
+            val cy = size.height * 0.5f
+            val cx = size.width * 0.5f
+            val offsetPx = (0.5f - norm) * (size.width * 0.8f)
+            val count = 27
+            for (i in 0 until count) {
+                val frac = i.toFloat() / (count - 1).coerceAtLeast(1)
+                val x = frac * size.width * 0.85f + size.width * 0.075f + offsetPx * 0.55f
+                if (x < 4f || x > size.width - 4f) continue
+                val fade = (1f - (abs(x - cx) / (size.width * 0.5f)) * 0.9f).coerceAtLeast(0.14f)
+                val major = i % 5 == 0
+                val tickH = if (major) 12.dp.toPx() else 6.5.dp.toPx()
+                drawLine(
+                    color = Color.White.copy(alpha = (if (major) 0.85f else 0.42f) * fade),
+                    start = Offset(x, cy - tickH * 0.5f),
+                    end = Offset(x, cy + tickH * 0.5f),
+                    strokeWidth = if (major) 1.4.dp.toPx() else 0.9.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            drawLine(
+                color = GSTheme.LakeMist,
+                start = Offset(cx, 2.dp.toPx()),
+                end = Offset(cx, size.height - 2.dp.toPx()),
+                strokeWidth = 2.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+
+        Text(
+            text = valueText,
+            color = GSTheme.LakeMist,
+            fontSize = 10.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold
+        )
     }
 }

@@ -36,6 +36,9 @@ class OnnxVisionEngine(private val context: Context) {
 
     private var activeYoloSession: OrtSession? = null
     private var activeYoloTrack: AIModelTrack? = null
+    private val sceneVoteWindow = ArrayDeque<Set<String>>()
+    private var lastConsensusTags: Set<String> = emptySet()
+    private var lastConsensusDisplay: List<String> = emptyList()
 
     private val faceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
@@ -243,15 +246,32 @@ class OnnxVisionEngine(private val context: Context) {
             }
         }
 
+        if (runSceneLabels) {
+            sceneVoteWindow.addLast(sceneTags.toSet())
+            while (sceneVoteWindow.size > 3) sceneVoteWindow.removeFirst()
+            val requireConsensus = sceneVoteWindow.size >= 2
+            val voted = if (!requireConsensus) {
+                sceneTags.toSet()
+            } else {
+                sceneTags.filterTo(mutableSetOf()) { tag ->
+                    tag == "indoor" || tag == "desk" || sceneVoteWindow.count { tag in it } >= 2
+                }
+            }
+            lastConsensusTags = voted
+            lastConsensusDisplay = displayTags.distinct().take(3)
+        }
+
+        val finalSceneTags = if (runSceneLabels) lastConsensusTags else lastConsensusTags
+        val finalDisplay = (if (runSceneLabels) lastConsensusDisplay else lastConsensusDisplay).toMutableList()
         val hasPerson = hasFace || subjects.any { it.isPerson }
         val hasAnimal = subjects.any { it.isAnimal }
-        if (hasPerson && !displayTags.contains("人物")) displayTags.add(0, "人物")
-        if (hasAnimal && !displayTags.contains("萌宠")) displayTags.add(0, "萌宠")
+        if (hasPerson && !finalDisplay.contains("人物")) finalDisplay.add(0, "人物")
+        if (hasAnimal && !finalDisplay.contains("萌宠")) finalDisplay.add(0, "萌宠")
 
         return FrameAnalysisResult(
             subjects = subjects,
-            sceneTags = sceneTags,
-            displayTags = displayTags.distinct().take(3),
+            sceneTags = finalSceneTags,
+            displayTags = finalDisplay.distinct().take(3),
             hasPerson = hasPerson,
             hasAnimal = hasAnimal
         )

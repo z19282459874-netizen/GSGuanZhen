@@ -5,6 +5,7 @@ struct ContentView: View {
     @StateObject private var camera = CameraManager()
     @ObservedObject private var loc = LocalizationManager.shared
     @ObservedObject private var settings = AppSettingsStore.shared
+    @ObservedObject private var orientationController = OrientationController.shared
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var focusPoint: CGPoint?
@@ -24,6 +25,8 @@ struct ContentView: View {
     @State private var showLaunchCurtain = true
     @State private var isResumingFromBackground = false
     @State private var showQuickLUTIntensitySlider = false
+    @State private var showPrecisionDial = false
+    @State private var precisionDialParam: PrecisionDialWheel.DialParameter = .ev
 
     private var isAnyOverlayOpen: Bool {
         showFilmRollSheet || showDarkroomSheet || showMasterLibrary || showRecipeSheet || showSettingsSheet
@@ -118,6 +121,7 @@ struct ContentView: View {
                 session: camera.session,
                 cameraPosition: camera.cameraPosition,
                 overlayStore: camera.overlayStore,
+                preferredOrientation: orientationController.activeInterfaceOrientation,
                 onTapToFocus: { viewPoint, devicePoint in
                     ThermalPerformanceGovernor.shared.wakeUp()
                     camera.focusOnly(at: devicePoint)
@@ -254,11 +258,11 @@ struct ContentView: View {
                     .allowsHitTesting(false)
             }
 
-            // 5. 横竖屏自适应液态玻璃控制台（竖屏经典上下排布 / 横屏专业电影监视器左右分栏）
+            // 5. 横竖屏自适应液态玻璃控制台（竖屏经典上下排布 / 横屏专业电影监视器左右分栏，全向适配灵动岛安全区）
             GeometryReader { layoutGeo in
                 let isLandscape = layoutGeo.size.width > layoutGeo.size.height
                 if isLandscape {
-                    landscapeCinemaMonitorHUD
+                    landscapeCinemaMonitorHUD(safeArea: layoutGeo.safeAreaInsets)
                 } else {
                     portraitStandardHUD
                 }
@@ -326,23 +330,73 @@ struct ContentView: View {
                 modeContextualBar
             }
 
-            // 清透浅湖蓝液态玻璃变焦轮盘
-            if !settings.isZenViewfinderMode && camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
-                ZoomWheelView(
-                    currentZoom: camera.displayZoomFactor,
-                    minZoom: camera.minDisplayZoomFactor,
-                    maxZoom: camera.maxDisplayZoomFactor,
-                    presets: camera.availableZoomPresets,
-                    onSelectPreset: { preset in
-                        camera.setZoom(displayFactor: preset, ramp: true)
-                        pinchStartZoom = preset
-                        AcousticHapticEngine.shared.playDialTick()
-                    },
-                    onDragZoom: { zoom in
-                        camera.setZoom(displayFactor: zoom, ramp: false)
-                        pinchStartZoom = zoom
+            // 竖屏选用 65:24 / 2.39:1 超宽电影画幅时悬浮「一键横屏」优雅微胶囊（不强行抢转）
+            if !settings.isZenViewfinderMode && !camera.isProDrawerOpen &&
+                (camera.aspectRatioMode == .xpan65x24 || camera.aspectRatioMode == .cinema239) {
+                Button {
+                    orientationController.forceEnterLandscape()
+                    AcousticHapticEngine.shared.playFocusLock()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "rectangle.landscape.rotate")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(GSTheme.lakeMist)
+                        Text(loc.t("点此一键横屏 · 展开全宽电影画幅", en: "Tap for Full-Width Landscape", ja: "タップで横向きシネマ展開"))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white.opacity(0.94))
                     }
-                )
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 6.5)
+                    .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.50, shadowRadius: 10)
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+            }
+
+            // 机械表冠触觉精密滚轮（EV / ZOOM / LUT 三模极速直调）
+            if showPrecisionDial && !camera.isProDrawerOpen && !settings.isZenViewfinderMode {
+                PrecisionDialWheel(camera: camera, activeParam: $precisionDialParam, compact: false)
+                    .padding(.horizontal, 22)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            // 清透浅湖蓝液态玻璃变焦轮盘 + 精密滚轮开关
+            if !settings.isZenViewfinderMode && camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
+                HStack(spacing: 8) {
+                    ZoomWheelView(
+                        currentZoom: camera.displayZoomFactor,
+                        minZoom: camera.minDisplayZoomFactor,
+                        maxZoom: camera.maxDisplayZoomFactor,
+                        presets: camera.availableZoomPresets,
+                        onSelectPreset: { preset in
+                            camera.setZoom(displayFactor: preset, ramp: true)
+                            pinchStartZoom = preset
+                            AcousticHapticEngine.shared.playDialTick()
+                        },
+                        onDragZoom: { zoom in
+                            camera.setZoom(displayFactor: zoom, ramp: false)
+                            pinchStartZoom = zoom
+                        }
+                    )
+
+                    Button {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                            showPrecisionDial.toggle()
+                        }
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        Image(systemName: "dial.medium.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(showPrecisionDial ? GSTheme.deepInk : GSTheme.lakeMist)
+                            .frame(width: 34, height: 34)
+                            .background(
+                                showPrecisionDial ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.clear),
+                                in: Circle()
+                            )
+                            .gsLiquidGlassCircle(highlighted: showPrecisionDial, tintOpacity: 0.44)
+                    }
+                    .buttonStyle(.plain)
+                }
                 .padding(.bottom, 1)
             }
 
@@ -353,10 +407,13 @@ struct ContentView: View {
 
     // MARK: - 横屏专业电影监视器控制台（左工具栏 · 中央超宽视野与 AI 导演 · 右手拇指快门区）
 
-    private var landscapeCinemaMonitorHUD: some View {
-        HStack(spacing: 0) {
-            // 1. 左侧液态玻璃专业工具竖栏（设置 / 闪光 / 画幅 / 纯净 / PRO / AI）
-            VStack(spacing: 10) {
+    private func landscapeCinemaMonitorHUD(safeArea: EdgeInsets) -> some View {
+        let leadingClearance = max(12, safeArea.leading + 4)
+        let trailingClearance = max(14, safeArea.trailing + 4)
+
+        return HStack(spacing: 0) {
+            // 1. 左侧液态玻璃专业工具竖栏（设置 / 闪光 / 画幅 / 方向锁 / 纯净 / PRO / AI）
+            VStack(spacing: 8) {
                 Button {
                     showSettingsSheet = true
                     AcousticHapticEngine.shared.playDialTick()
@@ -364,7 +421,7 @@ struct ContentView: View {
                     Image(systemName: "gearshape")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(.white.opacity(0.88))
-                        .frame(width: 38, height: 34)
+                        .frame(width: 38, height: 30)
                 }
 
                 Button {
@@ -375,7 +432,7 @@ struct ContentView: View {
                     Image(systemName: sym)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(camera.flashMode == .on ? GSTheme.lakeMist : .white.opacity(0.86))
-                        .frame(width: 38, height: 34)
+                        .frame(width: 38, height: 30)
                 }
 
                 Button {
@@ -385,13 +442,24 @@ struct ContentView: View {
                     AcousticHapticEngine.shared.playDialTick()
                 } label: {
                     Text(camera.aspectRatioMode.rawValue)
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
                         .foregroundColor(camera.aspectRatioMode == .full ? .white.opacity(0.90) : GSTheme.lakeMist)
                         .lineLimit(1)
                         .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6)
-                        .frame(height: 30)
+                        .frame(height: 26)
                         .background(Color.white.opacity(camera.aspectRatioMode == .full ? 0.08 : 0.16), in: Capsule())
+                }
+
+                // 一键方向锁定 / 双击返回竖屏
+                Button {
+                    orientationController.toggleOrientationLock()
+                    AcousticHapticEngine.shared.playDialTick()
+                } label: {
+                    Image(systemName: orientationController.isOrientationLocked ? "lock.rotation" : "rectangle.landscape.rotate")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(orientationController.isOrientationLocked ? GSTheme.lakeMist : .white.opacity(0.84))
+                        .frame(width: 38, height: 28)
                 }
 
                 Button {
@@ -402,9 +470,9 @@ struct ContentView: View {
                     AcousticHapticEngine.shared.playDialTick()
                 } label: {
                     Image(systemName: settings.isZenViewfinderMode ? "eye.slash.fill" : "viewfinder")
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(settings.isZenViewfinderMode ? GSTheme.lakeMist : .white.opacity(0.84))
-                        .frame(width: 38, height: 32)
+                        .frame(width: 38, height: 28)
                 }
 
                 Divider()
@@ -420,7 +488,7 @@ struct ContentView: View {
                     Text("PRO")
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundColor(camera.isProDrawerOpen ? GSTheme.deepInk : GSTheme.lakeMist)
-                        .frame(width: 40, height: 26)
+                        .frame(width: 40, height: 24)
                         .background(camera.isProDrawerOpen ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.white.opacity(0.08)), in: Capsule())
                 }
 
@@ -433,14 +501,14 @@ struct ContentView: View {
                     Text("AI")
                         .font(.system(size: 10, weight: .bold, design: .rounded))
                         .foregroundColor(camera.isAIEnabled ? GSTheme.deepInk : .white.opacity(0.60))
-                        .frame(width: 40, height: 26)
+                        .frame(width: 40, height: 24)
                         .background(camera.isAIEnabled ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.white.opacity(0.08)), in: Capsule())
                 }
             }
-            .padding(.vertical, 12)
-            .padding(.horizontal, 7)
-            .gsLiquidGlassCard(cornerRadius: 24, highlighted: camera.isProDrawerOpen, tintOpacity: 0.44, shadowRadius: 10)
-            .padding(.leading, 12)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 6)
+            .gsLiquidGlassCard(cornerRadius: 22, highlighted: camera.isProDrawerOpen, tintOpacity: 0.44, shadowRadius: 10)
+            .padding(.leading, leadingClearance)
 
             // 2. 中央超宽视野（顶部：风格模板 + AI 导演胶囊；底部：焦段条 / 胶片快捷条 / PRO 抽屉）
             VStack(spacing: 6) {
@@ -506,6 +574,12 @@ struct ContentView: View {
                         .gsLiquidGlassCapsule(highlighted: true, tintOpacity: 0.56)
                 }
 
+                if showPrecisionDial && !camera.isProDrawerOpen && !settings.isZenViewfinderMode {
+                    PrecisionDialWheel(camera: camera, activeParam: $precisionDialParam, compact: true)
+                        .frame(maxWidth: 360)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+
                 if camera.isProDrawerOpen && !settings.isZenViewfinderMode {
                     ProControlsDrawerView(
                         camera: camera,
@@ -517,7 +591,7 @@ struct ContentView: View {
                     .frame(maxWidth: 480)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 } else if !settings.isZenViewfinderMode {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 8) {
                         // 横屏焦段快捷切换
                         if camera.maxDisplayZoomFactor > camera.minDisplayZoomFactor + 0.05 {
                             HStack(spacing: 4) {
@@ -532,7 +606,7 @@ struct ContentView: View {
                                         Text(label)
                                             .font(.system(size: 10.5, weight: isSel ? .bold : .medium, design: .monospaced))
                                             .foregroundColor(isSel ? GSTheme.deepInk : .white.opacity(0.84))
-                                            .padding(.horizontal, 8)
+                                            .padding(.horizontal, 7.5)
                                             .frame(height: 24)
                                             .background(isSel ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.clear), in: Capsule())
                                     }
@@ -543,6 +617,25 @@ struct ContentView: View {
                             .padding(.vertical, 3)
                             .gsLiquidGlassCapsule(tintOpacity: 0.42)
                         }
+
+                        // 精密触觉滚轮快捷开关
+                        Button {
+                            withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
+                                showPrecisionDial.toggle()
+                            }
+                            AcousticHapticEngine.shared.playDialTick()
+                        } label: {
+                            Image(systemName: "dial.medium.fill")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundColor(showPrecisionDial ? GSTheme.deepInk : GSTheme.lakeMist)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    showPrecisionDial ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(Color.clear),
+                                    in: Circle()
+                                )
+                                .gsLiquidGlassCircle(highlighted: showPrecisionDial, tintOpacity: 0.44)
+                        }
+                        .buttonStyle(.plain)
 
                         // 横屏五大拍摄模式快捷条
                         HStack(spacing: 10) {
@@ -565,7 +658,7 @@ struct ContentView: View {
                         .padding(.vertical, 6)
                         .gsLiquidGlassCapsule(tintOpacity: 0.42)
                     }
-                    .padding(.bottom, 10)
+                    .padding(.bottom, max(8, safeArea.bottom))
                 }
             }
             .frame(maxWidth: .infinity)
@@ -639,7 +732,7 @@ struct ContentView: View {
                     }
                 }
             }
-            .padding(.trailing, 16)
+            .padding(.trailing, trailingClearance)
             .padding(.leading, 8)
             .frame(maxHeight: .infinity)
             .background(

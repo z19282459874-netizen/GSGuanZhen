@@ -16,7 +16,7 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v8.2.0%20(Build%2018)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="Release v8.2.0" />
+      <img src="https://img.shields.io/badge/Release-v9.0.0%20(Build%2020)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="Release v9.0.0" />
     </a>
     <img src="https://img.shields.io/badge/Platform-iOS%2016.0%2B%20%7C%20Android%208.0%2B%20Native-111827?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/Thermal-IceCore%202.0%20Cool%2060fps-111827?style=flat-square" alt="IceCore 2.0" />
@@ -26,7 +26,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v8.2.0 IPA &amp; Android APK</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>Download v9.0.0 IPA &amp; Android APK</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#keynote-film"><strong>Watch 1080p60 Film</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;

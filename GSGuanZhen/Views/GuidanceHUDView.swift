@@ -8,6 +8,7 @@ struct GuidanceHUDView: View {
     @ObservedObject private var loc = LocalizationManager.shared
     @ObservedObject private var governor = ThermalPerformanceGovernor.shared
     @ObservedObject private var settings = AppSettingsStore.shared
+    @ObservedObject private var orientationController = OrientationController.shared
     var onOpenMasterLibrary: () -> Void
     var onOpenRecipes: () -> Void
     var onOpenSettings: () -> Void
@@ -169,22 +170,45 @@ struct GuidanceHUDView: View {
             }
             .padding(.horizontal, 12)
 
-            // 1b. 极简温控/省电护航微提示（仅在机身升温或低电量自动降频时浮现，零打扰）
-            if governor.activePolicy.isThrottled, let badge = governor.activePolicy.throttleBadgeText {
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(governor.thermalState == .serious || governor.thermalState == .critical ? Color.orange : GSTheme.lakeMist)
-                        .frame(width: 5, height: 5)
-                    Text(badge)
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
-                        .foregroundColor(.white.opacity(0.88))
+            // 1b. 极简温控/省电护航与方向锁定微提示（零打扰）
+            HStack(spacing: 6) {
+                if governor.activePolicy.isThrottled, let badge = governor.activePolicy.throttleBadgeText {
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(governor.thermalState == .serious || governor.thermalState == .critical ? Color.orange : GSTheme.lakeMist)
+                            .frame(width: 5, height: 5)
+                        Text(badge)
+                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white.opacity(0.88))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3.5)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3.5)
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.6))
-                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+
+                if orientationController.isOrientationLocked {
+                    Button {
+                        orientationController.toggleOrientationLock()
+                        AcousticHapticEngine.shared.playDialTick()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "lock.rotation")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .foregroundColor(GSTheme.lakeMist)
+                            Text(loc.t("方向已锁 · 点此解锁", en: "Locked · Tap", ja: "向き固定中"))
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundColor(.white.opacity(0.90))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 3.5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(GSTheme.lakeMist.opacity(0.36), lineWidth: 0.6))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
+            .transition(.opacity.combined(with: .scale(scale: 0.94)))
 
             // 2. 单层灵动液态玻璃 AI 导演胶囊（纯净取景模式下自动隐去，把 100% 视野还给画面）
             if !settings.isZenViewfinderMode {
@@ -287,9 +311,15 @@ struct GuidanceHUDView: View {
         }
     }
 
-    /// 模板专属实时三步实拍指引悬浮卡（机位 / 光线 / 构图，点一下随收随放不挡取景）
+    /// 模板专属实时三步实拍指引悬浮卡（v9.0 实时自动打勾通关：机位 / 光线 / 构图三步实时检核）
     private func templateGuidancePopover(for tpl: MasterStyle) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        let fb = camera.feedback
+        let posDone = fb.horizon.isLevel || fb.horizon.isTopDown || fb.zoomSuggestion == .none
+        let lightDone = !fb.lighting.isBacklit && fb.lighting.overexposedRatio < 0.14 && fb.lighting.clutterEdges.isEmpty
+        let frameDone = fb.isOptimal || fb.score >= 82
+        let doneCount = (posDone ? 1 : 0) + (lightDone ? 1 : 0) + (frameDone ? 1 : 0)
+
+        return VStack(alignment: .leading, spacing: 7) {
             HStack {
                 HStack(spacing: 5) {
                     Image(systemName: tpl.domain.symbolName)
@@ -300,33 +330,49 @@ struct GuidanceHUDView: View {
                         .foregroundColor(.white)
                 }
                 Spacer()
-                Text("\(tpl.focalBadgeLabel) · \(tpl.preferredAspectRatio.rawValue) · \(tpl.bestLight)")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundColor(GSTheme.lakeMist.opacity(0.86))
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(doneCount == 3
+                         ? loc.t("3/3 完美成片", en: "3/3 READY", ja: "3/3 完璧")
+                         : "\(doneCount)/3")
+                        .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                        .foregroundColor(doneCount == 3 ? GSTheme.deepInk : GSTheme.lakeMist)
+                        .padding(.horizontal, 6.5)
+                        .padding(.vertical, 2)
+                        .background(doneCount == 3 ? AnyShapeStyle(GSTheme.lakeGradient) : AnyShapeStyle(GSTheme.lakePrimary.opacity(0.18)), in: Capsule())
+
+                    Text("\(tpl.focalBadgeLabel) · \(tpl.preferredAspectRatio.rawValue)")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundColor(GSTheme.lakeMist.opacity(0.82))
+                        .lineLimit(1)
+                }
             }
 
             Divider().background(Color.white.opacity(0.10))
 
-            hudStepLine(label: loc.t("机位", en: "POS", ja: "位置"), text: tpl.cameraPositionTip)
-            hudStepLine(label: loc.t("光线", en: "LIGHT", ja: "光線"), text: tpl.lightingTip)
-            hudStepLine(label: loc.t("构图", en: "FRAME", ja: "構図"), text: tpl.framingTip)
+            hudStepLine(label: loc.t("机位", en: "POS", ja: "位置"), text: tpl.cameraPositionTip, isDone: posDone)
+            hudStepLine(label: loc.t("光线", en: "LIGHT", ja: "光線"), text: tpl.lightingTip, isDone: lightDone)
+            hudStepLine(label: loc.t("构图", en: "FRAME", ja: "構図"), text: tpl.framingTip, isDone: frameDone)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .gsLiquidGlassCard(cornerRadius: 15, highlighted: true, tintOpacity: 0.62, shadowRadius: 12)
+        .gsLiquidGlassCard(cornerRadius: 15, highlighted: doneCount == 3, tintOpacity: 0.62, shadowRadius: 12)
+        .animation(.easeOut(duration: 0.22), value: doneCount)
     }
 
-    private func hudStepLine(label: String, text: String) -> some View {
+    private func hudStepLine(label: String, text: String, isDone: Bool) -> some View {
         HStack(alignment: .top, spacing: 6) {
+            Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundColor(isDone ? GSTheme.lakeMist : .white.opacity(0.32))
+                .padding(.top, 1.5)
             Text(label)
                 .font(.system(size: 9.5, weight: .bold))
-                .foregroundColor(GSTheme.lakeMist)
+                .foregroundColor(isDone ? GSTheme.lakeMist : .white.opacity(0.66))
                 .frame(width: 28, alignment: .leading)
                 .padding(.top, 1)
             Text(text)
                 .font(.system(size: 11))
-                .foregroundColor(.white.opacity(0.88))
+                .foregroundColor(isDone ? .white.opacity(0.95) : .white.opacity(0.76))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -34,6 +34,8 @@ final class MotionManager {
 
     private var _latestSnapshot: MotionSnapshot = .neutral
     private var currentOrientation: CaptureOrientation = .portrait
+    private var candidateOrientation: CaptureOrientation = .portrait
+    private var candidateSinceTime: CFTimeInterval = 0
     private var smoothedShakeRate: Double = 0
 
     /// 当机身物理方向发生切换时（带滞回防抖），在主线程触发回调驱动 UI/HUD 丝滑旋转
@@ -75,33 +77,51 @@ final class MotionManager {
             // 1. 俯拍检测
             let isTopDown = gravity.z < -0.82
 
-            // 2. 带滞回防抖的物理横竖屏方向判定（平放俯拍/仰拍时保持原方向不乱跳）
+            // 2. 带滞回与 0.16s 稳态防抖的物理横竖屏方向判定
+            //    v9.0 放宽低头拍桌面/美食俯仰角容限至 abs(gravity.z) < 0.89（约 63° 倾角仍可顺畅切横屏！）
+            let nowTime = CACurrentMediaTime()
             let previousOrientation = self.currentOrientation
-            var resolvedOrientation = previousOrientation
-            if abs(gravity.z) < 0.78 {
-                let enterThreshold = 0.70
-                let stayThreshold = 0.52
+            var rawTargetOrientation = previousOrientation
+            if abs(gravity.z) < 0.89 {
+                let planarMag = max(0.25, hypot(gravity.x, gravity.y))
+                let nx = gravity.x / planarMag
+                let ny = gravity.y / planarMag
+                let enterThreshold = 0.62
+                let stayThreshold = 0.54
 
                 switch previousOrientation {
                 case .portrait, .portraitUpsideDown:
-                    if gravity.x < -enterThreshold && abs(gravity.y) < stayThreshold {
-                        resolvedOrientation = .landscapeLeft
-                    } else if gravity.x > enterThreshold && abs(gravity.y) < stayThreshold {
-                        resolvedOrientation = .landscapeRight
-                    } else if gravity.y < -enterThreshold {
-                        resolvedOrientation = .portrait
-                    } else if gravity.y > enterThreshold + 0.08 {
-                        resolvedOrientation = .portraitUpsideDown
+                    if nx < -enterThreshold && abs(ny) < stayThreshold {
+                        rawTargetOrientation = .landscapeLeft
+                    } else if nx > enterThreshold && abs(ny) < stayThreshold {
+                        rawTargetOrientation = .landscapeRight
+                    } else if ny < -enterThreshold {
+                        rawTargetOrientation = .portrait
                     }
                 case .landscapeLeft, .landscapeRight:
-                    if gravity.y < -enterThreshold && abs(gravity.x) < stayThreshold {
-                        resolvedOrientation = .portrait
-                    } else if gravity.x < -enterThreshold && abs(gravity.y) < stayThreshold {
-                        resolvedOrientation = .landscapeLeft
-                    } else if gravity.x > enterThreshold && abs(gravity.y) < stayThreshold {
-                        resolvedOrientation = .landscapeRight
+                    if ny < -enterThreshold && abs(nx) < stayThreshold {
+                        rawTargetOrientation = .portrait
+                    } else if nx < -enterThreshold && abs(ny) < stayThreshold {
+                        rawTargetOrientation = .landscapeLeft
+                    } else if nx > enterThreshold && abs(ny) < stayThreshold {
+                        rawTargetOrientation = .landscapeRight
                     }
                 }
+            }
+
+            var resolvedOrientation = previousOrientation
+            if rawTargetOrientation != previousOrientation {
+                if rawTargetOrientation == self.candidateOrientation {
+                    if nowTime - self.candidateSinceTime >= 0.16 {
+                        resolvedOrientation = rawTargetOrientation
+                    }
+                } else {
+                    self.candidateOrientation = rawTargetOrientation
+                    self.candidateSinceTime = nowTime
+                }
+            } else {
+                self.candidateOrientation = previousOrientation
+                self.candidateSinceTime = nowTime
             }
             self.currentOrientation = resolvedOrientation
 

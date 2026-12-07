@@ -343,6 +343,7 @@ final class CameraManager: NSObject, ObservableObject {
             withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
                 self.deviceOrientation = newOrientation
             }
+            OrientationController.shared.applyPhysicalOrientation(newOrientation)
         }
         self.longExposureStyle = settings.savedLongExposureStyle
         self.longExposureDuration = settings.savedLongExposureDuration
@@ -522,6 +523,17 @@ final class CameraManager: NSObject, ObservableObject {
             if session.canAddOutput(photoOutput) {
                 session.addOutput(photoOutput)
                 photoOutput.maxPhotoQualityPrioritization = .quality
+                if #available(iOS 17.0, *) {
+                    if photoOutput.isZeroShutterLagSupported {
+                        photoOutput.isZeroShutterLagEnabled = true
+                    }
+                    if photoOutput.isResponsiveCaptureSupported {
+                        photoOutput.isResponsiveCaptureEnabled = true
+                    }
+                    if photoOutput.isFastCapturePrioritizationSupported {
+                        photoOutput.isFastCapturePrioritizationEnabled = true
+                    }
+                }
             }
         }
 
@@ -1186,7 +1198,16 @@ final class CameraManager: NSObject, ObservableObject {
             break
         }
 
-        let captureOrientation = motionManager.latestOrientation
+        let captureOrientation: CaptureOrientation
+        if OrientationController.shared.isOrientationLocked {
+            switch OrientationController.shared.activeInterfaceOrientation {
+            case .landscapeRight: captureOrientation = .landscapeLeft
+            case .landscapeLeft: captureOrientation = .landscapeRight
+            default: captureOrientation = .portrait
+            }
+        } else {
+            captureOrientation = motionManager.latestOrientation
+        }
 
         DispatchQueue.main.async {
             self.isCapturing = true
@@ -1245,6 +1266,7 @@ final class CameraManager: NSObject, ObservableObject {
             if self.photoOutput.supportedFlashModes.contains(currentFlash) {
                 settings.flashMode = currentFlash
             }
+            settings.photoQualityPrioritization = (want48MP || wantProRAW) ? .quality : .balanced
 
             self.applyCaptureOrientation(captureOrientation, mirrorFront: mirrorFront)
 
@@ -1271,7 +1293,16 @@ final class CameraManager: NSObject, ObservableObject {
 
     /// 第 5 大旗舰模式：智能 HDR 三帧包围曝光采集（-1.5EV / 0EV / +1.5EV），硬件不支持时自动单帧 HDR 兜底
     private func captureSmartHDRBracket() {
-        let captureOrientation = motionManager.latestOrientation
+        let captureOrientation: CaptureOrientation
+        if OrientationController.shared.isOrientationLocked {
+            switch OrientationController.shared.activeInterfaceOrientation {
+            case .landscapeRight: captureOrientation = .landscapeLeft
+            case .landscapeLeft: captureOrientation = .landscapeRight
+            default: captureOrientation = .portrait
+            }
+        } else {
+            captureOrientation = motionManager.latestOrientation
+        }
         let mirrorFront = AppSettingsStore.shared.mirrorFrontCamera
 
         DispatchQueue.main.async {

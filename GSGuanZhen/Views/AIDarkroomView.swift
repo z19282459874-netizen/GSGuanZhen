@@ -54,18 +54,41 @@ struct AIDarkroomView: View {
             ZStack {
                 GSTheme.sheetBackdrop
 
-                VStack(spacing: 0) {
-                    // 1. 顶部暗房主画布（支持原图/成片滑动分割对比）
-                    canvasPreviewArea
-                        .frame(maxHeight: .infinity)
+                GeometryReader { darkGeo in
+                    if darkGeo.size.width > darkGeo.size.height {
+                        // 横屏专业后期双栏工作台（左侧超大画布 + 右侧调色与 3D 景深/超分控制台）
+                        HStack(spacing: 0) {
+                            VStack(spacing: 0) {
+                                canvasPreviewArea
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                aiRescueToolbar
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                            }
+                            .frame(width: darkGeo.size.width * 0.56)
 
-                    // 2. AI 废片拯救快捷栏（一键水平拉直 + AI 黄金重构图 + 对比开关）
-                    aiRescueToolbar
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
+                            Divider().background(Color.white.opacity(0.10))
 
-                    // 3. 下方专业调色与光学面板
-                    darkroomControlsPanel
+                            ScrollView(.vertical, showsIndicators: false) {
+                                darkroomControlsPanel
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    } else {
+                        VStack(spacing: 0) {
+                            // 1. 顶部暗房主画布（支持原图/成片滑动分割对比）
+                            canvasPreviewArea
+                                .frame(maxHeight: .infinity)
+
+                            // 2. AI 废片拯救快捷栏（一键水平拉直 + AI 黄金重构图 + 对比开关）
+                            aiRescueToolbar
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 10)
+
+                            // 3. 下方专业调色与光学面板
+                            darkroomControlsPanel
+                        }
+                    }
                 }
 
                 if let toast = toastMsg {

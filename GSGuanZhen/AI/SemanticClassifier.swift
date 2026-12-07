@@ -97,16 +97,19 @@ final class SemanticClassifier {
         Rule(keywords: ["train", "subway", "tram", "railway", "airplane", "aircraft"], id: "transit", title: "轨交飞影", symbol: "tram.fill", group: .object, minConfidence: 0.22),
         Rule(keywords: ["car", "vehicle", "automobile", "motorcycle", "bicycle", "vespa", "boat", "ship", "sailboat", "yacht"], id: "vehicle", title: "车船光影", symbol: "car.fill", group: .object, minConfidence: 0.24),
         // 室内桌面、文具、数码与精致静物
-        Rule(keywords: ["notebook", "paper", "document", "text", "handwriting", "pen", "pencil", "stationery", "page", "letter", "receipt", "notepad"], id: "deskStationery", title: "桌面静物", symbol: "doc.text.fill", group: .object, minConfidence: 0.22),
-        Rule(keywords: ["camera", "lens", "watch", "perfume", "jewelry", "glasses", "book", "vinyl", "guitar", "piano", "laptop", "keyboard", "mouse", "monitor", "computer", "desk", "table", "office", "workspace", "electronics", "gadget"], id: "aestheticObject", title: "质感静物", symbol: "sparkles.rectangle.stack", group: .object, minConfidence: 0.22)
+        Rule(keywords: ["notebook", "paper", "document", "text", "handwriting", "pen", "pencil", "stationery", "page", "letter", "receipt", "notepad", "binder", "journal", "diary"], id: "deskStationery", title: "桌面静物", symbol: "doc.text.fill", group: .object, minConfidence: 0.20),
+        Rule(keywords: ["camera", "lens", "watch", "perfume", "jewelry", "glasses", "book", "magazine", "vinyl", "guitar", "piano", "laptop", "keyboard", "mouse", "monitor", "screen", "display", "computer", "desk", "table", "office", "workspace", "electronics", "gadget", "headphones", "speaker", "tablet", "phone"], id: "aestheticObject", title: "质感静物", symbol: "sparkles.rectangle.stack", group: .object, minConfidence: 0.20)
     ]
 
     private var smoothedScores: [String: Float] = [:]
     private var tagCatalog: [String: SemanticTag] = [:]
+    /// v9.0 3 帧滑动窗口时序投票池（杜绝单帧瞬态误判与标签闪烁）
+    private var voteWindow: [Set<String>] = []
 
     func reset() {
         smoothedScores.removeAll()
         tagCatalog.removeAll()
+        voteWindow.removeAll()
     }
 
     func update(
@@ -257,8 +260,20 @@ final class SemanticClassifier {
             tagCatalog[key] = hit
         }
 
+        // v9.0 时序投票防抖：记录最近 3 帧命中集合，要求至少 2/3 帧共识（或置信度 >= 0.80 强主类）才输出
+        voteWindow.append(Set(frameHits.keys))
+        if voteWindow.count > 3 {
+            voteWindow.removeFirst(voteWindow.count - 3)
+        }
+        let requireConsensus = voteWindow.count >= 2
+
         let sorted = smoothedScores
-            .filter { $0.value >= 0.16 }
+            .filter { key, score in
+                guard score >= 0.16 else { return false }
+                if !requireConsensus || score >= 0.78 { return true }
+                let votes = voteWindow.reduce(0) { $0 + ($1.contains(key) ? 1 : 0) }
+                return votes >= 2
+            }
             .sorted { $0.value > $1.value }
             .prefix(3)
             .compactMap { key, score -> SemanticTag? in

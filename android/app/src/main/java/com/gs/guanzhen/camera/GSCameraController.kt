@@ -154,8 +154,43 @@ class GSCameraController(private val context: Context) {
     private val _isCapturing = MutableStateFlow(false)
     val isCapturing: StateFlow<Boolean> = _isCapturing
 
+    private val _captureProgressText = MutableStateFlow<String?>(null)
+    val captureProgressText: StateFlow<String?> = _captureProgressText
+
+    private val _longExposurePreview = MutableStateFlow<Bitmap?>(null)
+    val longExposurePreview: StateFlow<Bitmap?> = _longExposurePreview
+
+    private val _proAssistOverlay = MutableStateFlow<Bitmap?>(null)
+    val proAssistOverlay: StateFlow<Bitmap?> = _proAssistOverlay
+
+    private val _isFocusPeakingEnabled = MutableStateFlow(false)
+    val isFocusPeakingEnabled: StateFlow<Boolean> = _isFocusPeakingEnabled
+
+    private val _isZebraEnabled = MutableStateFlow(false)
+    val isZebraEnabled: StateFlow<Boolean> = _isZebraEnabled
+
+    private val _isLightTrailMode = MutableStateFlow(false)
+    val isLightTrailMode: StateFlow<Boolean> = _isLightTrailMode
+
     private val _toastMessage = MutableStateFlow<String?>(null)
     val toastMessage: StateFlow<String?> = _toastMessage
+
+    // v9.0 手持实时流光慢门与 AI 优选连拍采集状态
+    @Volatile private var longExpActive = false
+    @Volatile private var longExpTargetFrames = 22
+    @Volatile private var longExpCount = 0
+    private var longExpAccR: FloatArray? = null
+    private var longExpAccG: FloatArray? = null
+    private var longExpAccB: FloatArray? = null
+    private var longExpW = 0
+    private var longExpH = 0
+
+    @Volatile private var burstActive = false
+    @Volatile private var burstTargetFrames = 10
+    @Volatile private var burstCount = 0
+    private var burstBestBitmap: Bitmap? = null
+    private var burstBestScore = -1.0
+    private var lastProAssistMs = 0L
 
     private val _filmRoll = MutableStateFlow<List<CapturedPhotoItem>>(emptyList())
     val filmRoll: StateFlow<List<CapturedPhotoItem>> = _filmRoll
@@ -270,13 +305,44 @@ class GSCameraController(private val context: Context) {
 
     private fun processLiveFrame(imageProxy: ImageProxy) {
         try {
-            if (overlayPaused || !_isAIEnabled.value) {
+            if (overlayPaused) {
+                return
+            }
+
+            // 0. 手持流光慢门 / AI 优选连拍高优先级视频流采集
+            if (longExpActive || burstActive) {
+                val upright = extractUprightBitmap(imageProxy)
+                if (longExpActive) {
+                    accumulateLongExposureFrame(upright)
+                } else if (burstActive) {
+                    evaluateBurstFrame(upright)
+                }
+                return
+            }
+
+            val wantAssist = _isFocusPeakingEnabled.value || _isZebraEnabled.value
+            val now = System.currentTimeMillis()
+            if (wantAssist && (now - lastProAssistMs) >= 120L) {
+                lastProAssistMs = now
+                val upright = extractUprightBitmap(imageProxy)
+                val assist = photoProcessor.renderProAssistOverlay(
+                    upright,
+                    focusPeaking = _isFocusPeakingEnabled.value,
+                    zebra = _isZebraEnabled.value
+                )
+                upright.recycle()
+                _proAssistOverlay.value = assist
+                if (!_isAIEnabled.value) return
+            } else if (!wantAssist && _proAssistOverlay.value != null) {
+                _proAssistOverlay.value = null
+            }
+
+            if (!_isAIEnabled.value) {
                 return
             }
 
             thermalGovernor.updateMotion(motionManager.latestAngularSpeed)
             val policy = thermalGovernor.policy.value
-            val now = System.currentTimeMillis()
             val shouldDetect = (now - lastDetectorMs) >= policy.detectorIntervalMs
 
             // 即使非检测帧，也以 60Hz 更新水平仪状态
@@ -295,17 +361,7 @@ class GSCameraController(private val context: Context) {
                 val runScene = (now - lastSceneMs) >= policy.sceneIntervalMs
                 if (runScene) lastSceneMs = now
 
-                val rawBitmap = imageProxy.toBitmap()
-                val rot = imageProxy.imageInfo.rotationDegrees
-                val upright = if (rot != 0 || !_isBackCamera.value) {
-                    val m = Matrix().apply {
-                        if (rot != 0) postRotate(rot.toFloat())
-                        if (!_isBackCamera.value) postScale(-1f, 1f)
-                    }
-                    val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, m, true)
-                    rawBitmap.recycle()
-                    rotated
-                } else rawBitmap
+                val upright = extractUprightBitmap(imageProxy)
 
                 val analysis = visionEngine.analyzeUprightFrame(
                     uprightBitmap = upright,
@@ -331,6 +387,40 @@ class GSCameraController(private val context: Context) {
         } finally {
             imageProxy.close()
         }
+    }
+
+    private fun extractUprightBitmap(imageProxy: ImageProxy): Bitmap {
+        val rawBitmap = imageProxy.toBitmap()
+        val rot = imageProxy.imageInfo.rotationDegrees
+        return if (rot != 0 || !_isBackCamera.value) {
+            val m = Matrix().apply {
+                if (rot != 0) postRotate(rot.toFloat())
+                if (!_isBackCamera.value) postScale(-1f, 1f)
+            }
+            val rotated = Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, m, true)
+            rawBitmap.recycle()
+            rotated
+        } else {
+            rawBitmap
+        }
+    }
+
+    fun toggleFocusPeaking() {
+        _isFocusPeakingEnabled.value = !_isFocusPeakingEnabled.value
+        if (!_isFocusPeakingEnabled.value && !_isZebraEnabled.value) {
+            _proAssistOverlay.value = null
+        }
+    }
+
+    fun toggleZebra() {
+        _isZebraEnabled.value = !_isZebraEnabled.value
+        if (!_isFocusPeakingEnabled.value && !_isZebraEnabled.value) {
+            _proAssistOverlay.value = null
+        }
+    }
+
+    fun toggleLightTrailMode() {
+        _isLightTrailMode.value = !_isLightTrailMode.value
     }
 
     fun selectTemplate(template: ShootingTemplate?) {
@@ -483,8 +573,25 @@ class GSCameraController(private val context: Context) {
     fun capturePhoto(onShutterFlash: () -> Unit) {
         val capture = imageCapture ?: return
         if (_isCapturing.value) return
-        _isCapturing.value = true
         thermalGovernor.wakeUp()
+
+        when (_shootingMode.value) {
+            ShootingMode.SMART_HDR -> {
+                captureSmartHDR(capture, onShutterFlash)
+                return
+            }
+            ShootingMode.LONG_EXPOSURE -> {
+                startLongExposure(onShutterFlash)
+                return
+            }
+            ShootingMode.AI_BURST -> {
+                startAIBurst(onShutterFlash)
+                return
+            }
+            else -> Unit
+        }
+
+        _isCapturing.value = true
         onShutterFlash()
         playShutterSoundAndHaptic()
 
@@ -555,6 +662,430 @@ class GSCameraController(private val context: Context) {
                 }
             }
         )
+    }
+
+    /**
+     * v9.0 真·三帧包围曝光智能 HDR（-1.5EV / 0EV / +1.5EV 硬件曝光序列 → Mertens 局部色调融合）
+     */
+    private fun captureSmartHDR(capture: ImageCapture, onShutterFlash: () -> Unit) {
+        _isCapturing.value = true
+        onShutterFlash()
+        playShutterSoundAndHaptic()
+
+        val origEv = _exposureBias.value
+        val evSteps = listOf(-1.5f, 0.0f, 1.5f)
+        val snapLut = _selectedLutId.value
+        val snapOptics = _optics.value
+        val snapRatio = _aspectRatio.value
+        val snapWatermark = _watermarkStyle.value
+        val snapFb = _feedback.value
+        val snapTel = _telemetry.value
+
+        scope.launch {
+            val capturedFrames = mutableListOf<Bitmap>()
+            try {
+                for ((idx, ev) in evSteps.withIndex()) {
+                    _captureProgressText.value = "智能 HDR ${idx + 1}/3 · ${String.format("%+.1fEV", ev)}"
+                    setExposureBias(ev)
+                    delay(170L)
+                    val bmp = captureSingleBracketFrame(capture)
+                    if (bmp != null) capturedFrames.add(bmp)
+                }
+                setExposureBias(origEv)
+
+                if (capturedFrames.isEmpty()) {
+                    _captureProgressText.value = null
+                    _isCapturing.value = false
+                    showToast("HDR 采集未完成，请保持机身稳定")
+                    return@launch
+                }
+
+                _captureProgressText.value = "智能 HDR · 三帧融合中"
+                renderExecutor.execute {
+                    try {
+                        val fused = photoProcessor.fuseSmartHDR(capturedFrames)
+                        capturedFrames.forEach { it.recycle() }
+                        val exifSummary = "${snapTel.focalMM}mm · HDR 3F · ${snapTel.shutterLabel} · ISO ${snapTel.iso}"
+                        val item = photoProcessor.processAndSave(
+                            sourceBitmap = fused,
+                            shootingMode = ShootingMode.SMART_HDR,
+                            aperturePreset = _aperturePreset.value,
+                            lutId = snapLut,
+                            optics = snapOptics,
+                            aspectRatioMode = snapRatio,
+                            watermarkStyle = snapWatermark,
+                            templateName = "${snapFb.activeTemplate.name} · Smart HDR",
+                            score = snapFb.score,
+                            critique = snapFb.activeTemplate.shootingTip,
+                            exifSummary = exifSummary
+                        )
+                        fused.recycle()
+                        scope.launch {
+                            _filmRoll.value = listOf(item) + _filmRoll.value
+                            _captureProgressText.value = null
+                            _isCapturing.value = false
+                            showToast("智能 HDR 三帧融合已存至相册")
+                        }
+                    } catch (e: Exception) {
+                        capturedFrames.forEach { if (!it.isRecycled) it.recycle() }
+                        scope.launch {
+                            _captureProgressText.value = null
+                            _isCapturing.value = false
+                            showToast("HDR 融合异常")
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                setExposureBias(origEv)
+                capturedFrames.forEach { if (!it.isRecycled) it.recycle() }
+                _captureProgressText.value = null
+                _isCapturing.value = false
+            }
+        }
+    }
+
+    private suspend fun captureSingleBracketFrame(capture: ImageCapture): Bitmap? =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            val tempFile = File(context.cacheDir, "gs_hdr_${System.nanoTime()}.jpg")
+            val opts = ImageCapture.OutputFileOptions.Builder(tempFile).build()
+            capture.takePicture(
+                opts,
+                renderExecutor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        val bmp = decodeOrientedBitmap(tempFile)
+                        tempFile.delete()
+                        if (cont.isActive) cont.resumeWith(Result.success(bmp))
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        tempFile.delete()
+                        if (cont.isActive) cont.resumeWith(Result.success(null))
+                    }
+                }
+            )
+        }
+
+    /**
+     * v9.0 真·手持流光慢门（支持丝绢流水均值堆叠 / 车轨流光峰值叠加，取景器实时渐进预览）
+     */
+    private fun startLongExposure(onShutterFlash: () -> Unit) {
+        _isCapturing.value = true
+        onShutterFlash()
+        playShutterSoundAndHaptic()
+        longExpTargetFrames = 22
+        longExpCount = 0
+        longExpAccR = null
+        longExpAccG = null
+        longExpAccB = null
+        longExpActive = true
+        _captureProgressText.value = if (_isLightTrailMode.value) "车轨流光 · 0%" else "丝绢慢门 · 0%"
+    }
+
+    private fun accumulateLongExposureFrame(upright: Bitmap) {
+        val w = upright.width
+        val h = upright.height
+        val total = w * h
+        val px = IntArray(total)
+        upright.getPixels(px, 0, w, 0, 0, w, h)
+        upright.recycle()
+
+        if (longExpAccR == null || longExpW != w || longExpH != h) {
+            longExpW = w
+            longExpH = h
+            longExpAccR = FloatArray(total)
+            longExpAccG = FloatArray(total)
+            longExpAccB = FloatArray(total)
+            longExpCount = 0
+        }
+        val rArr = longExpAccR!!
+        val gArr = longExpAccG!!
+        val bArr = longExpAccB!!
+        val isTrail = _isLightTrailMode.value
+
+        if (longExpCount == 0) {
+            for (i in 0 until total) {
+                val p = px[i]
+                rArr[i] = ((p shr 16) and 0xFF).toFloat()
+                gArr[i] = ((p shr 8) and 0xFF).toFloat()
+                bArr[i] = (p and 0xFF).toFloat()
+            }
+        } else if (isTrail) {
+            for (i in 0 until total) {
+                val p = px[i]
+                val r = ((p shr 16) and 0xFF).toFloat()
+                val g = ((p shr 8) and 0xFF).toFloat()
+                val b = (p and 0xFF).toFloat()
+                val newL = r * 0.299f + g * 0.587f + b * 0.114f
+                val oldL = rArr[i] * 0.299f + gArr[i] * 0.587f + bArr[i] * 0.114f
+                if (newL > oldL) {
+                    rArr[i] = r
+                    gArr[i] = g
+                    bArr[i] = b
+                }
+            }
+        } else {
+            for (i in 0 until total) {
+                val p = px[i]
+                rArr[i] += ((p shr 16) and 0xFF).toFloat()
+                gArr[i] += ((p shr 8) and 0xFF).toFloat()
+                bArr[i] += (p and 0xFF).toFloat()
+            }
+        }
+
+        longExpCount++
+        val pct = ((longExpCount.toFloat() / longExpTargetFrames) * 100f).roundToInt().coerceIn(1, 100)
+        val previewOut = IntArray(total)
+        val inv = if (isTrail) 1f else (1f / longExpCount)
+        for (i in 0 until total) {
+            previewOut[i] = android.graphics.Color.rgb(
+                (rArr[i] * inv).roundToInt().coerceIn(0, 255),
+                (gArr[i] * inv).roundToInt().coerceIn(0, 255),
+                (bArr[i] * inv).roundToInt().coerceIn(0, 255)
+            )
+        }
+        val frameBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        frameBmp.setPixels(previewOut, 0, w, 0, 0, w, h)
+
+        if (longExpCount < longExpTargetFrames) {
+            scope.launch {
+                _longExposurePreview.value = frameBmp
+                _captureProgressText.value = "${if (isTrail) "车轨流光" else "丝绢慢门"} · $pct%"
+            }
+        } else {
+            longExpActive = false
+            longExpAccR = null
+            longExpAccG = null
+            longExpAccB = null
+            val snapLut = _selectedLutId.value
+            val snapOptics = _optics.value
+            val snapRatio = _aspectRatio.value
+            val snapWatermark = _watermarkStyle.value
+            val snapFb = _feedback.value
+            val snapTel = _telemetry.value
+
+            renderExecutor.execute {
+                val exifSummary = "${snapTel.focalMM}mm · ${if (isTrail) "光轨 2.0s" else "慢门 2.0s"} · ISO ${snapTel.iso}"
+                val item = photoProcessor.processAndSave(
+                    sourceBitmap = frameBmp,
+                    shootingMode = ShootingMode.LONG_EXPOSURE,
+                    aperturePreset = _aperturePreset.value,
+                    lutId = snapLut,
+                    optics = snapOptics,
+                    aspectRatioMode = snapRatio,
+                    watermarkStyle = snapWatermark,
+                    templateName = "${snapFb.activeTemplate.name} · ${if (isTrail) "流光车轨" else "丝绢慢门"}",
+                    score = snapFb.score,
+                    critique = snapFb.activeTemplate.shootingTip,
+                    exifSummary = exifSummary
+                )
+                frameBmp.recycle()
+                scope.launch {
+                    _filmRoll.value = listOf(item) + _filmRoll.value
+                    _longExposurePreview.value = null
+                    _captureProgressText.value = null
+                    _isCapturing.value = false
+                    showToast("手持流光慢门已保存至相册")
+                }
+            }
+        }
+    }
+
+    /**
+     * v9.0 真·AI 优选连拍（高速采 10 帧 → 拉普拉斯锐度 + 构图评分联合择优，直出最锐决定性瞬间）
+     */
+    private fun startAIBurst(onShutterFlash: () -> Unit) {
+        _isCapturing.value = true
+        onShutterFlash()
+        playShutterSoundAndHaptic()
+        burstTargetFrames = 10
+        burstCount = 0
+        burstBestBitmap?.recycle()
+        burstBestBitmap = null
+        burstBestScore = -1.0
+        burstActive = true
+        _captureProgressText.value = "AI 优选连拍 · 0/$burstTargetFrames"
+    }
+
+    private fun evaluateBurstFrame(upright: Bitmap) {
+        burstCount++
+        val sharpness = photoProcessor.computeLaplacianSharpness(upright)
+        val compScore = _feedback.value.score.toDouble()
+        val combined = sharpness * 0.72 + compScore * 3.5
+
+        if (combined > burstBestScore || burstBestBitmap == null) {
+            burstBestBitmap?.recycle()
+            burstBestBitmap = upright
+            burstBestScore = combined
+        } else {
+            upright.recycle()
+        }
+
+        val current = burstCount
+        if (current < burstTargetFrames) {
+            scope.launch {
+                _captureProgressText.value = "AI 优选连拍 · $current/$burstTargetFrames"
+            }
+        } else {
+            burstActive = false
+            val winner = burstBestBitmap
+            burstBestBitmap = null
+            if (winner == null) {
+                scope.launch {
+                    _captureProgressText.value = null
+                    _isCapturing.value = false
+                }
+                return
+            }
+            val snapLut = _selectedLutId.value
+            val snapOptics = _optics.value
+            val snapRatio = _aspectRatio.value
+            val snapWatermark = _watermarkStyle.value
+            val snapFb = _feedback.value
+            val snapTel = _telemetry.value
+
+            renderExecutor.execute {
+                val exifSummary = "${snapTel.focalMM}mm · AI BURST TOP1/${burstTargetFrames} · ISO ${snapTel.iso}"
+                val item = photoProcessor.processAndSave(
+                    sourceBitmap = winner,
+                    shootingMode = ShootingMode.AI_BURST,
+                    aperturePreset = _aperturePreset.value,
+                    lutId = snapLut,
+                    optics = snapOptics,
+                    aspectRatioMode = snapRatio,
+                    watermarkStyle = snapWatermark,
+                    templateName = "${snapFb.activeTemplate.name} · AI 优选",
+                    score = snapFb.score,
+                    critique = snapFb.activeTemplate.shootingTip,
+                    exifSummary = exifSummary
+                )
+                winner.recycle()
+                scope.launch {
+                    _filmRoll.value = listOf(item) + _filmRoll.value
+                    _captureProgressText.value = null
+                    _isCapturing.value = false
+                    showToast("AI 优选连拍 · 已精选 $burstTargetFrames 帧最锐瞬间")
+                }
+            }
+        }
+    }
+
+    /**
+     * v9.0 AI 暗房 3.0 旗舰后期工作台（支持任意点按 3D 连续景深重对焦 / 一键水平拉直 / 48 套 LUT / 水印导出）
+     */
+    fun renderDarkroomPreview(
+        item: CapturedPhotoItem,
+        enable3DBokeh: Boolean,
+        bokehPreset: AperturePreset,
+        focusX: Float,
+        focusY: Float,
+        straightenDegrees: Float,
+        lutId: String?,
+        optics: FilmOpticsSettings,
+        aspectRatio: AspectRatioMode,
+        onPreviewReady: (Bitmap?) -> Unit
+    ) {
+        renderExecutor.execute {
+            try {
+                val raw = BitmapFactory.decodeFile(item.filePath) ?: run {
+                    scope.launch { onPreviewReady(null) }
+                    return@execute
+                }
+                // 预览限幅 1280px 保证暗房交互秒级响应
+                val maxEdge = 1280f
+                val scale = minOf(1f, maxEdge / maxOf(raw.width, raw.height).coerceAtLeast(1))
+                var working = if (scale < 0.99f) {
+                    val s = Bitmap.createScaledBitmap(raw, (raw.width * scale).roundToInt(), (raw.height * scale).roundToInt(), true)
+                    raw.recycle()
+                    s
+                } else raw
+
+                if (kotlin.math.abs(straightenDegrees) >= 0.3f) {
+                    val st = photoProcessor.autoStraighten(working, straightenDegrees)
+                    working.recycle()
+                    working = st
+                }
+                val cropped = photoProcessor.cropToAspect(working, aspectRatio)
+                if (cropped !== working) {
+                    working.recycle()
+                    working = cropped
+                }
+                if (enable3DBokeh) {
+                    val depth = visionEngine.estimateDepthMapOnDemand(working, useBaseUltra = false)
+                    if (depth != null) {
+                        val bokeh = photoProcessor.applyDepthBokeh(working, depth, 392, bokehPreset, focusX, focusY)
+                        working.recycle()
+                        working = bokeh
+                    }
+                }
+                if (!lutId.isNullOrBlank() && lutId != FilmLUTCatalog.NATURAL_ID) {
+                    val graded = photoProcessor.applyLut65AndOptics(working, lutId, optics)
+                    working.recycle()
+                    working = graded
+                }
+                scope.launch { onPreviewReady(working) }
+            } catch (_: Exception) {
+                scope.launch { onPreviewReady(null) }
+            }
+        }
+    }
+
+    fun exportDarkroomEdit(
+        item: CapturedPhotoItem,
+        enable3DBokeh: Boolean,
+        bokehPreset: AperturePreset,
+        focusX: Float,
+        focusY: Float,
+        straightenDegrees: Float,
+        lutId: String?,
+        optics: FilmOpticsSettings,
+        aspectRatio: AspectRatioMode,
+        watermark: WatermarkStyle,
+        onDone: (CapturedPhotoItem?) -> Unit
+    ) {
+        renderExecutor.execute {
+            try {
+                var working = BitmapFactory.decodeFile(item.filePath) ?: run {
+                    scope.launch { onDone(null) }
+                    return@execute
+                }
+                if (kotlin.math.abs(straightenDegrees) >= 0.3f) {
+                    val st = photoProcessor.autoStraighten(working, straightenDegrees)
+                    working.recycle()
+                    working = st
+                }
+                if (enable3DBokeh) {
+                    val depth = visionEngine.estimateDepthMapOnDemand(working, useBaseUltra = _performanceMode.value == PerformanceMode.EXTREME)
+                    if (depth != null) {
+                        val depthSize = if (depth.size == 518 * 518) 518 else 392
+                        val bokeh = photoProcessor.applyDepthBokeh(working, depth, depthSize, bokehPreset, focusX, focusY)
+                        working.recycle()
+                        working = bokeh
+                    }
+                }
+                val saved = photoProcessor.processAndSave(
+                    sourceBitmap = working,
+                    shootingMode = ShootingMode.PHOTO,
+                    aperturePreset = bokehPreset,
+                    lutId = lutId,
+                    optics = optics,
+                    aspectRatioMode = aspectRatio,
+                    watermarkStyle = watermark,
+                    templateName = "${item.templateName} · AI 暗房",
+                    score = item.score,
+                    critique = item.critique,
+                    exifSummary = item.exifSummary
+                )
+                working.recycle()
+                scope.launch {
+                    _filmRoll.value = listOf(saved) + _filmRoll.value
+                    showToast("AI 暗房成片已无损存至相册")
+                    onDone(saved)
+                }
+            } catch (_: Exception) {
+                scope.launch { onDone(null) }
+            }
+        }
     }
 
     fun runDarkroomSuperRes(item: CapturedPhotoItem, onDone: (CapturedPhotoItem?) -> Unit) {

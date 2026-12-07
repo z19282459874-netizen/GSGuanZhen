@@ -11,6 +11,7 @@ struct CameraPreviewView: UIViewRepresentable {
     let session: AVCaptureSession
     let cameraPosition: AVCaptureDevice.Position
     let overlayStore: TrackingOverlayStore
+    var preferredOrientation: UIInterfaceOrientation = .portrait
     var onTapToFocus: ((CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint) 单击仅对焦
     var onDoubleTapToLockAI: ((CGPoint, CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint, screenNormalizedPoint) 双击死锁 AI 指引点
     var onLongPressAEAFLock: ((CGPoint, CGPoint) -> Void)? // (viewPoint, devicePoint) 长按仅 AE/AF 锁
@@ -142,6 +143,8 @@ struct CameraPreviewView: UIViewRepresentable {
             if let winOrient = view.window?.windowScene?.interfaceOrientation,
                winOrient != .unknown {
                 ifaceOrientation = winOrient
+            } else if OrientationController.shared.activeInterfaceOrientation != .unknown {
+                ifaceOrientation = OrientationController.shared.activeInterfaceOrientation
             } else {
                 ifaceOrientation = (bounds.width > bounds.height) ? .landscapeRight : .portrait
             }

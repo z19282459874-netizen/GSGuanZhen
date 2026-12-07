@@ -16,7 +16,7 @@
 
   <p>
     <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest">
-      <img src="https://img.shields.io/badge/版本-v8.2.0%20(Build%2018)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="版本 v8.2.0" />
+      <img src="https://img.shields.io/badge/版本-v9.0.0%20(Build%2020)-0F172A?style=flat-square&logo=apple&logoColor=93C5FD" alt="版本 v9.0.0" />
     </a>
     <img src="https://img.shields.io/badge/平台-iOS%2016.0%2B%20%7C%20Android%208.0%2B%20纯原生-111827?style=flat-square" alt="平台" />
     <img src="https://img.shields.io/badge/温控架构-冰芯%202.0%20持久冰凉%2060fps-111827?style=flat-square" alt="冰芯 2.0" />
@@ -26,7 +26,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v8.2.0 iOS IPA 与 Android APK</strong></a>
+    <a href="https://github.com/z19282459874-netizen/GSGuanZhen/releases/latest"><strong>下载 v9.0.0 iOS IPA 与 Android APK</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#官方发布会演示片"><strong>观看 1080p60 宣传片</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;

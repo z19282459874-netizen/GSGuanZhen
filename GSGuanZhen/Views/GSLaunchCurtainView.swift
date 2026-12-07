@@ -68,7 +68,7 @@ struct GSLaunchCurtainView: View {
                         .tracking(3.2)
                         .foregroundColor(.white.opacity(0.95))
 
-                    Text("OPTICAL AI · v8.2")
+                    Text("OPTICAL AI · v9.0")
                         .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                         .tracking(2.2)
                         .foregroundColor(GSTheme.lakeMist.opacity(0.82))
